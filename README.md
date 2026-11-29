@@ -1,45 +1,57 @@
 # Claude Plugins
 
-Anthropic's own plugins for Claude, and the `claude-plugins-official` marketplace for Claude Code.
+Anthropic's official collection of plugins for Claude Code.
 
-> **Submitting a plugin?** Submit it at **[claude.ai/directory/manage](https://claude.ai/directory/manage)**. Plugins accepted there are served across Claude products. Pull requests to this repository are not monitored.
+> **Want to publish a third-party plugin?** Submit it through the [Claude Directory](https://claude.ai/directory/manage). Plugins submitted there are available across Claude products. Pull requests for third-party plugins are not monitored in this repository.
 
 ## What is changing
 
-- **All plugins are now submitted at [claude.ai/directory/manage](https://claude.ai/directory/manage)**, and are served across Claude products from there.
-- **`.claude-plugin/marketplace.json` is being phased out for third-party plugins.** It will be reduced over time to Anthropic's own plugins.
-- **This repository is the home of Anthropic's own plugins.** Its checks cover the plugin folders here, not the plugins hosted in other repositories.
+- Plugins are now submitted through the [Claude Directory](https://claude.ai/directory/manage) and published across Claude products.
+- `.claude-plugin/marketplace.json` is being phased out for third-party plugins. It will gradually contain only Anthropic-maintained plugins.
+- This repository is the home of Anthropic-maintained plugins. Repository checks apply to folders in this repository, not to plugins hosted elsewhere.
 
-> **⚠️ Important:** Make sure you trust a plugin before installing, updating, or using it. Anthropic does not control what MCP servers, files, or other software are included in plugins and cannot verify that they will work as intended or that they won't change. See each plugin's homepage for more information.
+> **Security:** Always review a plugin before installing or updating it. Anthropic does not control the MCP servers, files, or other software included in a plugin and cannot guarantee that every plugin works as expected or has no effect on your system. Read each plugin's documentation before use.
 
-## Structure
+## Repository structure
 
-- **`/plugins`** - Internal plugins developed and maintained by Anthropic
-- **`/external_plugins`** - Third-party plugins added before submissions moved to [claude.ai/directory/manage](https://claude.ai/directory/manage), and Anthropic's channel plugins (Discord, fakechat, iMessage and Telegram)
+- [`plugins`](plugins/) — Plugins developed and maintained by Anthropic.
+- [`external_plugins`](external_plugins/) — Third-party plugins added before submissions moved to the Claude Directory, plus Anthropic channel plugins such as Discord, fakechat, iMessage, and Telegram.
 
-## Installation
+## Install a plugin
 
-Plugins can be installed directly from this marketplace via Claude Code's plugin system.
+Plugins can be installed directly through Claude Code:
 
-To install, run `/plugin install {plugin-name}@claude-plugins-official`
+```text
+/plugin install {plugin-name}@claude-plugins-official
+```
 
-or browse for the plugin in `/plugin > Discover`
+Replace `{plugin-name}` with the name of the plugin you want to install.
+
+You can also browse available plugins in Claude Code:
+
+```text
+/plugin > Discover
+```
 
 ## Contributing
 
 ### Third-party plugins
 
-Submit and manage your plugin at [claude.ai/directory/manage](https://claude.ai/directory/manage). Do not open a pull request here: pull requests are not monitored, and `marketplace.json` is being reduced to Anthropic's own plugins.
+Submit and manage third-party plugins through the [Claude Directory](https://claude.ai/directory/manage).
 
-### Anthropic plugins
+Do not open a pull request here for a third-party plugin. Marketplace pull requests are not monitored, and `.claude-plugin/marketplace.json` is being reduced to Anthropic's own plugins.
 
-Plugins in `/plugins` are developed by Anthropic team members. See `/plugins/example-plugin` for a reference implementation. Every folder there is checked on each pull request, whether or not `marketplace.json` lists it.
+### Anthropic-maintained plugins
 
-## Plugin Structure
+Plugins under [`plugins`](plugins/) are maintained by Anthropic team members. Use [`plugins/example-plugin`](plugins/example-plugin/) as a reference for the expected structure.
 
-Each plugin follows a standard structure:
+Every plugin folder is checked during pull requests, even if it is not listed in `marketplace.json`.
 
-```
+## Plugin structure
+
+A plugin typically uses this structure:
+
+```text
 plugin-name/
 ├── .claude-plugin/
 │   └── plugin.json      # Plugin metadata (required)
@@ -47,27 +59,30 @@ plugin-name/
 ├── commands/            # Slash commands (optional)
 ├── agents/              # Agent definitions (optional)
 ├── skills/              # Skill definitions (optional)
-└── README.md            # Documentation
+└── README.md            # Plugin documentation
 ```
 
-## Plugin names are immutable
+## Plugin names are permanent
 
-The `name` field in a marketplace entry is an **immutable slug**. Once a plugin has been published, its `name` must not change — users have it installed under that slug, and renaming it breaks their install with a `plugin-not-found` error.
+The `name` field is a permanent identifier, or **immutable slug**. Once a plugin is published, do not change its `name`. Users install plugins using this slug, so changing it can make their existing installation stop working and return a `plugin-not-found` error.
 
-- To change how a plugin is labeled in the UI, set or update `displayName` instead.
-- If a rename is genuinely unavoidable, add an entry to the top-level `renames` map in `.claude-plugin/marketplace.json` so existing installs auto-migrate:
+To change the name shown in the Claude interface, update `displayName` instead.
+
+If renaming is unavoidable, add a migration entry to the top-level `renames` map in `.claude-plugin/marketplace.json`:
 
 ```json
-"renames": {
-  "old-name": "new-name"
+{
+  "renames": {
+    "old-name": "new-name"
+  }
 }
 ```
 
-The Claude Code plugin loader reads this map and transparently rewrites the old slug to the new one on the user's next sync.
+Claude Code reads this map and transparently redirects the old slug during the user's next marketplace sync.
 
 ## Skill-bundle plugins
 
-When a plugin's source repository ships skills (`SKILL.md` files) without a `.claude-plugin/plugin.json` manifest, the marketplace entry can declare the skills directly using `strict: false` and an explicit `skills` array.
+If a plugin source repository contains skill folders with `SKILL.md` files but does not include a `.claude-plugin/plugin.json` manifest, the marketplace entry can declare the skills directly by using `strict: false` and a `skills` array:
 
 ```json
 {
@@ -92,14 +107,16 @@ When a plugin's source repository ships skills (`SKILL.md` files) without a `.cl
 }
 ```
 
-Each path in `skills` is relative to `source.path` and points at a directory containing a `SKILL.md`. Paths can reach deeper than a single level — for example, `["./libA/skill-1", "./libB/skill-2"]` exposes a curated subset across multiple library subdirectories. Each skill is registered as `<plugin-name>:<skill-name>` in Claude Code.
+Each path in `skills` is relative to `source.path` and points to a directory containing a `SKILL.md` file. Paths may reference nested directories, so `./libA/skill-1` and `./libB/skill-2` can expose skills from separate subdirectories.
 
-For the underlying schema, see [Strict mode](https://code.claude.com/docs/en/plugin-marketplaces) in the marketplace documentation.
+Claude Code registers each skill using the `<plugin-name>:<skill-name>` format.
+
+For the schema details, see [Strict mode](https://code.claude.com/docs/en/plugin-marketplaces) in the marketplace documentation.
 
 ## License
 
-Please see each linked plugin for the relevant LICENSE file.
+Each plugin is subject to the license linked in its own repository or documentation.
 
 ## Documentation
 
-For more information on developing Claude Code plugins, see the [official documentation](https://code.claude.com/docs/en/plugins).
+For help building Claude Code plugins, see the [official plugin documentation](https://code.claude.com/docs/en/plugins).
