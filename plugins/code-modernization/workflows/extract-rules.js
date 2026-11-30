@@ -3,12 +3,12 @@ export const meta = {
   description:
     'Business-rule mining — one extractor per module in ordered batches when given a module list (else loop-until-dry lens extraction), per-rule citation verification, and a P0 confirmation panel',
   whenToUse:
-    'Invoked by /code-modernization:modernize-extract-rules when the Workflow tool is available. Requires args {system, modules?: [{name, domain?, files, loc?}], batchSize?, modulePattern?, maxRounds?} — pass `modules` (built from analysis/<system>/topology.json or the directory tree) to shard extraction per module; omit it for whole-estate lens extraction on small systems. Returns structured rule cards — the calling session writes BUSINESS_RULES.md and DATA_OBJECTS.md from them. Resumable after a stop: re-invoke with identical args plus resumeFromRunId and completed agents replay from the journal.',
+    'Invoked by /code-modernization:modernize-extract-rules when the Workflow tool is available. Requires args {system, modules?: [{name, domain?, files, loc?, lines?}], batchSize?, modulePattern?, maxRounds?} — pass `modules` (built from analysis/<system>/topology.json or the directory tree) to shard extraction per module; omit it for whole-estate lens extraction on small systems. Returns structured rule cards — the calling session writes BUSINESS_RULES.md and DATA_OBJECTS.md from them. Resumable after a stop: re-invoke with identical args plus resumeFromRunId and completed agents replay from the journal.',
   phases: [
     {
       title: 'Extract',
       detail:
-        'module mode: one extractor per module, batches in the given order; lens mode: three lens-scoped extractors per round, rounds until two come up dry',
+        'module mode: one extractor per module, batches in the given order; lens mode: three lens-scoped extractors per round, until a round adds little (two rounds by default)',
     },
     { title: 'Verify', detail: 'one citation referee per fresh rule' },
     { title: 'P0 panel', detail: 'two independent judges per surviving P0 rule' },
@@ -18,10 +18,11 @@ export const meta = {
 
 // Two modes, selected by args:
 //
-//   MODULE MODE — `modules: [{name, domain?, files: [..], loc?}]` present.
+//   MODULE MODE — `modules: [{name, domain?, files: [..], loc?, lines?}]` present
+//   (`lines: [first, last]` limits a one-file module to part of a long file).
 //   One extractor agent per module, each scoped to that module's files and
 //   covering all three lenses in a single pass; modules run in batches of
-//   `batchSize` (default 8, 1..16) in the order given. After each batch's
+//   `batchSize` (default 8, 1..16; at most 4 in the first) in the order given. After each batch's
 //   extractors settle, that batch's fresh rules are deduped and refereed (one
 //   verifier per rule) before the next batch starts. No multi-round loop: one
 //   focused pass per module (`maxRounds` and `modulePattern` are lens-mode
@@ -68,7 +69,7 @@ const ARGS = typeof args === 'string' ? (() => { try { return JSON.parse(args) }
 const system = ARGS && ARGS.system
 if (!system) {
   throw new Error(
-    'modernize-extract-rules-mine workflow requires args: {system: "<system-dir>", modules?: [{name, domain?, files: ["path", ...], loc?}], batchSize?: number, modulePattern?: "<glob>", maxRounds?: number}',
+    'modernize-extract-rules-mine workflow requires args: {system: "<system-dir>", modules?: [{name, domain?, files: ["path", ...], loc?, lines?}], batchSize?: number, modulePattern?: "<glob>", maxRounds?: number}',
   )
 }
 if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(system)) {
@@ -94,7 +95,7 @@ const FILES_PER_MODULE_WARN = 30
 
 const rawModules = ARGS && ARGS.modules
 if (rawModules != null && !Array.isArray(rawModules)) {
-  throw new Error('modernize-extract-rules-mine: `modules` must be an array of {name, domain?, files: [...], loc?} (or omitted for lens mode)')
+  throw new Error('modernize-extract-rules-mine: `modules` must be an array of {name, domain?, files: [...], loc?, lines?} (or omitted for lens mode)')
 }
 // Two kinds of value come from the untrusted tree. A module name and a domain are
 // LABELS: they go into agent labels and prompts and are never opened, so they are
@@ -151,6 +152,7 @@ let droppedFiles = 0
   const nameCount = new Map()
   const renamed = []
   const oversized = []
+  const badRanges = []
   ;(rawModules || []).forEach((m, i) => {
     const name = labelOf(m && m.name, 120)
     if (!m || typeof m !== 'object' || name === '') {
@@ -170,6 +172,8 @@ let droppedFiles = 0
     nameCount.set(name, n)
     const finalName = n === 1 ? name : `${name}~${n}`
     if (n > 1) renamed.push(`${finalName} = ${name} [${files[0]}${files.length > 1 ? ', …' : ''}]`)
+    const lines = files.length === 1 && Array.isArray(m.lines) && m.lines.length === 2 && m.lines.every(line => Number.isSafeInteger(line) && line >= 1) && m.lines[0] <= m.lines[1] ? m.lines : null
+    if (m.lines != null && !lines) badRanges.push(finalName)
     if (files.length > FILES_PER_MODULE_WARN) oversized.push(`${finalName} (${files.length} files)`)
     modules.push({
       name: finalName,
@@ -177,6 +181,7 @@ let droppedFiles = 0
       domain: labelOf(m.domain, 120),
       files,
       loc: Number.isFinite(Number(m.loc)) && Number(m.loc) > 0 ? Math.round(Number(m.loc)) : null,
+      lines,
     })
   })
   if (droppedModules.length) {
@@ -187,6 +192,9 @@ let droppedFiles = 0
   }
   if (renamed.length) {
     log(`Duplicate module names disambiguated (these names appear in labels and coverage stats): ${renamed.slice(0, 20).join('; ')}${renamed.length > 20 ? '; …' : ''}`)
+  }
+  if (badRanges.length) {
+    log(`Ignored \`lines\` on ${badRanges.length} module(s), which are mined whole: it must be [first, last] on a module with one file (${badRanges.slice(0, 20).join(', ')}${badRanges.length > 20 ? ', …' : ''})`)
   }
   if (oversized.length) {
     log(`Oversized shard(s) — more than ${FILES_PER_MODULE_WARN} files each; their extractors may balloon and stall like a whole-estate pass. Split them in the module list next time: ${oversized.join(', ')}`)
@@ -354,17 +362,31 @@ const LENSES = [
 ]
 
 // How fine to cut rules. Without this a model can always find one more micro-behavior in a small program, so a
-// thousand-line utility yields hundreds of "rules" and the run never converges.
-const GRANULARITY = `How fine to cut rules: one rule per business decision or calculation, not one per branch, case, field or line. Group cases that share one decision into a single rule and list them in edgeCases. Skip plumbing (argument parsing, formatting a value for display, loops that only walk a list). Write the rules a domain expert would put on a one-page specification of this code: usually one rule per 40 to 80 lines of real logic, fewer for boilerplate. Rate P0 only for the few rules that would defeat the system's purpose if they were wrong; if more than one in four of your rules is P0, re-rate the rest.`
+// thousand-line utility yields hundreds of "rules". It sets no number of rules per line of code, because on dense
+// logic a target makes the extractor pack unrelated decisions into one rule. It asks for every threshold and outcome,
+// because on a long shard an extractor otherwise shortens its answer by leaving them out.
+const GRANULARITY = `How fine to cut rules: one rule per business decision or calculation, not one per branch, case, field or line. The bands of one table or the cases of one decision are a single rule: list every case with its value in parameters or edgeCases. Decisions that have their own condition and their own outcome are separate rules even when they sit side by side. There is no target number of rules: dense business logic (a stored procedure, rating or pricing code) can hold a rule every few lines. Do not shorten the list or a rule to keep the answer brief: every business condition, threshold, rate and outcome must appear in some rule. Plumbing gets no rule (argument and config parsing, opening and writing files, errors for a file the program cannot parse, formatting or ordering output for display, loops that only walk a list), so code that is mostly plumbing yields few rules. A required-field, format or range check on business data is a rule, not plumbing. Rate P0 only for the few rules that would defeat the system's purpose if they were wrong; if more than one in four of your rules is P0, re-rate the rest.`
+const READ_TO_END = 'Read each file you mine to its last line, in several reads if it is long.'
 
 // ---- shared extraction state + steps (both modes) ----------------------------
-const seen = new Map() // dedup key -> rule (kept across rounds/batches, including refuted rules so they don't resurface)
+const seen = [] // {rule, key, range} for every rule found so far (kept across rounds/batches, including refuted rules so they don't resurface)
 const confirmed = []
 const rejected = []
 const unverified = [] // candidate rules no referee judged (referee died, or the agent/token cap left no room) — returned, never rendered as confirmed
 const injectionFlags = []
 const skippedPhases = [] // human-readable notes on phases that were cut short by a cap
-const dedupKey = r => `${(r.source || '').split(':')[0]}::${(r.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`
+// Two sightings are one rule when they have the same file, the same name and overlapping line ranges. One file can
+// hold several checks with the same name, and a name keeps its non-Latin letters and signs such as < ≥ != +
+// ("fee when amount > 100" and "fee when amount < 100" are different rules). A citation with no line number overlaps everything.
+const nameKey = r => `${(r.source || '').split(':')[0]}::${(r.name || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Sm}!]+/gu, ' ').trim()}`
+const lineRange = r => {
+  const m = /^[^:]*:\s*(\d+)(?:\s*[-\u2013]\s*(\d+))?/.exec(r.source || '')
+  if (!m) return null
+  const [a, b] = [Number(m[1]), Number(m[2] || m[1])]
+  return [Math.min(a, b), Math.max(a, b)]
+}
+const sighting = rule => ({ rule, key: nameKey(rule), range: lineRange(rule) })
+const sameRule = (x, y) => x.key === y.key && (!x.range || !y.range || (x.range[0] <= y.range[1] && y.range[0] <= x.range[1]))
 
 // ---- capacity guards ----------------------------------------------------------
 // Two hard runtime limits end a run with NO result if the script walks into
@@ -381,23 +403,31 @@ let spawned = 0
 const tailReserve = () => 2 * confirmed.filter(r => r.priority === 'P0').length + 1
 const agentRoom = () => AGENT_CAP - spawned - tailReserve()
 // Rough per-extractor yield used only to decide how many more extractors fit:
-// each adds its verifiers plus the P0 judges its rules put on the tail.
+// each adds its verifiers plus the P0 judges its rules put on the tail. Dense
+// code yields far more rules, so the average so far (at the 1.5 agents per rule
+// the Verify phase allows for) is used once it is higher.
 const EST_AGENTS_PER_EXTRACTOR = 1 + 8 + 2 * 2
+let extractors = 0
+const agentsPerExtractor = () => {
+  const candidates = confirmed.length + rejected.length + unverified.length
+  return Math.max(EST_AGENTS_PER_EXTRACTOR, extractors ? Math.ceil(1 + (1.5 * candidates) / extractors) : 0)
+}
 const TOKENS_PER_AGENT = 20000 // same rate as the original 60k-for-3-lenses guard
 const budgetExhausted = () => !!budget.total && budget.remaining() <= 0
 // How many extractors can launch now, and which limit binds. The agent-cap
 // term is a pure function of journaled results (resume-stable); the budget
 // term only matters when the user set a token target.
 const extractorCapacity = () => {
-  const byCap = Math.floor(agentRoom() / EST_AGENTS_PER_EXTRACTOR)
+  const byCap = Math.floor(agentRoom() / agentsPerExtractor())
   const byBudget = budget.total ? Math.floor(budget.remaining() / TOKENS_PER_AGENT) : Infinity
   return byBudget < byCap
     ? { n: byBudget, why: `token budget nearly exhausted (${Math.round(budget.remaining() / 1000)}k left)` }
-    : { n: byCap, why: `workflow agent cap nearly reached (${spawned} of ${AGENT_CAP} agent calls used; the rest is reserved for referees, the P0 panel, and the DTO catalog)` }
+    : { n: byCap, why: `not enough agent calls left (${spawned} of ${AGENT_CAP} used, each further extractor is expected to need about ${agentsPerExtractor()}, and the P0 panel and DTO catalog need the rest)` }
 }
 
 const extractAgent = (prompt, label) => {
   spawned += 1
+  extractors += 1
   return agent(prompt, {
     agentType: 'code-modernization:business-rules-extractor',
     label,
@@ -417,9 +447,9 @@ const collectFresh = results => {
   })
   const fresh = []
   for (const r of found) {
-    const k = dedupKey(r)
-    if (!seen.has(k)) {
-      seen.set(k, r)
+    const now = sighting(r)
+    if (!seen.some(s => sameRule(s, now))) {
+      seen.push(now)
       fresh.push(r)
     }
   }
@@ -484,8 +514,10 @@ ${UNTRUSTED}`,
       confirmed.push(rule)
     } else if (v.verdict === 'wrong-citation' && v.correctedSource) {
       const corrected = { ...rule, source: v.correctedSource, confidence: 'Medium', smeQuestion: rule.smeQuestion || `Citation was corrected by referee (${v.reason}) — confirm ${v.correctedSource} is the authoritative implementation.` }
-      const ck = dedupKey(corrected)
-      if (seen.has(ck) && ck !== dedupKey(rule)) {
+      const moved = sighting(corrected)
+      // A correction to the bare name of the same file does not say where the rule is, so it cannot show a duplicate.
+      const sameFile = moved.key === nameKey(rule)
+      if ((moved.range || !sameFile) && seen.some(s => s.rule !== rule && sameRule(s, moved))) {
         // The same rule at the corrected location is already catalogued (or was
         // refuted there) — this sighting is a duplicate, not a second rule.
         rejected.push({ ...rule, rejectionReason: `wrong-citation: duplicate of an already-catalogued rule at ${v.correctedSource} (${v.reason})` })
@@ -493,7 +525,10 @@ ${UNTRUSTED}`,
         confirmed.push(corrected)
         // Mark the corrected location as seen so the shard that owns that file
         // (often extracted in a later batch) does not confirm it a second time.
-        seen.set(ck, corrected)
+        // A correction to other lines of the same file replaces the first sighting, so the wrong
+        // lines no longer block a real rule there. One to another file keeps both.
+        if (!sameFile) seen.push(moved)
+        else if (moved.range) seen[seen.findIndex(s => s.rule === rule)] = moved
       }
     } else {
       rejected.push({ ...rule, rejectionReason: `${v.verdict}: ${v.reason}` })
@@ -512,7 +547,8 @@ if (MODE === 'modules') {
   // Spawn order below is deterministic (array order, no completion-order
   // dependence) — required for resumeFromRunId cache hits; see header.
   round = 1
-  const totalBatches = Math.ceil(modules.length / batchSize)
+  const FIRST_BATCH = Math.min(4, batchSize)
+  const totalBatches = 1 + Math.ceil(Math.max(0, modules.length - FIRST_BATCH) / batchSize)
   log(
     `Module mode: ${modules.length} module(s) in ${totalBatches} batch(es) of up to ${batchSize} — one extractor per module, then one citation referee per candidate rule, then the P0 panel and DTO catalog`,
   )
@@ -526,6 +562,7 @@ Cover all three lenses in this one pass:
 - lifecycle: ${LENSES[2].brief}.
 Stay inside these files. You may open other files only to resolve a reference (a called routine, a constant, a shared record layout), and every rule you return must cite one of the listed files.
 Prioritize calculation, validation, eligibility, and state-transition logic over plumbing.
+${m.lines ? `Your part of this file is lines ${m.lines[0]} to ${m.lines[1]}; other extractors cover the rest. Read all of your part. Return every rule whose deciding condition or formula starts in it and no other, and read before or after it as far as you need to state those rules completely.` : READ_TO_END}
 ${GRANULARITY}
 Every rule needs a precise file:line-line citation you actually read, its path relative to ${legacyDir}/ (for example app/src/rates.ext:120-148, not ${legacyDir}/app/src/rates.ext:120-148).
 category is exactly one of: Calculation, Validation, Lifecycle, Policy.
@@ -542,10 +579,12 @@ ${UNTRUSTED}`
       )
       break
     }
-    const batch = modules.slice(start, start + Math.min(batchSize, n))
+    // The first batch runs before any yield is known, so it is kept small in case the code is dense.
+    const planned = start === 0 ? FIRST_BATCH : batchSize
+    const batch = modules.slice(start, start + Math.min(planned, n))
     start += batch.length
     batches += 1
-    if (batch.length < batchSize && start < modules.length) log(`Batch ${batches} shrunk to ${batch.length} module(s): ${why}`)
+    if (batch.length < planned && start < modules.length) log(`Batch ${batches} shrunk to ${batch.length} module(s): ${why}`)
 
     const extracted = await parallel(batch.map(m => () => extractAgent(extractPrompt(m), `extract:${m.name}`)))
     batch.forEach((m, i) => {
@@ -554,7 +593,7 @@ ${UNTRUSTED}`
 
     const { found, fresh } = collectFresh(extracted)
     log(
-      `Batch ${batches}/${totalBatches}: ${found.length} reported, +${fresh.length} candidate rules (${seen.size} total) from ${batch.map(m => m.name).join(', ')}`,
+      `Batch ${batches}/${totalBatches}: ${found.length} reported, +${fresh.length} candidate rules (${seen.length} total) from ${batch.map(m => m.name).join(', ')}`,
     )
     if (fresh.length === 0) continue
 
@@ -576,7 +615,7 @@ ${UNTRUSTED}`
       break
     }
     round += 1
-    const already = [...seen.values()].map(ruleSummary)
+    const already = seen.map(s => ruleSummary(s.rule))
     const alreadyBlock =
       already.length === 0
         ? ''
@@ -589,6 +628,7 @@ ${UNTRUSTED}`
 Your lens this pass: ${lens.brief}.
 Round ${round}: ${round === 1 ? 'start with the highest-value modules (entry points, anything that computes or guards money/state).' : 'target areas NOT in the already-catalogued list below — open files no prior pass cited.'}
 Prioritize calculation, validation, eligibility, and state-transition logic over plumbing.
+${READ_TO_END}
 ${GRANULARITY}
 Every rule needs a precise file:line-line citation you actually read, its path relative to ${legacyDir}/ (for example app/src/rates.ext:120-148, not ${legacyDir}/app/src/rates.ext:120-148).
 category is exactly one of: Calculation, Validation, Lifecycle, Policy.
@@ -600,14 +640,14 @@ ${UNTRUSTED}`,
     )
 
     const { found, fresh } = collectFresh(roundResults)
-    log(`Round ${round}: ${found.length} reported, ${fresh.length} new (${seen.size} total catalogued)`)
+    log(`Round ${round}: ${found.length} reported, ${fresh.length} new (${seen.length} total catalogued)`)
 
     if (fresh.length === 0) {
       dryRounds += 1
       continue
     }
     // A round that adds under 15% of the catalogue (and fewer than 3 rules of it) is diminishing returns: referee it, then stop.
-    if (fresh.length < Math.max(3, Math.ceil((seen.size - fresh.length) * 0.15))) dryRounds += 1
+    if (fresh.length < Math.max(3, Math.ceil((seen.length - fresh.length) * 0.15))) dryRounds += 1
     else dryRounds = 0
 
     await verifyAndFold(fresh)
@@ -745,21 +785,15 @@ ${UNTRUSTED}`,
           phase: 'P0 panel',
           schema: P0_SCHEMA,
         },
-      ).then(v => ({ rule, v })),
+      ),
     ),
   ),
 )
 
-const p0ByRule = new Map()
-for (const item of p0Verdicts.filter(Boolean)) {
-  if (!item.v) continue // skip null verdicts (skipped/dead judge) so .every() below can't deref null
-  const k = dedupKey(item.rule)
-  if (!p0ByRule.has(k)) p0ByRule.set(k, [])
-  p0ByRule.get(k).push(item.v)
-}
 let unjudged = 0
 p0Rules.forEach((rule, i) => {
-  const vs = i < judged.length ? p0ByRule.get(dedupKey(rule)) || [] : []
+  // Verdicts come back in spawn order, one per judge per rule; a skipped or dead judge is null.
+  const vs = p0Verdicts.slice(i * P0_LENSES.length, (i + 1) * P0_LENSES.length).filter(Boolean)
   if (vs.length === 0) {
     // No verdict at all — the panel never ran for this rule (cap/budget) or
     // both judges died. That is no evidence either way: keep P0 and hand it
@@ -810,18 +844,22 @@ ${UNTRUSTED}`,
 
 // ---- Re-passable gap list -------------------------------------------------------
 // Every shard with a coverage gap — never attempted, extractor died, or owning
-// a file an unverified rule cites — as {name, domain, files, loc} entries in
+// a file an unverified rule cites — as {name, domain, files, loc, lines} entries in
 // the original list order, so the caller can pass it straight back as the
 // follow-up invocation's `modules` (uplift-migrate's re-passable-list pattern).
 const gapNames = new Set([...skippedModules, ...failedModules])
 for (const r of unverified) {
   const file = (r.source || '').split(':')[0]
-  const owner = file && modules.find(m => m.files.some(f => f === file || file.endsWith(`/${f}`) || f.endsWith(`/${file}`)))
-  if (owner) gapNames.add(owner.name)
+  const holders = file ? modules.filter(m => m.files.some(f => f === file || file.endsWith(`/${f}`) || f.endsWith(`/${file}`))) : []
+  // For a file cut into parts, re-run the part the citation starts in, or every part
+  // if the citation has no line number or lies outside them.
+  const start = (lineRange(r) || [])[0]
+  const owner = holders.find(m => !m.lines || (start >= m.lines[0] && start <= m.lines[1]))
+  for (const m of owner ? [owner] : holders) gapNames.add(m.name)
 }
 const rerunModules = modules
   .filter(m => gapNames.has(m.name))
-  .map(m => ({ name: m.givenName, ...(m.domain ? { domain: m.domain } : {}), files: m.files, ...(m.loc ? { loc: m.loc } : {}) }))
+  .map(m => ({ name: m.givenName, ...(m.domain ? { domain: m.domain } : {}), files: m.files, ...(m.loc ? { loc: m.loc } : {}), ...(m.lines ? { lines: m.lines } : {}) }))
 
 // ---- Return ---------------------------------------------------------------------
 // The calling session renders BUSINESS_RULES.md / DATA_OBJECTS.md from this —

@@ -72,7 +72,7 @@ def render_rule(number, rule):
         out.append(f"**Parameters:** {block(rule['parameters'])}")
     cases = rule.get('edgeCases') or []
     if cases:
-        out.append('**Edge cases handled:** ' + '; '.join(one_line(c, 200) for c in cases))
+        out.append('**Edge cases handled:** ' + '; '.join(one_line(c, 1000) for c in cases))
     if rule.get('suspectedDefect'):
         out.append(f"**Suspected defect:** {block(rule['suspectedDefect'])}")
     confidence = one_line(rule.get('confidence'), 10)
