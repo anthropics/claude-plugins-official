@@ -463,7 +463,7 @@
         "url": "https://github.com/aws/agent-toolkit-for-aws.git",
         "path": "plugins/aws-startup-advisor",
         "ref": "main",
-        "sha": "b310d1c46b4ced6423a737542c92a3a22cfe9e96"
+        "sha": "437fa0923a3a76bf5d2b9973265e534dc0a1bcd9"
       },
       "homepage": "https://github.com/aws/agent-toolkit-for-aws"
     },
