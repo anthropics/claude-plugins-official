@@ -10,6 +10,7 @@
     "adlc": "agentforce-adlc",
     "airwallex": "airwallex-agentos",
     "convex-backend": "convex",
+    "convex": null,
     "vals": "valtown",
     "wordpress.com": "build-with-wordpress",
     "qodo-skills": "qodo",
@@ -1126,39 +1127,6 @@
       "homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/context7",
       "tags": [
         "community-managed"
-      ]
-    },
-    {
-      "name": "convex",
-      "displayName": "Convex",
-      "description": "Official Convex plugin for Claude Code with bundled Convex skills, the convex-expert subagent for code-writing, a runtime-error monitor, and MCP access for backend development, schema design, real-time features, auth, file storage, scheduled jobs, and AI agents.",
-      "author": {
-        "name": "Convex",
-        "url": "https://convex.dev"
-      },
-      "category": "database",
-      "source": {
-        "source": "url",
-        "url": "https://github.com/get-convex/convex-backend-skill.git",
-        "sha": "6ca54f6e2e7582812187b8a5a4783fb4dff52692"
-      },
-      "homepage": "https://github.com/get-convex/convex-backend-skill",
-      "keywords": [
-        "convex",
-        "backend",
-        "database",
-        "realtime",
-        "reactive",
-        "websocket",
-        "auth",
-        "storage",
-        "scheduler",
-        "cron",
-        "agent",
-        "rag",
-        "mobile",
-        "typescript",
-        "mcp"
       ]
     },
     {
