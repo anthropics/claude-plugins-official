@@ -242,7 +242,7 @@ jobs:
         # exit code, and the revert workflow needs the artifact even on failure.
         continue-on-error: true
         # Pin to a claude-plugins-community main-branch commit.
-        uses: anthropics/claude-plugins-community/.github/actions/scan-plugins@24479d5a1fb7a1c4f068a6d3b74d0c0fbc1acfda
+        uses: anthropics/claude-plugins-community/.github/actions/scan-plugins@456db8779f3333f235c86169cc40b45457407a87
         with:
           # Anthropic auth via Workload Identity Federation — the action
           # mints a GitHub OIDC token (id-token: write above) and exchanges it
