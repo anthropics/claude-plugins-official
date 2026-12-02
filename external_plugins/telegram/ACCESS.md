@@ -85,7 +85,7 @@ In groups with `requireMention: true`, any of the following triggers the bot:
 
 Configure outbound behavior with `/telegram:access set <key> <value>`.
 
-**`ackReaction`** reacts to inbound messages on receipt. Telegram accepts only a **fixed whitelist** of reaction emoji; anything else is silently ignored. The full Bot API list:
+**`ackReaction`** reacts to inbound messages on receipt. Telegram accepts only a **fixed whitelist** of reaction emoji; it ignores anything else without saying so, so a value outside the list means no message is ever acked. Set one anyway and `server.log` says so, once. A variation selector makes no difference — `❤️` and `❤` are the same reaction here. The full Bot API list:
 
 > 👍 👎 ❤ 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 ❤‍🔥 🌚 🌭 💯 🤣 ⚡ 🍌 🏆 💔 🤨 😐 🍓 🍾 💋 🖕 😈 😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 🤝 ✍ 🤗 🫡 🎅 🎄 ☃ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 🤷‍♂ 🤷 🤷‍♀ 😡
 
@@ -148,6 +148,8 @@ When the session needs approval for a tool call, the prompt can come to Telegram
 Until that is set, a multi-person install gets no prompts on Telegram at all and the reason is written to `server.log`. Nothing is lost — the prompt is still waiting in the terminal — but answering it there is the only way.
 
 Whoever receives the prompt, only people in `allowFrom` can answer one, and a reply forwarded from someone else is never taken as an answer.
+
+An answer typed as `y <code>` or `n <code>` is acknowledged with 👍 or 👎 on the message you sent. Those are reactions Telegram accepts; ✅ and ❌, which the plugin used to try, are not on its list, so that acknowledgement never appeared.
 
 ## Several sessions, one bot token
 

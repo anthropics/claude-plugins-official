@@ -111,6 +111,32 @@ process.on('uncaughtException', err => {
 // src/services/mcp/channelPermissions.ts — inlined (no CC repo dep).
 // 5 lowercase letters a-z minus 'l'. Case-insensitive for phone autocorrect.
 // Strict: no bare yes/no (conversational), no prefix/suffix chatter.
+// Telegram accepts only these as reactions and ignores anything else in
+// silence, so a reaction outside the set is not one that failed — it is one
+// that never happened, with nothing to notice. ACCESS.md documents the same
+// list for ackReaction; this is it in code, so the two cannot drift.
+const REACTION_EMOJI = new Set([
+  '👍', '👎', '❤', '🔥', '🥰', '👏', '😁', '🤔',
+  '🤯', '😱', '🤬', '😢', '🎉', '🤩', '🤮', '💩',
+  '🙏', '👌', '🕊', '🤡', '🥱', '🥴', '😍', '🐳',
+  '❤‍🔥', '🌚', '🌭', '💯', '🤣', '⚡', '🍌', '🏆',
+  '💔', '🤨', '😐', '🍓', '🍾', '💋', '🖕', '😈',
+  '😴', '😭', '🤓', '👻', '👨‍💻', '👀', '🎃', '🙈',
+  '😇', '😨', '🤝', '✍', '🤗', '🫡', '🎅', '🎄',
+  '☃', '💅', '🤪', '🗿', '🆒', '💘', '🙉', '🦄',
+  '😘', '💊', '🙊', '😎', '👾', '🤷‍♂', '🤷', '🤷‍♀',
+  '😡',
+])
+// Telegram's own spellings carry no variation selector, while the ones people
+// and models type usually do, so U+FE0F is dropped before the lookup: ❤️ and
+// ❤ mean the same reaction and only one of them is accepted.
+const warnedAckReactions = new Set<string>()
+
+function asReaction(emoji: string): ReactionTypeEmoji['emoji'] | null {
+  const bare = emoji.trim().replace(/\uFE0F/g, '')
+  return REACTION_EMOJI.has(bare) ? (bare as ReactionTypeEmoji['emoji']) : null
+}
+
 const PERMISSION_REPLY_RE = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
 
 const bot = new Bot(TOKEN)
@@ -873,8 +899,18 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
       }
       case 'react': {
         assertAllowedChat(args.chat_id as string)
+        const emoji = asReaction(String(args.emoji ?? ''))
+        if (!emoji) {
+          // Telegram answers a reaction outside its set with a 400 whose text
+          // does not say that is why. Saying so here, with the set, is the
+          // difference between picking another one and trying the same one
+          // again.
+          throw new Error(
+            `Telegram does not accept ${JSON.stringify(args.emoji)} as a reaction. It accepts only: ${[...REACTION_EMOJI].join(' ')}`,
+          )
+        }
         await bot.api.setMessageReaction(args.chat_id as string, Number(args.message_id), [
-          { type: 'emoji', emoji: args.emoji as ReactionTypeEmoji['emoji'] },
+          { type: 'emoji', emoji },
         ])
         return { content: [{ type: 'text', text: 'reacted' }] }
       }
@@ -971,10 +1007,11 @@ function shutdown(): void {
   if (shuttingDown) return
   shuttingDown = true
   logLine('telegram channel: shutting down\n')
-  // Settle what this instance already asked for. Releasing the lease below
-  // removes the only record of the holder it replaced, so a kill left queued
-  // here is one nothing else on the machine would ever go back for.
-  escalatePendingKills(Infinity)
+  // Settle what this instance already asked for and whose grace has run out.
+  // A kill still inside its grace is dropped rather than brought forward: the
+  // target has had no chance to act on the SIGTERM yet, and killing it on the
+  // way out would take any work it is finishing with it.
+  escalatePendingKills(Date.now())
   releaseLease()
   // bot.stop() signals the poll loop to end; the current getUpdates request
   // may take up to its long-poll timeout to return. Force-exit after 2s.
@@ -1586,17 +1623,18 @@ async function handleInbound(
   const senderMayAnswerPermissions =
     mayAnswerPermissions(access, String(from.id)) && !ctx.message?.forward_origin
   const permMatch = senderMayAnswerPermissions ? PERMISSION_REPLY_RE.exec(text) : null
-  if (permMatch) {
+  const permRequestId = permMatch?.[2]?.toLowerCase()
+  // The pattern also fits things people say: "no sorry", "yes maybe". Only a
+  // code that is actually waiting makes this an answer; anything else stays a
+  // message and is journalled and delivered like one, rather than being
+  // answered with an error and dropped on the floor.
+  if (permMatch && permRequestId && pendingPermissions.has(permRequestId)) {
     const allow = permMatch[1]!.toLowerCase().startsWith('y')
-    const request_id = permMatch[2]!.toLowerCase()
+    const request_id = permRequestId
     // Claim it here as the buttons do. The prompt they sit on stays in the
     // chat after a typed answer, so answering both ways — in either order —
     // would otherwise send Claude Code two replies to one request.
-    const answered = pendingPermissions.get(request_id)
-    if (!answered) {
-      await ctx.reply('That request is not waiting for an answer.').catch(() => {})
-      return
-    }
+    const answered = pendingPermissions.get(request_id)!
     pendingPermissions.delete(request_id)
     try {
       await mcp.notification({
@@ -1615,10 +1653,12 @@ async function handleInbound(
       await ctx.reply('Could not pass that answer to Claude Code — answer in the terminal.').catch(() => {})
       return
     }
-    if (msgId != null) {
-      void bot.api.setMessageReaction(chat_id, msgId, [
-        { type: 'emoji', emoji: (allow ? '✅' : '❌') as ReactionTypeEmoji['emoji'] },
-      ]).catch(() => {})
+    // 👍/👎 rather than ✅/❌: the latter are not reactions Telegram accepts,
+    // so this acknowledgement never appeared and the rejection was swallowed
+    // below. Answering a prompt looked like nothing happening at all.
+    const ack = asReaction(allow ? '👍' : '👎')
+    if (ack && msgId != null) {
+      void bot.api.setMessageReaction(chat_id, msgId, [{ type: 'emoji', emoji: ack }]).catch(() => {})
     }
     return
   }
@@ -1706,15 +1746,20 @@ async function handleInbound(
     return
   }
 
-  // Ack reaction — now that the message is away. Telegram only accepts a
-  // fixed emoji whitelist; if the user configures something outside that set
-  // the API rejects it and we swallow.
+  // Ack reaction — now that the message is away.
   if (access.ackReaction && msgId != null) {
-    void bot.api
-      .setMessageReaction(chat_id, msgId, [
-        { type: 'emoji', emoji: access.ackReaction as ReactionTypeEmoji['emoji'] },
-      ])
-      .catch(() => {})
+    const ack = asReaction(access.ackReaction)
+    if (ack) {
+      void bot.api.setMessageReaction(chat_id, msgId, [{ type: 'emoji', emoji: ack }]).catch(() => {})
+    } else if (!warnedAckReactions.has(access.ackReaction)) {
+      // Once per value, not once per message: the setting is read again for
+      // every message, and the point is to tell the owner their acks stopped,
+      // not to fill the log while they do.
+      warnedAckReactions.add(access.ackReaction)
+      logLine(
+        `telegram channel: ackReaction ${access.ackReaction} is not one Telegram accepts, so no message is being acked — see ACCESS.md for the set\n`,
+      )
+    }
   }
 }
 
