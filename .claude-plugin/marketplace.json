@@ -124,7 +124,7 @@
         "url": "https://github.com/airwallex/airwallex-marketplace.git",
         "path": "plugins/airwallex-agentos",
         "ref": "master",
-        "sha": "877551077786664d1cbeb32013443291c66e69e6"
+        "sha": "ac6809a55dd0428483bb0948c47690955569f659"
       },
       "homepage": "https://www.airwallex.com/docs"
     },
