@@ -1,0 +1,71 @@
+name: Build
+
+# A basic check that the marketplace still loads. It runs no scans, calls no
+# model or external service, and needs no secrets.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  # Keep every run on main, so each merged commit gets a result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Pinned so a new CLI release can't turn this check red on its own.
+      CLAUDE_CODE_VERSION: 2.1.332
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Claude Code
+        run: |
+          # npm can exit 0 without the native binary, or hang, so check that
+          # `claude` runs before calling an attempt good.
+          for attempt in 1 2 3; do
+            timeout 180 npm install -g --include=optional "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+              && claude --version && exit 0
+            echo "Install attempt $attempt failed, retrying in 10s"
+            sleep 10
+          done
+          exit 1
+
+      - name: Check local plugin folders
+        run: |
+          # The CLI's marketplace check doesn't open the JSON files inside each
+          # plugin folder, and a broken one stops the plugin from loading.
+          root="$(jq -r '.metadata.pluginRoot // "."' .claude-plugin/marketplace.json)"
+          dirs="$(jq -r '.plugins[] | select(.source | type == "string") | .source' .claude-plugin/marketplace.json)"
+          failed=0
+          while IFS= read -r dir; do
+            [[ -n "$dir" ]] || continue
+            path="$root/$dir"
+            if [[ ! -d "$path" ]]; then
+              echo "::error file=.claude-plugin/marketplace.json::Plugin source folder not found: $dir"
+              failed=1
+              continue
+            fi
+            for file in .claude-plugin/plugin.json .mcp.json .lsp.json hooks/hooks.json; do
+              if [[ -f "$path/$file" ]] && ! jq empty "$path/$file" 2>/dev/null; then
+                echo "::error file=$path/$file::Not valid JSON"
+                failed=1
+              fi
+            done
+          done <<< "$dirs"
+          exit "$failed"
+
+      - name: Validate marketplace
+        run: claude plugin validate .claude-plugin/marketplace.json
