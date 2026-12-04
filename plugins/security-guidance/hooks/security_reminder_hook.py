@@ -755,8 +755,7 @@ def _notebook_cell_sources(content):
 
 def check_patterns(file_path, content):
     """Check if file path or content matches any security patterns. Returns ALL matches."""
-    # Claude Code sends backslashes on Windows; the rules are written with "/".
-    normalized_path = file_path.replace("\\", "/").lstrip("/")
+    normalized_path = file_path.lstrip("/")
     matches = []
 
     # A saved notebook is JSON: its string escapes hide code from the rules
@@ -784,7 +783,9 @@ def check_patterns(file_path, content):
 
         if "path_check" in pattern:
             try:
-                if pattern["path_check"](normalized_path):
+                # Claude Code sends backslashes on Windows. Only here: the
+                # filter of a custom rule has to see the path as it is.
+                if pattern["path_check"](normalized_path.replace("\\", "/")):
                     matched = True
             except Exception:
                 pass

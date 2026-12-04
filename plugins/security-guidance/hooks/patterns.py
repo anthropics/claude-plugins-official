@@ -73,8 +73,8 @@ def _child_process_exec():
     one of those has to be named shortly after the call, or before it (options
     built first). Every repeat is bounded.
     """
-    shell = (r"(?:\bshell\b(?!\s{0,20}:\s{0,20}false)"
-             r"|[\x22\x27`/\\](?:(?:ba|z|da|k)?sh|cmd|powershell|pwsh)(?:\.exe)?[\x22\x27`])")
+    shell = (r"(?i:\b(?:shell\b(?![\x22\x27]?\s{0,20}:\s{0,20}false)|comspec\b)"
+             r"|[\x22\x27`/\\](?:(?:ba|z|da|k|a|fi|c|tc)?sh|cmd|powershell|pwsh)(?:\.exe)?[\x22\x27`])")
     return (r"child_process\.exec(?!File)"
             rf"|child_process\.execFile(?=[\s\S]{{0,400}}?{shell})"
             rf"|{shell}[\s\S]{{0,400}}?child_process\.execFile")

@@ -38,6 +38,7 @@ QUIET = [
     ("t.js", "child_process.execFileSync('git', ['status'])\n"),
     ("t.js", "const run = util.promisify(child_process.execFile)\n"),
     ("t.js", "child_process.execFile('git', [a], { shell: false })\n"),
+    ("t.js", "child_process.execFile('git', [a], { 'shell': false })\n"),
     ("t.js", "// use child_process.execFile instead\n"),
 ]
 
@@ -106,6 +107,11 @@ CAUGHT = [
     (EXEC, "c.js", "child_process.execFile('sh', ['-c', cmd], cb)\n"),
     (EXEC, "c.js", "child_process.execFileSync('/bin/bash', ['-lc', cmd])\n"),
     (EXEC, "c.js", "child_process.execFile('cmd.exe', ['/c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFile('CMD.EXE', ['/c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFile('/bin/ash', ['-c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFile('fish', ['-c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFile(process.env.SHELL, ['-c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFileSync(process.env.ComSpec, ['/c', cmd])\n"),
     (EXEC, "c.js", "options.shell = true\nchild_process.execFileSync(command, args, options)\n"),
     (EXEC, "c.js", "const s = '/bin/sh'\nchild_process.execFile(s, ['-c', cmd])\n"),
 ]

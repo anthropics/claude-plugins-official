@@ -30,6 +30,16 @@ def test_other_files_get_none(path):
     assert hook.check_patterns(path, OLD) == []
 
 
+def test_custom_rule_filters_get_the_path_as_it_is(monkeypatch):
+    """With slashes a Windows network path would no longer look absolute."""
+    seen = []
+    monkeypatch.setattr(hook.extensibility, "user_patterns", lambda: [
+        {"ruleName": "user:r", "reminder": "r", "substrings": ["x"], "_source": "t",
+         "path_filter": lambda p: seen.append(p)}])
+    hook.check_patterns("\\\\server\\share\\a.py", "x")
+    assert seen == ["\\\\server\\share\\a.py"]
+
+
 @pytest.fixture
 def edit(hook_env, tmp_path):
     repo = make_repo(tmp_path / "wf-repo", {
