@@ -86,10 +86,14 @@ offer.
 
 1. Treat `$ARGUMENTS` as the token (trim whitespace). BotFather tokens look
    like `123456789:AAH...` — numeric prefix, colon, long string.
-2. `mkdir -p` the resolved `<state-dir>`.
+2. `mkdir -p -m 700` the resolved `<state-dir>`. The mode matters: the token
+   is written into it in the next step, and `mkdir` without one leaves it
+   world-readable under a default umask.
 3. Read existing `.env` if present; update/add the `TELEGRAM_BOT_TOKEN=` line,
    preserve other keys. Write back, no quotes around the value.
-4. `chmod 600` on `<state-dir>/.env` — the token is a credential.
+4. `chmod 600` on `<state-dir>/.env` and `chmod 700` on `<state-dir>` — the
+   token is a credential, and `mkdir -m` does nothing for a directory that
+   already existed, which is the usual case.
 5. Confirm, then show the no-args status so the user sees where they stand.
 
 ### `clear` — remove the token
