@@ -165,16 +165,16 @@ _CRED_KEY = rf"(?i:{_NOT_CRED}[\w.-]{{0,40}}?{_CRED_WORD}[\w.-]{{0,40}})"
 _REQ = r"(?<![\w$])(?:(?:c|ctx|context)\.)?req(?:uest)?"
 _RECEIVED = "|".join((
     rf"\b(?:r|req|request|c|ctx)\.(?:Header(?:\(\))?\.Get|GetHeader|FormValue|PostFormValue|URL\.Query\(\)\.Get)\(\"{_CRED_KEY}\"\)",
-    rf"{_REQ}\.(?:headers\.get|header|get|query)\([\x22\x27]{_CRED_KEY}[\x22\x27]\)",
-    rf"{_REQ}\.(?:headers|query|cookies)(?:\.{_CRED_KEY}|\[[\x22\x27]{_CRED_KEY}[\x22\x27]\])",
+    rf"{_REQ}\.(?:headers\.get|META\.get|header|get|query)\([\x22\x27]{_CRED_KEY}[\x22\x27](?:,[^)\n]{{0,20}})?\)",
+    rf"{_REQ}\.(?:headers|query|cookies|META)(?:\.{_CRED_KEY}|\[[\x22\x27]{_CRED_KEY}[\x22\x27]\])",
     rf"(?:\bheaders\(\)|(?<!\.)\bheaders|{_REQ}\.headers)\.get\((?:\"{_CRED_KEY}\"|[\w:]{{0,20}}(?:AUTHORIZATION))\)",
 ))
 _MAC = (
-    r"\bcreateHmac\([^;\n]{0,200}\.digest\([^)\n]{0,20}\)"
+    r"\bcreateHmac\([^;\n]{0,200}\.digest\([^)\n]{0,20}\)|\bhmac\.new\([^\n]{0,200}\.(?:hex)?digest\(\)"
     r"|\bhex::encode\(\w+\.finalize\(\)\.into_bytes\(\)\)|\bhmac::sign\([^;\n]{0,80}\)")
-_MAC_STARTED = r"\bhmac\.New\(|\bcreateHmac\("
+_MAC_STARTED = r"\bhmac\.[Nn]ew\(|\bcreateHmac\("
 # Comparing with a fixed text or nothing only asks if a value is there.
-_FIXED = r"(?:nil|null|undefined|void 0|None|true|false|-?\d+|\x22[^\x22\n]*\x22|\x27[^\x27\n]*\x27|``|Some\(\x22[^\n]*)"
+_FIXED = r"(?:nil|null|undefined|void 0|None|[Tt]rue|[Ff]alse|-?\d+|\x22[^\x22\n]*\x22|\x27[^\x27\n]*\x27|``|Some\(\x22[^\n]*)"
 _EQ = r"\s*[!=]==?(?!=)"
 _COMPARES = re.compile(r"[!=]=|\.Equal|\.equals\(|\.compare\(")
 
@@ -202,7 +202,7 @@ def _compares(text, value, same=()):
 
 @_prepared
 def unsafe_compare(text):
-    if not re.search(r"(?i)hmac|header|query|cookies|FormValue|BasicAuth", text):
+    if not re.search(r"(?i)hmac|header|query|cookies|FormValue|BasicAuth|META", text):
         return False
     values = f"{_MAC}|{_RECEIVED}"
     if _compares(text, values):
@@ -212,7 +212,7 @@ def unsafe_compare(text):
         if _compares(scope, _name(name), _cut_from(text, name)):
             return True
     for name, scope in _assigned(text, _MAC_STARTED):
-        done = rf"{_name(name)}\.(?:Sum|digest)\([^)\n]{{0,20}}\)"
+        done = rf"{_name(name)}\.(?:Sum|(?:hex)?digest)\([^)\n]{{0,20}}\)"
         if _compares(scope, done):
             return True
         for mac, rest in _assigned(scope, done):
@@ -252,16 +252,29 @@ _MAKES_TOKEN = re.compile(rf"(?i)(?:gen|new|make|create|mint)\w*(?:{_SECRET_NAME
 _GO_RANDOM = r"\.(?:Int[nN]|Int(?=\(\))|Int(?:31|63|32|64)[nN]?|Uint\w*|Float\w+|Perm)\("
 _WEAK_RANDOM = (
     rf"\bMath\.random\(\)|(?<![\w.])m?rand{_GO_RANDOM}"
+    r"|(?<![\w.])random\.(?:choices?|sample|rand(?:int|range|bytes|om)|getrandbits|uniform)\("
     r"|\bfastrand::\w+\(|\bSmallRng::\w+\(|\w::seed_from_u64\(")
 _NOT_SECRET_LINE = re.compile(r"(?i)jitter|backoff|sleep|delay|timeout|\bawait\b|=>\s*\{")
-_PICKS_ONE = re.compile(r"(?:=|:|return)\s*&?[\w.]+(?:\[|\.choose\(|\.get\()")
+_PICKS_ONE = re.compile(r"(?:=|:|return)\s*(?:&?[\w.]+(?:\[|\.choose\(|\.get\()|random\.choice\([\w.]*(?i:keys|tokens|secrets|passwords)\))")
 _KEPT = r"(?!\(|\.(?!(?:String|to|join|slice|sub|iter|into|reverse|hex|concat)))"
+
+
+def _goes_on(expression):
+    """Code that follows `expression` is still part of it."""
+    if ";" in expression:
+        return False
+    if sum(map(expression.count, "([{")) > sum(map(expression.count, ")]}")):
+        return True
+    lines = expression.split("\n")
+    return all(a.rstrip().endswith(("+", "?", ":", "|", "&")) or b.lstrip().startswith(("+", "?", ":", "|", "&"))
+               for a, b in zip(lines, lines[1:]))
 
 
 def _returned(text, pos, depth):
     """The value made at `pos` is part of what its function, indented by `depth`, returns."""
     start = text.rfind("\n", 0, pos) + 1
-    if re.search(r"\breturn\b[^;}]*$", text[max(start - 300, 0):pos]):
+    before = re.split(r"\breturn\b", text[max(start - 300, 0):pos])
+    if len(before) > 1 and _goes_on(before[-1]):
         return True
     end = text.find("\n", pos)
     end = len(text) if end < 0 else end
@@ -312,7 +325,7 @@ def weak_random(text):
             return True
         if re.search(rf"(?:Key|Secret)::\w+\([^;\n]{{0,60}}$", before):
             return True
-        makes = _MAKES_SECRET if m.group().startswith("Math") else _MAKES_TOKEN
+        makes = _MAKES_SECRET if m.group().startswith(("Math", "random.")) else _MAKES_TOKEN
         if any(map(makes.search, re.findall(r"([\w$]+)(?:\s?:[^=\n]{1,60})?\s?:?=(?!=)", before))) or any(
                 makes.search(name) and _returned(text, m.start(), depth)
                 for name, depth in _enclosing_functions(text, m.start())):
@@ -435,6 +448,11 @@ def jwt_not_verified(text):
             r"|\bUnsecuredJWT\.decode\(|\bInsecureSkipSignatureCheck:\s*true|\breturn jwt\.UnsafeAllowNoneSignatureType\b"
             r"|\balgorithms=\[jwt\.get_unverified_header\(", text):
         return True
+    # Reading the token before a second call checks it is fine.
+    unchecked = r"\bjwt\.decode\((?:[^()]|\([^()]*\)){0,200}?[\x22\x27]verify_signature[\x22\x27]\s*:\s*False(?:[^()]|\([^()]*\)){0,100}\)(?!\s*(?:\[|\.get\()[\x22\x27](?:exp|iat)[\x22\x27])"
+    if re.search(unchecked, text) and not re.search(
+            r"\bjwt\.decode\((?![^\n]{0,200}\bverify(?:_signature[\x22\x27]\s*:|=)\s*False)", re.sub(unchecked, "", text)):
+        return True
     for name, scope in _assigned(text, r"\bjwt\.get_unverified_header\("):
         used = re.search(rf"\balgorithms=\[{_name(name)}(?:\[|\.get\()", scope)
         if used and not re.search(rf"\b(?:if|assert)\b[^\n]{{0,200}}\balg", scope[:used.start()]):
@@ -494,7 +512,7 @@ def fallback_key(text):
 @_prepared
 def tls_not_checked(text):
     if re.search(
-            r"\brejectUnauthorized\s*=\s*false|\.InsecureSkipVerify\s*=\s*true|\.InsecureIgnoreHostKey\(\)"
+            r"\brejectUnauthorized\s*=\s*false|\.InsecureSkipVerify\s*=\s*true|\.InsecureIgnoreHostKey\(\)|\bset_missing_host_key_policy\([^\n]{0,40}(?:AutoAdd|Warning)Policy\b"
             r"|NODE_TLS_REJECT_UNAUTHORIZED(?:[\x22\x27]\]\s*=|[\x22\x27]?\s*:)\s*[\x22\x27]0"
             r"|\bfn verify_server_cert\([^{]{0,600}\{\s*Ok\([\w:]{0,80}ServerCertVerified::assertion\(\)\)\s*\}", text):
         return True
@@ -505,29 +523,105 @@ def tls_not_checked(text):
                 and re.search(r"\bset_verify\((?:\w+::)*SslVerifyMode::NONE\)", text))
 
 
+# ---------------------------------------------------------------------------
+# A password stored with a fast hash, or with a slow one made fast
+# ---------------------------------------------------------------------------
+
+_PASSWORD = r"(?:\w+\.)*(?i:\w*(?:password|passwd|passphrase|pwd))(?!\w|\.length)"
+_FAST_HASH = "|".join((
+    rf"\bhashlib\.(?:md5|sha\d+)\([^\n)]{{0,40}}{_PASSWORD}",
+    rf"\bcreateHash\([\x22\x27](?i:md5|sha-?\d+)[\x22\x27]\)\.update\([^\n)]{{0,40}}{_PASSWORD}",
+    rf"\b(?:md5|sha1|sha256|sha512)\.Sum\d*\(\[\]byte\([^\n)]{{0,40}}{_PASSWORD}",
+    rf"\b(?:Md5|Sha1|Sha256|Sha512)::digest\(&?[^\n)]{{0,40}}{_PASSWORD}",
+))
+_FAST_KDF = "|".join((
+    r"\bbcrypt\.hash(?:Sync|pw)?\([^,\n]{1,60},\s*[4-9]\s*[,)]", r"\bgensalt\((?:rounds=)?[4-9]\)",
+    r"\bbcrypt\.GenerateFromPassword\([^,\n]{1,60},\s*(?:[4-9]|bcrypt\.MinCost)\)",
+    r"\bpbkdf2(?:Sync|\.Key)?\((?:[^,\n]{1,60},\s*){2}[1-9]\d{0,3}\s*,", r"\bpbkdf2_hmac\((?:[^,\n]{1,60},\s*){3}[1-9]\d{0,3}\s*[,)]",
+    r"\bPBKDF2HMAC\([^;]{0,200}\biterations=[1-9]\d{0,3}\b",
+))
+# The slow hash runs on the result, the first characters are looked up in a list of leaked
+# passwords, the two sides of a comparison are hashed, or a protocol says what to hash.
+_NOT_STORED = re.compile(
+    r"(?i)bcrypt|argon2|scrypt|pbkdf|pwned|hibp|mysql_native|scram|realm|ConstantTimeCompare|timingSafeEqual|compare_digest|ct_eq")
+_IMPORT = r"(?m)^(?:import|from|use)\b[^\n]*|^[^\n]*\brequire\([^\n]*"
+
+
+@_prepared
+def weak_password_hash(text):
+    if re.search(_FAST_KDF, text):
+        return True
+    text = re.sub(_IMPORT, "", text)
+    return any(not _NOT_STORED.search(text[max(m.start() - 300, 0):m.end() + 300]) for m in re.finditer(_FAST_HASH, text))
+
+
+# ---------------------------------------------------------------------------
+# A key written in the code
+# ---------------------------------------------------------------------------
+
+# Not a public key, nor a label that a protocol uses as the key.
+_KEY_TEXT = (
+    r"(?:\[\]byte\()?b?(?!.(?:-----BEGIN (?:\w+ )?(?:PUBLIC|CERT)|WebAppData|Bitcoin seed))"
+    r"(?:\x22[^\x22\n]{6,}\x22|\x27[^\x27\n]{6,}\x27)(?!\s*[+%]|\.join)")
+_KEY_CALLS = "|".join((
+    r"\bjwt\.(?:sign|encode)\(\s*(?:[\w.]+|\{[^}]{0,200}\}),\s*KEY", r"\bjwt\.(?:verify|decode)\(\s*[\w.]+,\s*KEY",
+    r"\bcreateHmac\([^,\n]{1,30},\s*KEY", r"\bcreate(?:C|Dec)ipheriv\([^,\n]{1,40},\s*KEY",
+    r"\bhmac\.new\(\s*KEY", r"\bhmac\.New\(\w[\w.]*,\s*KEY", r"\baes\.NewCipher\(KEY", r"\.SignedString\(KEY",
+    r"\bFernet\(KEY", r"\bAES\.new\(KEY", r"\b(?:AESGCM|ChaCha20Poly1305)\(KEY", r"\b(?:Encoding|Decoding)Key::from_secret\(&?KEY",
+))
+
+
+_SET = r"(?m)^[ \t]*(?:(?:export|const|let|var|final|static|private|public|readonly|pub)\s+)*(?:self\.|this\.)?%s(?:\s?:\s?[^=\n]{1,40})?\s?:?=(?!=)\s*"
+
+
+@_prepared
+def key_in_code(text):
+    if re.search(_KEY_CALLS.replace("KEY", _KEY_TEXT), text):
+        return True
+    used = _KEY_CALLS.replace("KEY", r"(?:\[\]byte\()?([A-Za-z_]\w*)(?:\.(?:encode|as_ref|as_bytes)\(\))?(?!\s*=|[\w.(\[])")
+    for count, m in enumerate(re.finditer(used, text)):
+        if count == _MAX_NAMES:
+            break
+        name = re.escape(next(filter(None, m.groups())))
+        # The last place before the call that sets the variable.
+        before = text[max(m.start() - _MAX_SCOPE, 0):m.start()]
+        for found in list(re.finditer(_SET % name, before))[-1:]:
+            rest = before[found.end():]
+            if re.match(_KEY_TEXT + r"\)?\s*(?:[;\n#]|//|$)", rest) and len(_scope(before, found.end())) == len(rest) \
+                    and not re.search(rf"\b(?:def|func|function|fn)\b[^\n]*\b{name}\b", rest):
+                return True
+    return False
+
+
+def _has(regex):
+    return _prepared(lambda text: bool(re.search(regex, text)))
+
+
 CRYPTO_PATTERNS = [
     {
         "ruleName": "server_not_verified",
-        "path_filter": _applies(".go", ".rs", *_JS_EXTS),
+        "path_filter": _CODE,
         "check": tls_not_checked,
         "reminder": "⚠️ Security Warning: The server's certificate or SSH host key is not checked, so it can be impersonated. Trust its CA, or check the certificate or host key yourself.",
     },
     {
         "ruleName": "timing_unsafe_compare",
-        "path_filter": _applies(".go", ".rs", *_JS_EXTS),
+        "path_filter": _CODE,
         "check": unsafe_compare,
-        "reminder": "⚠️ Security Warning: Comparing a MAC, token or password with an ordinary comparison lets an attacker guess it from response times. Use hmac.Equal or subtle.ConstantTimeCompare (Go), crypto.timingSafeEqual (Node), or Mac::verify_slice or subtle::ConstantTimeEq (Rust).",
+        "reminder": "⚠️ Security Warning: Comparing a MAC, token or password with an ordinary comparison lets an attacker guess it from response times. Use hmac.Equal or subtle.ConstantTimeCompare (Go), crypto.timingSafeEqual (Node), hmac.compare_digest (Python), or Mac::verify_slice or subtle::ConstantTimeEq (Rust).",
     },
     {
         "ruleName": "weak_random_secret",
-        "path_filter": _applies(".go", ".rs", *_JS_EXTS),
+        "path_filter": _CODE,
         "check": weak_random,
-        "reminder": "⚠️ Security Warning: This secret comes from a predictable random number generator. Use crypto/rand (Go), crypto.randomBytes or crypto.getRandomValues (JavaScript), or OsRng or getrandom (Rust).",
+        "reminder": "⚠️ Security Warning: This secret comes from a predictable random number generator. Use crypto/rand (Go), crypto.randomBytes or crypto.getRandomValues (JavaScript), secrets (Python), or OsRng or getrandom (Rust).",
     },
     {
         "ruleName": "broken_cipher",
-        "path_filter": _applies(*_JS_EXTS),
-        "regex": r"\bcreateCipheriv\(\s*[\x22\x27](?i:des|rc[24]|bf|blowfish)[\w-]*[\x22\x27]|\bCryptoJS\.(?:mode\.ECB\b|(?:DES|TripleDES|RC4)\.encrypt\()",
+        "path_filter": _CODE,
+        "check": _has(
+            r"\b(?:DES3?|ARC[24]|Blowfish|CAST)\.new\(|\balgorithms\.(?:TripleDES|ARC4|Blowfish|IDEA|SEED|CAST5)\(|\b(?:des\.New(?:TripleDES)?|rc4\.New|blowfish\.New(?:Salted)?)Cipher\(|\b(?:Des|TdesEde[23]|Rc4|Blowfish)::new|"
+            r"\bcreateCipheriv\(\s*[\x22\x27](?i:des|rc[24]|bf|blowfish)[\w-]*[\x22\x27]|\bCryptoJS\.(?:mode\.ECB\b|(?:DES|TripleDES|RC4)\.encrypt\()"),
         "reminder": "⚠️ Security Warning: ECB, DES, Triple DES, RC2, RC4 and Blowfish are broken. Use AES-GCM or ChaCha20-Poly1305.",
     },
     {
@@ -553,5 +647,31 @@ CRYPTO_PATTERNS = [
         "path_filter": _CODE,
         "check": fallback_key,
         "reminder": "⚠️ Security Warning: This key or token is empty or a known value when its environment variable is not set, so anyone can pass the check. Fail at startup when it is missing.",
+    },
+    {
+        "ruleName": "weak_password_hash",
+        "path_filter": _CODE,
+        "check": weak_password_hash,
+        "reminder": "⚠️ Security Warning: This password hash is fast, so a stolen hash is quickly guessed. Use Argon2id, scrypt or bcrypt with their recommended cost.",
+    },
+    {
+        "ruleName": "key_in_code",
+        "path_filter": _CODE,
+        "check": key_in_code,
+        "reminder": "⚠️ Security Warning: This key is written in the code, so anyone who can read the code can use it. Load it from a secret store or the environment, and replace it if it was ever used.",
+    },
+    {
+        "ruleName": "weak_key_size",
+        "path_filter": _CODE,
+        "check": _has(
+            r"\bgenerate_private_key\([^)]{0,80}?(?:key_size=|65537,\s*)(?:512|768|1024)\b|\bRSA\.generate\((?:512|768|1024)\b|\brsa\.GenerateKey\([^,\n]{1,40},\s*(?:512|768|1024)\)|\bmodulusLength:\s*(?:512|768|1024)\b|\bRsaPrivateKey::new\([^,\n]{1,40},\s*(?:512|768|1024)\)|\bRsa::generate\((?:512|768|1024)\)"),
+        "reminder": "⚠️ Security Warning: RSA keys under 2048 bits can be broken. Use at least 2048 bits, or Ed25519.",
+    },
+    {
+        "ruleName": "old_tls_version",
+        "path_filter": _CODE,
+        "check": _has(
+            r"\bssl\.PROTOCOL_(?:SSLv[23]|TLSv1(?:_1)?)\b|\bminimum_version\s*=\s*(?:ssl\.)?TLSVersion\.(?:SSLv3|TLSv1(?:_1)?)\b|\bMinVersion:\s*tls\.Version(?:SSL30|TLS1[01])\b|\bminVersion:\s*[\x22\x27]TLSv1(?:\.1)?[\x22\x27]|\bsecureProtocol:\s*[\x22\x27](?:SSLv[23]|TLSv1(?:_1)?)_(?:client_|server_)?method|\bmin_(?:tls|protocol)_version\((?:Some\()?(?:\w+::)+(?:Sslv3|TLS_1_[01]|Tlsv1[01])\b"),
+        "reminder": "⚠️ Security Warning: TLS 1.1 and older have known weaknesses. Require TLS 1.2 or later.",
     },
 ]

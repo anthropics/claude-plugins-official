@@ -370,6 +370,10 @@ class RuleId(IntEnum):
     JWT_NOT_VERIFIED = 31
     FALLBACK_VERIFICATION_KEY = 32
     SERVER_NOT_VERIFIED = 33
+    WEAK_PASSWORD_HASH = 34
+    KEY_IN_CODE = 35
+    WEAK_KEY_SIZE = 36
+    OLD_TLS_VERSION = 37
 
 
 _RULE_NAME_TO_ID = {
@@ -406,6 +410,10 @@ _RULE_NAME_TO_ID = {
     "jwt_not_verified": RuleId.JWT_NOT_VERIFIED,
     "fallback_verification_key": RuleId.FALLBACK_VERIFICATION_KEY,
     "server_not_verified": RuleId.SERVER_NOT_VERIFIED,
+    "weak_password_hash": RuleId.WEAK_PASSWORD_HASH,
+    "key_in_code": RuleId.KEY_IN_CODE,
+    "weak_key_size": RuleId.WEAK_KEY_SIZE,
+    "old_tls_version": RuleId.OLD_TLS_VERSION,
 }
 
 # Fail loudly at import time if a pattern is added without a RuleId.
