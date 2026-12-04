@@ -366,6 +366,23 @@ def test_partial_clone_looks_for_the_origin_without_downloading(
     assert _missing(repo) == before
 
 
+def test_partial_clone_copy_of_a_file_that_then_changed(tmp_path, monkeypatch):
+    """With diff.renames=copies a full clone finds the origin. Here it cannot
+    be told, so the file stays out."""
+    repo = _partial_clone(tmp_path, monkeypatch, {".env": SECRET}, [], True)
+    src = tmp_path / "src"
+    (src / "notes.txt").write_text((src / ".env").read_text() + "more\n")
+    with open(src / ".env", "a") as f:
+        f.write("X=1\n")
+    git(src, "add", "-A")
+    git(src, "commit", "-qm", "copy")
+    git(repo, "pull", "-q")
+    git(repo, "config", "diff.renames", "copies")
+    _move(repo, "notes.txt", "payload.py")
+    git(repo, "commit", "-qm", "c")
+    assert gitutil.came_from_secret(str(repo), "HEAD", ["payload.py"], 20) is None
+
+
 def _two_quiet_commits(repo, env, second):
     _move(repo, "notes.txt", "payload.py")
     git(repo, "commit", "-qm", "one")

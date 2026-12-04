@@ -3041,8 +3041,9 @@ def came_from_secret(repo_root, rev, paths, timeout):
 
 
 def _gone_and_added(stdout):
-    """(names deleted or renamed away, names added) in `git log --name-status
-    -z` output."""
+    """(names deleted, changed or renamed away, names added) in `git log
+    --name-status -z` output. A changed file can be what an added one was
+    copied from."""
     gone, added = set(), set()
     fields = iter(stdout.decode("utf-8", errors="replace").split("\0"))
     for status in fields:
@@ -3051,7 +3052,7 @@ def _gone_and_added(stdout):
             next(fields, "")
         elif status:
             name = next(fields, "")
-            if status == "D":
+            if status in ("D", "M"):
                 gone.add(name)
             elif status == "A":
                 added.add(name)
