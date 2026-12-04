@@ -18,6 +18,7 @@ def _rule(name, regex):
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(extensibility, "_regex_seconds_left", 30.0)
+    monkeypatch.setattr(extensibility, "_regex_start_left", 10.0)
     monkeypatch.setattr(extensibility, "_stopped_regexes", set())
     monkeypatch.setattr(extensibility, "slowest_regex", 0.0)
     monkeypatch.setattr(hook, "SECURITY_PATTERNS", [
@@ -134,7 +135,7 @@ def test_slow_start_drops_no_rule(monkeypatch):
 
 
 def test_start_without_end_is_given_up_and_blames_no_rule(monkeypatch):
-    monkeypatch.setattr(extensibility, "REGEX_START_LIMIT_S", 0.2)
+    monkeypatch.setattr(extensibility, "_regex_start_left", 0.2)
     _short_limit(monkeypatch, 1.0)
     _starts(monkeypatch, 30)
     started = time.perf_counter()
@@ -142,6 +143,28 @@ def test_start_without_end_is_given_up_and_blames_no_rule(monkeypatch):
     assert time.perf_counter() - started < 5
     assert not extensibility._stopped_regexes
     assert extensibility.slowest_regex == 0
+
+
+def test_all_starts_of_a_hook_run_share_one_limit(monkeypatch):
+    """An edit checks several texts, and each stuck regex costs a child."""
+    monkeypatch.setattr(extensibility, "_regex_start_left", 1.5)
+    _starts(monkeypatch, *[0.6] * 20)
+    started = time.perf_counter()
+    for _ in range(10):
+        _check(monkeypatch, [_rule("a", "needle")], "needle")
+    assert time.perf_counter() - started < 6
+    assert extensibility._regex_start_left <= 0
+
+
+def test_late_start_blames_no_rule(monkeypatch):
+    """Ready just before the end of the wait, so cut off during a search."""
+    out = b"ready\n1 0.001\n"
+
+    def cut_off(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=out)
+    monkeypatch.setattr(subprocess, "run", cut_off)
+    assert _check(monkeypatch, [_rule("a", "x"), _rule("b", "x")], "x") == ["user:a"]
+    assert not extensibility._stopped_regexes
 
 
 def _cannot_start(cmd, **kwargs):
