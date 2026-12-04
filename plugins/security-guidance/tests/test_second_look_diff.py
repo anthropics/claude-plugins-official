@@ -60,3 +60,6 @@ def test_a_cut_file_is_marked_in_both_looks(prompts, tmp_path):
 def test_importable_prompt_has_the_whole_diff():
     diff = "+padding\n" * 2000 + SINK
     assert diff in review_api.build_refute_prompt([{"filePath": "a.py"}], diff)
+    raw = "+padding\n" * review_api.DIFF_TOTAL_BYTES
+    prompt = review_api.build_refute_prompt([{"filePath": "a.py"}], raw)
+    assert len(prompt) < 2 * review_api.DIFF_TOTAL_BYTES and "diff truncated" in prompt

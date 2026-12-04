@@ -208,6 +208,10 @@ SURVIVED_SCHEMA = {
 
 
 def build_refute_prompt(candidates: list[dict[str, Any]], diff_text: str) -> str:
+    """`diff_text` is the diff the first look was given. One that is far over
+    the limit the first look has is cut, with a marker."""
+    if len(diff_text) > 2 * DIFF_TOTAL_BYTES:
+        diff_text = diff_text[:DIFF_TOTAL_BYTES] + "\n[... diff truncated ...]"
     return (
         "You previously flagged these candidate vulnerabilities:\n\n"
         + json.dumps(candidates, indent=2)
