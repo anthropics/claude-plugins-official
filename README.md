@@ -1,8 +1,9 @@
 # Claude Plugins
 
-Anthropic's own plugins for Claude, and the `claude-plugins-official` marketplace for Claude Code.
+> [!IMPORTANT]
+> **This repository only hosts Anthropic's own plugins.** `.claude-plugin/marketplace.json` is not the list of all Claude plugins. Find plugins at [claude.ai/plugins](https://claude.ai/plugins) and submit yours at [claude.ai/directory/manage](https://claude.ai/directory/manage). Pull requests here are not actively maintained.
 
-> **Submitting a plugin?** Submit it at **[claude.ai/directory/manage](https://claude.ai/directory/manage)**. Plugins accepted there are served across Claude products. Pull requests to this repository are not monitored.
+Anthropic's own plugins for Claude, and the `claude-plugins-official` marketplace for Claude Code.
 
 ## What is changing
 
