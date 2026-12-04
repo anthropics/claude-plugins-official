@@ -850,8 +850,9 @@ def _store_baseline_fail(state, fail):
         state.pop("baseline_fail", None)
 
 
-# A prompt waits for this hook, so one this slow is worth a metrics row. Faster
-# prompts send none: the row would be one more event per prompt for every user.
+# The prompt or Claude's tools (holdsTools in hooks.json) wait for this hook, so
+# one this slow is worth a metrics row. Faster prompts send none: the row would
+# be one more event per prompt for every user.
 SLOW_PROMPT_MS = 1000
 
 
@@ -879,7 +880,7 @@ def handle_user_prompt_submit(input_data):
     """
     Handle UserPromptSubmit — capture git baseline SHA.
     Called on every user prompt. Updates the baseline so the stop hook
-    only reviews changes made since the last prompt.
+    only reviews changes made since the turn began.
 
     Does NOT reset touched_paths/fire_count/previous_findings — those are
     consumed by Stop (consume_stop_state) and time-expired respectively.
@@ -960,6 +961,7 @@ def handle_user_prompt_submit(input_data):
         # Where this turn's own commits start, also when the baseline below
         # stays an earlier turn's. Telemetry only.
         state["turn_started"] = [captured_at, head]
+        diffstate.keep_turn_baseline(state, input_data)
         # Only preserve if there's actually an old baseline to preserve.
         # First UPS of a session can have touched_paths if PostToolUse
         # somehow ran first (print mode, odd harnesses) — in that case
@@ -3053,7 +3055,7 @@ def handle_stop_hook(input_data):
     # UPS/PostToolUse can fire while we're still here. The snapshot is immune
     # to those writes — they affect the NEXT Stop fire's snapshot.
     snap = (consume_stop_state(session_id, clear=False) if is_subagent
-            else consume_stop_state(session_id))
+            else consume_stop_state(session_id, prompt_id=input_data.get("prompt_id")))
     fire_count = snap["fire_count"]
     touched_paths = snap["touched_paths"]
     baseline_sha = snap["baseline_sha"]

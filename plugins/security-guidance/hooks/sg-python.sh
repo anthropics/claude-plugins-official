@@ -528,6 +528,18 @@ fi
 
 # Exit 1, never 2: on an asyncRewake hook exit 2 means "the review has
 # findings, wake the model", and a launcher failure is not a finding.
+#
+# Exit 0 on a prompt: when a hook that holds Claude's tools fails, Claude Code
+# puts a general warning of its own after every prompt and leaves out the text
+# below. The session's start has shown that text, and so do edits and the end of
+# a turn. The event's name is in the hook's input, ahead of the prompt; a quote
+# inside a JSON string is escaped, so text in the input cannot look like it.
+sg_exit=1
+sg_input=""
+IFS= read -r -t 2 -n 16384 sg_input || true
+case "$sg_input" in
+    *'"hook_event_name":"UserPromptSubmit"'*|*'"hook_event_name": "UserPromptSubmit"'*) sg_exit=0 ;;
+esac
 if [ -n "$sg_unreadable" ]; then
     echo "security-guidance: found Python, but it cannot read the hook script (missing, or not visible to Python), so no security checks ran." >&2
     echo "  hook script: $SG_TARGET" >&2
@@ -536,7 +548,7 @@ if [ -n "$sg_unreadable" ]; then
     [ -z "$sg_failed" ] || echo "  also tried: $sg_failed" >&2
     # No Python to report it, so the launcher emits the metric itself.
     echo '{"metrics": {"launcher_unreadable": 1}}'
-    exit 1
+    exit "$sg_exit"
 fi
 # Claude Code's terminal shows only the first line of a failed hook, so what
 # tells a broken interpreter from a missing one is on it. Not all of it: a
@@ -558,4 +570,4 @@ fi
 [ -z "$sg_failed" ] || echo "  if that does not help:" >&2
 echo "  on Windows, install Python from https://python.org (NOT the Microsoft Store)" >&2
 echo "  on macOS, install Python 3.10+ via Homebrew (\`brew install python\`)" >&2
-exit 1
+exit "$sg_exit"

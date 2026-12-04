@@ -8,6 +8,7 @@ that one for a failed hook. See anthropics/claude-code#86709.
 The interpreters are shell scripts, which Git Bash starts as well, so this
 runs on Windows too.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -42,7 +43,7 @@ def _add(folder, name, body):
     path.chmod(0o755)
 
 
-def _run(box, *folders, ostype=None):
+def _run(box, *folders, ostype=None, payload="payload"):
     env = {"HOME": str(box), "SECURITY_WARNINGS_STATE_DIR": str(box / "state")}
     for name in ("SYSTEMROOT", "USERPROFILE", "TEMP"):
         if name in os.environ:
@@ -54,7 +55,7 @@ def _run(box, *folders, ostype=None):
     env["HOOK"] = str(box / "hook.py")
     posix = [_posix(f) for f in (folders or (box / "bin",))]
     return subprocess.run([BASH, "-c", script, "bash", posix[0], _posix(BASH), _posix(SHIM)] + posix[1:],
-                          input="payload", capture_output=True, text=True, timeout=60, env=env, cwd=box)
+                          input=payload, capture_output=True, text=True, timeout=60, env=env, cwd=box)
 
 
 def _posix(path):
@@ -218,3 +219,38 @@ def test_a_failed_name_is_not_reported_when_another_works(box, body):
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "ran payload"
     assert r.stderr == ""
+
+
+def _payload(event, separators=(",", ":"), **more):
+    return json.dumps({"session_id": "s", "transcript_path": "/t", "cwd": "/c",
+                       "hook_event_name": event, **more}, separators=separators)
+
+
+@pytest.mark.parametrize("separators", [(",", ":"), (", ", ": ")])
+@pytest.mark.parametrize("code", [None, 1, 3])
+def test_a_prompt_does_not_fail(box, code, separators):
+    """Claude Code says it in its own words after each prompt otherwise, and the
+    text here is not shown. 3: an interpreter that cannot read the hook."""
+    if code is not None:
+        _add(box / "bin", "python3", "exit %d" % code)
+    r = _run(box, payload=_payload("UserPromptSubmit", separators, prompt="x" * 300_000))
+    assert r.returncode == 0
+    assert r.stderr.startswith("security-guidance: ")
+    # What a prompt hook prints is given to Claude unless it is JSON.
+    assert all(set(json.loads(line)) == {"metrics"} for line in r.stdout.splitlines())
+
+
+@pytest.mark.parametrize("event", ["SessionStart", "PostToolUse", "Stop", "SubagentStop"])
+@pytest.mark.parametrize("code", [None, 1, 3])
+def test_every_other_hook_still_fails(box, event, code):
+    if code is not None:
+        _add(box / "bin", "python3", "exit %d" % code)
+    text = '{"hook_event_name":"UserPromptSubmit"}'
+    r = _run(box, payload=_payload(event, tool_input={"content": text}))
+    assert r.returncode == 1
+    assert r.stderr.startswith("security-guidance: ")
+
+
+@pytest.mark.parametrize("payload", ["", "{}", "\n"])
+def test_without_a_readable_event_it_fails(box, payload):
+    assert _run(box, payload=payload).returncode == 1
