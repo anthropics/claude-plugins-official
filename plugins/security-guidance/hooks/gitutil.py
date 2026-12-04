@@ -2996,26 +2996,67 @@ _SECRET_ORIGIN_COMMITS = 50
 def came_from_secret(repo_root, rev, paths, timeout):
     """Those of `paths` at `rev` that one of the last commits renamed from a
     secret's name, whatever they were called in between. None on error."""
-    try:
-        result = subprocess.run(
-            [*GIT_CMD, "-c", "log.diffMerges=separate", "log", "-m",
-             "-n", str(_SECRET_ORIGIN_COMMITS), "--format=", "--name-status", "-z",
-             "--no-ext-diff", rev, "--"],
-            cwd=repo_root, capture_output=True, timeout=timeout,
-            # A partial clone would download old files to compare them.
-            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
-    except (subprocess.TimeoutExpired, OSError) as e:
-        debug_log(f"came_from_secret: {e}")
-        return None
-    if result.returncode != 0:
-        return None
+    deadline = time.monotonic() + timeout
+
+    def log(*renames):
+        try:
+            result = subprocess.run(
+                [*GIT_CMD, "-c", "log.diffMerges=separate", "log", "-m",
+                 "-n", str(_SECRET_ORIGIN_COMMITS), "--format=", "--name-status", "-z",
+                 "--no-ext-diff", *renames, rev, "--"],
+                cwd=repo_root, capture_output=True,
+                timeout=max(deadline - time.monotonic(), 0.1),
+                # A partial clone would download old files to compare them.
+                env=no_download_env())
+        except (subprocess.TimeoutExpired, OSError) as e:
+            debug_log(f"came_from_secret: {e}")
+            return None
+        return result.stdout if result.returncode == 0 else None
+
+    stdout = log()
+    # In a partial clone the old files may not be here to compare. A rename
+    # that changed nothing is found by the object ids alone.
+    exact_only = stdout is None
+    if exact_only:
+        stdout = log("-M100%")
+        if stdout is None:
+            return None
     # Newest commit first: every name each path has had so far.
     had = {path: {path} for path in paths}
-    for old, new in _name_status_pairs(result.stdout):
+    for old, new in _name_status_pairs(stdout):
         for names in had.values():
             if old and new in names:
                 names.add(old)
-    return {path for path, names in had.items() if any(map(_is_secret_text, names))}
+    secret = {path for path, names in had.items() if any(map(_is_secret_text, names))}
+    if exact_only:
+        # A rename that also changed the file is listed as one file gone and
+        # one added. Where a secret went in these commits, a path that was
+        # added may be it.
+        gone, added = _gone_and_added(stdout)
+        if any(map(_is_secret_text, gone)) and any(
+                names & added for path, names in had.items() if path not in secret):
+            debug_log("came_from_secret: cannot tell without the old files")
+            return None
+    return secret
+
+
+def _gone_and_added(stdout):
+    """(names deleted, changed or renamed away, names added) in `git log
+    --name-status -z` output. A changed file can be what an added one was
+    copied from."""
+    gone, added = set(), set()
+    fields = iter(stdout.decode("utf-8", errors="replace").split("\0"))
+    for status in fields:
+        if status[:1] in ("R", "C"):
+            gone.add(next(fields, ""))
+            next(fields, "")
+        elif status:
+            name = next(fields, "")
+            if status in ("D", "M"):
+                gone.add(name)
+            elif status == "A":
+                added.add(name)
+    return gone, added
 
 
 def git_diff_unpaired(repo_root, revs, paths, timeout):

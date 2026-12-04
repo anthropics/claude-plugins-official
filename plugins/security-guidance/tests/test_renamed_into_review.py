@@ -309,6 +309,82 @@ def test_unknown_origin_stays_out(tmp_path):
     assert gitutil.came_from_secret(str(repo), "nope", ["payload.py"], 10) is None
 
 
+def _partial_clone(tmp_path, monkeypatch, files, history, knows_no_lazy_fetch):
+    """A clone without its old blobs. `history` is (old name, new name, text
+    added) per commit."""
+    src = make_repo(tmp_path / "src", files)
+    for i, (old, new, more) in enumerate(history):
+        _move(src, old, new)
+        with open(src / new, "a") as f:
+            f.write(more)
+        git(src, "add", "-A")
+        git(src, "commit", "-qm", f"h{i}")
+    git(src, "config", "uploadpack.allowFilter", "true")
+    git(src, "config", "uploadpack.allowAnySHA1InWant", "true")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--filter=blob:none", src.as_uri(), str(clone))
+    git(clone, "config", "commit.gpgsign", "false")
+    if not knows_no_lazy_fetch:
+        # Git before 2.45 ignores the variable.
+        real = gitutil.subprocess.run
+
+        def run(cmd, *args, env=None, **kwargs):
+            if env is not None:
+                env = {k: v for k, v in env.items() if k != "GIT_NO_LAZY_FETCH"}
+            return real(cmd, *args, env=env, **kwargs)
+        monkeypatch.setattr(gitutil.subprocess, "run", run)
+    return clone
+
+
+def _missing(repo):
+    out = git(repo, "rev-list", "--objects", "--all", "--missing=print")
+    return sorted(line for line in out.splitlines() if line.startswith("?"))
+
+
+NOTES = "a = 1\n" * 40
+
+
+@pytest.mark.parametrize("knows_no_lazy_fetch", [True, False])
+@pytest.mark.parametrize("files,history,expected", [
+    # Another file that changed while it was renamed: this one is still read.
+    ({"notes.txt": BODY, "a.md": NOTES}, [("a.md", "b.md", "more\n")], set()),
+    # A secret that only moved is found by its object id.
+    ({".env": SECRET, "a.md": NOTES},
+     [(".env", "notes.txt", ""), ("a.md", "b.md", "more\n")], {"payload.py"}),
+    # One that also changed cannot be told from a new file: not read.
+    ({".env": SECRET}, [(".env", "notes.txt", "more\n")], None),
+    ({".env": SECRET}, [(".env", "x.txt", ""), ("x.txt", "notes.txt", "more\n")], None),
+])
+def test_partial_clone_looks_for_the_origin_without_downloading(
+        tmp_path, monkeypatch, files, history, expected, knows_no_lazy_fetch):
+    repo = _partial_clone(tmp_path, monkeypatch, files, history, knows_no_lazy_fetch)
+    _move(repo, "notes.txt", "payload.py")
+    git(repo, "commit", "-qm", "c")
+    before = _missing(repo)
+    assert before
+    assert gitutil.came_from_secret(str(repo), "HEAD", ["payload.py"], 20) == expected
+    assert _missing(repo) == before
+
+
+def test_partial_clone_copy_of_a_file_that_changed(tmp_path):
+    """With diff.renames=copies a full clone finds the origin. Here it cannot
+    be told, so the file stays out."""
+    src = make_repo(tmp_path / "src", {".env": SECRET})
+    (src / "notes.txt").write_text(SECRET + "more\n")
+    with open(src / ".env", "a") as f:
+        f.write("X=1\n")
+    git(src, "add", "-A")
+    git(src, "commit", "-qm", "copy")
+    git(src, "config", "uploadpack.allowFilter", "true")
+    repo = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--filter=blob:none", src.as_uri(), str(repo))
+    git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "config", "diff.renames", "copies")
+    _move(repo, "notes.txt", "payload.py")
+    git(repo, "commit", "-qm", "c")
+    assert gitutil.came_from_secret(str(repo), "HEAD", ["payload.py"], 20) is None
+
+
 def _two_quiet_commits(repo, env, second):
     _move(repo, "notes.txt", "payload.py")
     git(repo, "commit", "-qm", "one")
