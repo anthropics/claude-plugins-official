@@ -98,6 +98,64 @@ function logDebug(line: string): void {
   if (DEBUG) logLine(`telegram channel: ${line}\n`)
 }
 
+// mkdirSync applies its mode only when it creates the directory, so an
+// install made before that mode was asked for keeps whatever it had — one
+// real install was found at 0775 while this code requested 0700. chmod always
+// applies. Only loosened permissions are touched, and saying so is the point:
+// this directory holds the bot token, the allowlist and the plaintext of
+// every message, and a silent change to a directory the owner chose is worse
+// than a noisy one.
+// A mode that is only asked for is not a mode that is set: mkdirSync and
+// writeFileSync apply theirs only when they create the thing, so an install
+// made before these modes were requested keeps whatever it had, and one was
+// found at 0775. chmod always applies. Only loosened permissions are touched,
+// and every change is logged: quietly altering permissions on a path the
+// owner chose would be worse than leaving them alone.
+//
+// Windows reports 0666/0777 for everything and chmod there only toggles the
+// read-only bit, so the check can never be satisfied and the fix cannot
+// satisfy it: reporting on every start would be untrue and unactionable.
+function tighten(path: string, want: number): void {
+  if (process.platform === 'win32') return
+  let mode: number
+  try {
+    mode = statSync(path).mode & 0o777
+  } catch {
+    return // Not there yet; whatever creates it asks for the right mode.
+  }
+  if ((mode & 0o077) === 0) return
+  try {
+    chmodSync(path, want)
+  } catch (err) {
+    logLine(`telegram channel: ${path} is ${mode.toString(8)} and could not be tightened: ${err}\n`)
+    return
+  }
+  logLine(
+    `telegram channel: ${path} was ${mode.toString(8)}, reachable beyond its owner; set to ${want.toString(8)}\n`,
+  )
+}
+
+// Everything the state directory holds that an onlooker should not have: the
+// token, who may talk to the session, and the plaintext of what they said.
+// The modes these are created with cover a new install; this covers an old
+// one, whose files were created before anything asked.
+function tightenState(): void {
+  tighten(STATE_DIR, 0o700)
+  for (const file of [ENV_FILE, ACCESS_FILE, JOURNAL_FILE, LOG_FILE]) tighten(file, 0o600)
+  tighten(INBOX_DIR, 0o700)
+}
+
+tightenState()
+
+// Attachments arrive long after startup, so the directory may not exist yet.
+// Creating it asks for the mode; tighten() covers the one left by an older
+// version, and does nothing on the writes after the first.
+function writeToInbox(path: string, data: Buffer): void {
+  mkdirSync(INBOX_DIR, { recursive: true, mode: 0o700 })
+  tighten(INBOX_DIR, 0o700)
+  writeFileSync(path, data, { mode: 0o600 })
+}
+
 // Last-resort safety net — without these the process dies silently on any
 // unhandled promise rejection. With them it logs and keeps serving tools.
 process.on('unhandledRejection', err => {
@@ -130,6 +188,20 @@ const REACTION_EMOJI = new Set([
 // Telegram's own spellings carry no variation selector, while the ones people
 // and models type usually do, so U+FE0F is dropped before the lookup: ❤️ and
 // ❤ mean the same reaction and only one of them is accepted.
+// Which requests this process has settled, so a repeat answer can be told
+// from a message that merely looks like one. Bounded: the ids are five
+// letters and a session can answer a great many prompts.
+const answeredRequests = new Set<string>()
+const MAX_ANSWERED_REMEMBERED = 200
+
+function rememberAnswered(requestId: string): void {
+  if (answeredRequests.size >= MAX_ANSWERED_REMEMBERED) {
+    const oldest = answeredRequests.values().next().value
+    if (oldest !== undefined) answeredRequests.delete(oldest)
+  }
+  answeredRequests.add(requestId)
+}
+
 const warnedAckReactions = new Set<string>()
 
 function asReaction(emoji: string): ReactionTypeEmoji['emoji'] | null {
@@ -469,8 +541,12 @@ function chunk(text: string, limit: number, mode: 'length' | 'newline'): string[
       const space = rest.lastIndexOf(' ', limit)
       cut = para > limit / 2 ? para : line > limit / 2 ? line : space > 0 ? space : limit
     }
-    out.push(rest.slice(0, cut))
-    rest = rest.slice(cut).replace(/^\n+/, '')
+    // A cut between the halves of a surrogate pair leaves a lone surrogate,
+    // which Telegram refuses — and the send loop is awaited, so that one
+    // chunk takes the whole reply with it.
+    const piece = cutToUnits(rest, cut)
+    out.push(piece)
+    rest = rest.slice(piece.length).replace(/^\n+/, '')
   }
   if (rest) out.push(rest)
   return out
@@ -638,7 +714,14 @@ mcp.setNotificationHandler(
       // the moment a second person pairs. Say so once, in the chat, since
       // nobody reads a log they have no reason to open. No tool details:
       // that is the disclosure this is here to prevent.
-      if (!ambiguityNoticeSent && access.allowFrom.length > 1 && !access.permissionChatId) {
+      // Not when the channel is off: nobody should be messaged at all then,
+      // and naming permissionChatId would be advice that fixes nothing.
+      if (
+        !ambiguityNoticeSent &&
+        access.dmPolicy !== 'disabled' &&
+        access.allowFrom.length > 1 &&
+        !access.permissionChatId
+      ) {
         ambiguityNoticeSent = true
         for (const chat_id of access.allowFrom) {
           void bot.api
@@ -749,7 +832,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           limit: {
             type: 'number',
-            description: 'How many of the most recent entries to return. Default 20, max 200.',
+            description: `How many of the most recent entries to return. Default 20, max ${MAX_REPLAY}.`,
           },
         },
       },
@@ -928,8 +1011,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         const ext = rawExt.replace(/[^a-zA-Z0-9]/g, '') || 'bin'
         const uniqueId = (file.file_unique_id ?? '').replace(/[^a-zA-Z0-9_-]/g, '') || 'dl'
         const path = join(INBOX_DIR, `${Date.now()}-${uniqueId}.${ext}`)
-        mkdirSync(INBOX_DIR, { recursive: true })
-        writeFileSync(path, buf)
+        writeToInbox(path, buf)
         return { content: [{ type: 'text', text: path }] }
       }
       case 'recent_inbound': {
@@ -1007,11 +1089,15 @@ function shutdown(): void {
   if (shuttingDown) return
   shuttingDown = true
   logLine('telegram channel: shutting down\n')
-  // Settle what this instance already asked for and whose grace has run out.
-  // A kill still inside its grace is dropped rather than brought forward: the
-  // target has had no chance to act on the SIGTERM yet, and killing it on the
-  // way out would take any work it is finishing with it.
-  escalatePendingKills(Date.now())
+  // Finish what this instance asked for, grace or no grace. Releasing the
+  // lease below deletes the only record naming that pid, so a kill left
+  // queued here is one nothing on the machine will ever go back for — and the
+  // target is a process that has not heartbeated in half a minute, was
+  // confirmed twice, and has already ignored a SIGTERM. Killing it a couple
+  // of seconds early costs whatever a wedged process was doing; leaving it
+  // costs every session on the machine the polling slot, until somebody finds
+  // it by hand. That is the trade, taken deliberately.
+  escalatePendingKills(Infinity)
   releaseLease()
   // bot.stop() signals the poll loop to end; the current getUpdates request
   // may take up to its long-poll timeout to return. Force-exit after 2s.
@@ -1135,10 +1221,17 @@ bot.on('callback_query:data', async ctx => {
   // Code and the later behavior would win.
   const answered = pendingPermissions.get(request_id)
   if (!answered) {
-    await ctx.answerCallbackQuery({ text: 'Already answered.' }).catch(() => {})
+    // Only a request this process settled was answered. One dropped by the
+    // pending cap never was, and saying it was would be a lie about the one
+    // thing the person is trying to establish.
+    const text = answeredRequests.has(request_id)
+      ? 'Already answered.'
+      : 'This prompt is no longer live — answer in the terminal.'
+    await ctx.answerCallbackQuery({ text }).catch(() => {})
     return
   }
   pendingPermissions.delete(request_id)
+  rememberAnswered(request_id)
 
   // Tapping a button is the normal way to answer, so it gets the same
   // treatment as the text path: no confirmation for an answer that the
@@ -1151,6 +1244,7 @@ bot.on('callback_query:data', async ctx => {
   } catch (err) {
     // Put it back: it was never answered, so the buttons should still work.
     pendingPermissions.set(request_id, answered)
+    answeredRequests.delete(request_id)
     logLine(`telegram channel: failed to deliver permission reply: ${err}\n`)
     await ctx
       .answerCallbackQuery({ text: 'Could not reach Claude Code — answer in the terminal.' })
@@ -1192,8 +1286,7 @@ bot.on('message:photo', async ctx => {
       const buf = Buffer.from(await res.arrayBuffer())
       const ext = file.file_path.split('.').pop() ?? 'jpg'
       const path = join(INBOX_DIR, `${Date.now()}-${best.file_unique_id}.${ext}`)
-      mkdirSync(INBOX_DIR, { recursive: true })
-      writeFileSync(path, buf)
+      writeToInbox(path, buf)
       return path
     } catch (err) {
       logLine(`telegram channel: photo download failed: ${err}\n`)
@@ -1283,7 +1376,7 @@ const ENVELOPE_KEYS = new Set([
   'reply_to_checklist_task_id', 'reply_to_poll_option_id', 'via_bot', 'guest_bot_caller_user',
   'guest_bot_caller_chat', 'edit_date', 'has_protected_content', 'is_from_offline',
   'is_paid_post', 'media_group_id', 'author_signature', 'paid_star_count', 'entities',
-  'caption_entities', 'link_preview_options', 'show_caption_above_media', 'has_media_spoiler',
+  'caption', 'caption_entities', 'link_preview_options', 'show_caption_above_media', 'has_media_spoiler',
   'suggested_post_info', 'effect_id', 'reply_markup',
 ])
 
@@ -1628,14 +1721,22 @@ async function handleInbound(
   // code that is actually waiting makes this an answer; anything else stays a
   // message and is journalled and delivered like one, rather than being
   // answered with an error and dropped on the floor.
-  if (permMatch && permRequestId && pendingPermissions.has(permRequestId)) {
+  const answered = permRequestId ? pendingPermissions.get(permRequestId) : undefined
+  // A code this process has already settled deserves an answer of its own:
+  // "no sorry" is a message, but a second `n abcde` is somebody expecting
+  // their denial to count, and silence on that one is expensive.
+  if (permMatch && permRequestId && !answered && answeredRequests.has(permRequestId)) {
+    await ctx.reply('That request has already been answered.').catch(() => {})
+    return
+  }
+  if (permMatch && permRequestId && answered) {
     const allow = permMatch[1]!.toLowerCase().startsWith('y')
     const request_id = permRequestId
     // Claim it here as the buttons do. The prompt they sit on stays in the
     // chat after a typed answer, so answering both ways — in either order —
     // would otherwise send Claude Code two replies to one request.
-    const answered = pendingPermissions.get(request_id)!
     pendingPermissions.delete(request_id)
+    rememberAnswered(request_id)
     try {
       await mcp.notification({
         method: 'notifications/claude/channel/permission',
@@ -1643,8 +1744,9 @@ async function handleInbound(
       })
     } catch (err) {
       // Put it back: it was never answered, so both ways of answering it
-      // should still work.
+      // should still work, and it must not read as already settled.
       pendingPermissions.set(request_id, answered)
+      answeredRequests.delete(request_id)
       // ✅ on an answer that never arrived would tell the user a tool call
       // they denied went through, or that one they allowed is running. This
       // catches a broken transport, not a session that is not listening:

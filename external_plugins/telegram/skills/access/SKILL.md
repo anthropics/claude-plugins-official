@@ -83,9 +83,12 @@ Parse `$ARGUMENTS` (space-separated). If empty or unrecognized, show status.
 4. Add `senderId` to `allowFrom` (dedupe).
 5. Delete `pending[<code>]`.
 6. Write the updated access.json.
-7. `mkdir -p <state-dir>/approved` then write
+7. `mkdir -p -m 700 <state-dir>/approved` then write
    `<state-dir>/approved/<senderId>` with `chatId` as the
    file contents. The channel server polls this dir and sends "you're in".
+   Mode `700` because the directory names who is allowed to talk to the
+   session; `mkdir -m` does not change one that already exists, so `chmod
+   700` it as well.
 8. Confirm: who was approved (senderId).
 
 ### `deny <code>`
@@ -134,10 +137,11 @@ Validate types:
 - `textChunkLimit`: number
 - `chunkMode`: `length` | `newline`
 - `mentionPatterns`: JSON array of regex strings
-- `permissionChatId`: a **quoted string**, matching an `allowFrom` entry, for
-  the one person who receives permission prompts. Written unquoted it matches
-  nothing and silently stops them. Only needed when more than one person is
-  paired; without it such an install gets no prompts on Telegram.
+- `permissionChatId`: the id, matching an `allowFrom` entry, of the one person
+  who receives permission prompts. Write it as a quoted string to match the
+  rest of the file; a bare number is read the same way. Only needed when more
+  than one person is paired; without it such an install gets no prompts on
+  Telegram, and `server.log` says so.
 - `pollerTakeoverSeconds`: number of seconds a newly started session waits
   before taking the Telegram polling slot from a session that already has it.
   `0` means never take it. Default 120.

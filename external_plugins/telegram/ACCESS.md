@@ -15,7 +15,7 @@ Alongside it the server keeps `inbound.jsonl`, a journal of received messages �
 | Default policy | `pairing` |
 | Sender ID | Numeric user ID (e.g. `412587349`) |
 | Group key | Supergroup ID (negative, `-100…` prefix) |
-| `ackReaction` quirk | Fixed whitelist only; non-whitelisted emoji silently do nothing |
+| `ackReaction` quirk | Fixed whitelist only; a value outside it acks nothing, and is logged once |
 | Config file | `~/.claude/channels/telegram/access.json` |
 | Message journal | `~/.claude/channels/telegram/inbound.jsonl`, last 500 or 7 days |
 | Server log | `~/.claude/channels/telegram/server.log`, newest 256 KB |
@@ -130,7 +130,8 @@ What that means for you:
 - **Message text is on disk**, including group messages and forwarded third-party content, in a file mode `600` inside a directory mode `700`. The plugin never sends it to Telegram: `reply` refuses any file inside the state directory.
 - **It is capped** at the most recent 500 entries or 7 days, whichever comes first. Entries past the cap are never replayed, even before the file is next rewritten.
 - **It is shared between sessions.** Every Claude Code session on the machine reads the same file, which is what makes recovery work — the session that lost the message is usually not the one you ask about it. A session in an unrelated project can therefore replay messages that arrived for another.
-- Inbound photos are already stored in `inbox/`; this adds the text beside them.
+- Inbound photos are already stored in `inbox/`; this adds the text beside them. Attachments are written mode `600` into an `inbox/` of mode `700`, the same as the journal.
+- **Permissions are enforced, not just requested.** Creating a directory with a mode only sets it when the directory did not already exist, so an install made before these modes were asked for kept whatever it had — one was found at `0775`. The server now checks the state directory at startup, tightens it to `700` if anything outside the owner can read it, and writes a line to `server.log` saying what it was, because silently changing permissions on a directory you chose would be worse than leaving them.
 
 Delete `inbound.jsonl` at any time; it is recreated on the next message.
 
