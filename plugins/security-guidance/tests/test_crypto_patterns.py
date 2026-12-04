@@ -229,5 +229,5 @@ def test_repeated_openings_stay_quick(unit):
 def test_long_words_stay_quick(start):
     begin = time.monotonic()
     for path in ("a.go", "a.rs"):
-        hook.check_patterns(path, start * 40 + ("a" * 1990 + "\n") * 100)
+        hook.check_patterns(path, start * 40 + ("a" * 1990 + "\n" + "a$" * 995 + "\n") * 50)
     assert time.monotonic() - begin < 20

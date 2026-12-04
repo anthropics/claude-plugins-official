@@ -59,7 +59,7 @@ def _prepared(check):
     """Run `check` on the text with call chains on one line, and without Rust test modules."""
     def run(text):
         # A word this long is data, and slow to search.
-        text = re.sub(r"\w{100,}", "_" * 20, _short_lines(text[:_MAX_TEXT]))
+        text = re.sub(r"[\w$]{100,}", "_" * 20, _short_lines(text[:_MAX_TEXT]))
         if "#[cfg(test)]" in text:
             text = _without_rust_tests(text)
         return check(_short_lines(re.sub(r"\n[ \t]{1,80}(?=\.\w)", "", text)))
