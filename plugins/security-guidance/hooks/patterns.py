@@ -64,6 +64,24 @@ def _page_function_call():
 
 _PAGE_FUNCTION_CALL = _page_function_call()
 
+
+def _child_process_exec():
+    """`child_process.exec` and `execSync`, and `execFile` only next to a shell.
+
+    execFile() is what the warning recommends: it starts the program itself.
+    It runs a shell only with a `shell` option or a shell as the program, so
+    one of those has to be named shortly after the call, or before it (options
+    built first). Every repeat is bounded.
+    """
+    shell = (r"(?:\bshell\b(?!\s{0,20}:\s{0,20}false)"
+             r"|[\x22\x27`/\\](?:(?:ba|z|da|k)?sh|cmd|powershell|pwsh)(?:\.exe)?[\x22\x27`])")
+    return (r"child_process\.exec(?!File)"
+            rf"|child_process\.execFile(?=[\s\S]{{0,400}}?{shell})"
+            rf"|{shell}[\s\S]{{0,400}}?child_process\.execFile")
+
+
+_CHILD_PROCESS_EXEC = _child_process_exec()
+
 # Security patterns configuration
 SECURITY_PATTERNS = [
     {
@@ -111,8 +129,8 @@ Other risky inputs to be careful with:
         # Gate to JS/TS files — bare `exec(` otherwise fires on Python's
         # exec() and on prose/docstrings mentioning exec.
         "path_filter": lambda p: p.endswith(_JS_EXTS),
-        "substrings": ["child_process.exec", "execSync("],
-        "regex": r"(?<![a-zA-Z0-9_\.])exec\(",
+        "substrings": ["execSync("],
+        "regex": r"(?<![a-zA-Z0-9_\.])exec\(|" + _CHILD_PROCESS_EXEC,
         "reminder": """⚠️ Security Warning: Using child_process.exec() can lead to command injection vulnerabilities.
 
 exec() runs the command string through a shell, so any user input interpolated into it can inject arbitrary commands. Prefer child_process.execFile() (or spawn()) with an argument array instead of building a shell string.
@@ -169,8 +187,8 @@ Only use exec() if you absolutely need shell features and the input is guarantee
         # docs/example HTML, playground/self-contained skills that hardcode
         # innerHTML strings with zero user input (#410).
         "path_filter": lambda p: p.endswith(_JS_EXTS),
-        # An assignment, not a `==` or `===` comparison.
-        "regex": r"\.innerHTML ?=(?!=)",
+        # An assignment (`=` or `+=`), not a `==` or `===` comparison.
+        "regex": r"\.innerHTML\s*\+?=(?!=)",
         "reminder": "⚠️ Security Warning: Setting innerHTML with untrusted content can lead to XSS vulnerabilities. Use textContent for plain text or safe DOM methods for HTML content. If you need HTML support, consider using an HTML sanitizer library such as DOMPurify.",
     },
     {
@@ -273,7 +291,7 @@ Additionally, validate user inputs:
         "ruleName": "outerHTML_xss",
         # Browser DOM API: only meaningful in JS/TS source.
         "path_filter": lambda p: p.endswith(_JS_EXTS),
-        "regex": r"\.outerHTML ?=(?!=)",
+        "regex": r"\.outerHTML\s*\+?=(?!=)",
         "reminder": "⚠️ Security Warning: Use textContent or sanitize with DOMPurify. outerHTML assignment is an XSS sink equivalent to innerHTML.",
     },
     {
