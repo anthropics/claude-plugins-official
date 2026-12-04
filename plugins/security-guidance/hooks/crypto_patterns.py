@@ -20,7 +20,7 @@ _TEST_FILE = re.compile(
 _MAX_NAMES = 40
 # and no more text than this is looked at, in all and after a variable is set.
 _MAX_TEXT = 200_000
-_MAX_SCOPE = 20_000
+_MAX_SCOPE = 100_000
 
 
 def _applies(*exts):
