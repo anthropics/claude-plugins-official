@@ -107,3 +107,56 @@ def test_worker_that_cannot_start_falls_back(monkeypatch):
 def test_worker_that_fails_falls_back(monkeypatch):
     monkeypatch.setattr(extensibility, "_REGEX_WORKER", "import sys; sys.exit(1)")
     assert _check(monkeypatch, [_rule("r", "x")], "x") == ["user:r"]
+
+
+def _starts(monkeypatch, *seconds, then=None):
+    """Delay the first starts of the worker by `seconds`, then do `then`."""
+    real, waits = subprocess.run, list(seconds)
+
+    def run(cmd, **kwargs):
+        if waits:
+            cmd = [*cmd[:-1], f"import time; time.sleep({waits.pop(0)})\n" + cmd[-1]]
+        elif then is not None:
+            return then(cmd, **kwargs)
+        return real(cmd, **kwargs)
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+def test_slow_start_drops_no_rule(monkeypatch):
+    _short_limit(monkeypatch)
+    _starts(monkeypatch, 2.5)
+    rules = [_rule("a", "needle"), _rule("b", "absent"), _rule("c", "needle")]
+    assert _check(monkeypatch, rules, "needle") == ["user:a", "user:c"]
+    assert not extensibility._stopped_regexes
+    assert extensibility.slowest_regex < 1
+    # Nor does it use up the time of the searches.
+    assert extensibility._regex_seconds_left > 2.5
+
+
+def test_start_without_end_is_given_up_and_blames_no_rule(monkeypatch):
+    monkeypatch.setattr(extensibility, "REGEX_START_LIMIT_S", 0.2)
+    _short_limit(monkeypatch, 1.0)
+    _starts(monkeypatch, 30)
+    started = time.perf_counter()
+    assert _check(monkeypatch, [_rule("a", "needle"), _rule("b", "needle")], "needle") == []
+    assert time.perf_counter() - started < 5
+    assert not extensibility._stopped_regexes
+    assert extensibility.slowest_regex == 0
+
+
+def _cannot_start(cmd, **kwargs):
+    raise OSError("no")
+
+
+def _exits_at_once(cmd, **kwargs):
+    return subprocess.CompletedProcess(cmd, 1, b"", b"")
+
+
+@pytest.mark.parametrize("then", [_cannot_start, _exits_at_once])
+def test_second_worker_that_fails_searches_only_what_is_left(monkeypatch, then):
+    _short_limit(monkeypatch)
+    _starts(monkeypatch, 0, then=then)
+    rules = [_rule("before", "a!"), _rule("slow", SLOW), _rule("after", "a!")]
+    started = time.perf_counter()
+    assert _check(monkeypatch, rules, SLOW_TEXT) == ["user:before", "user:after"]
+    assert time.perf_counter() - started < 8
