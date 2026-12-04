@@ -3479,7 +3479,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/getsentry/plugin-claude.git",
-        "sha": "73e53541d7af21672e27428c7067f4264b8a3d65"
+        "sha": "d2388177a1d6b2726d55befcb829908bda149ed8"
       },
       "homepage": "https://github.com/getsentry/plugin-claude"
     },
