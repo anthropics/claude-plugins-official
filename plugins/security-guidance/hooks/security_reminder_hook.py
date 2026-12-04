@@ -756,7 +756,8 @@ def _notebook_cell_sources(content):
 
 def check_patterns(file_path, content):
     """Check if file path or content matches any security patterns. Returns ALL matches."""
-    normalized_path = file_path.lstrip("/")
+    # Claude Code sends backslashes on Windows; the rules are written with "/".
+    normalized_path = file_path.replace("\\", "/").lstrip("/")
     matches = []
 
     # A saved notebook is JSON: its string escapes hide code from the rules
@@ -3827,6 +3828,9 @@ def main():
                 baseline_content = get_baseline_file_content(session_id, file_path, cwd)
                 if baseline_content is not None:
                     baseline_matches = set(r for r, _ in check_patterns(file_path, baseline_content))
+                    # A path rule matches every version of the file, so the
+                    # baseline says nothing about it.
+                    baseline_matches -= {p["ruleName"] for p in SECURITY_PATTERNS if "path_check" in p}
                     pattern_matches = [(r, msg) for r, msg in pattern_matches if r not in baseline_matches]
                     if pattern_matches:
                         debug_log(f"New patterns (not in baseline): {[r for r, _ in pattern_matches]}")
