@@ -794,6 +794,12 @@ def check_patterns(file_path, content):
                     matched = True
                     break
 
+        if not matched and "check" in pattern and content:
+            try:
+                matched = pattern["check"](content)
+            except Exception:
+                pass
+
         if not matched and "regex" in pattern and content:
             if "_source" in pattern:  # a custom rule: searched below
                 custom_searches.append((len(matches), pattern))
