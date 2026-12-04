@@ -2939,7 +2939,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/postmanlabs/postman-plugin.git",
-        "sha": "d1f1cb9d0fba1c7442469fa68e14846ec966daf0"
+        "sha": "a57d332414f13c8b68558f3dc6818a30f22236c0"
       },
       "homepage": "https://github.com/postmanlabs/postman-plugin"
     },
