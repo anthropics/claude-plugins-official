@@ -114,14 +114,136 @@ class ShardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as ws:
             for name in ('a', 'b'):
                 write(ws, f'legacy/s/pkg/{name}/X.java', 'a\n' * 50)
+            write(ws, 'legacy/s/test/T.java')
             children = [{'kind': 'module', 'id': f'pkg/{n}', 'name': f'pkg/{n}', 'file': 'pkg', 'loc': 900} for n in ('a', 'b')]
             topology = {'root': {'kind': 'system', 'id': 'sys', 'children': [{'kind': 'domain', 'name': 'D', 'id': 'd', 'children': children}]}}
             write(ws, 'analysis/s/topology.json', json.dumps(topology))
             done = run('make_shards.py', 's', '--workspace', ws)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn('cannot be sharded by module', done.stdout)
+            self.assertIn('left out: 1 tests', done.stdout)
             shards = load(os.path.join(ws, 'analysis/s/extract-rules.modules.json'))
             self.assertEqual(sorted(f for sh in shards for f in sh['files']), ['pkg/a/X.java', 'pkg/b/X.java'])
+
+    def test_database_code_is_sharded_and_unknown_extensions_are_counted(self):
+        with tempfile.TemporaryDirectory() as ws:
+            for name in ('a.prc', 'b.PLS', 'c.trg', 'd.fnc', 'e.pc', 'f.tsql'):
+                write(ws, f'legacy/s/db/{name}', 'a\n' * 5)
+            for name in ('r1.xyz', 'r2.xyz', 'MEMBER', 'README.md', 'x.a b;c'):
+                write(ws, f'legacy/s/db/{name}')
+            done = run('make_shards.py', 's', '--workspace', ws)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            shards = load(os.path.join(ws, 'analysis/s/extract-rules.modules.json'))
+            self.assertEqual(len(shards[0]['files']), 6)
+            note = [line for line in done.stdout.splitlines() if 'not a known source type' in line][0]
+            for part in ('2 .xyz', '1 with no extension', '1 with an unusual extension'):
+                self.assertIn(part, note)
+            self.assertNotIn('.md', note)
+            self.assertNotIn('a b;c', done.stdout)
+
+    def test_unknown_extensions_are_named_when_nothing_is_sharded(self):
+        with tempfile.TemporaryDirectory() as ws:
+            write(ws, 'legacy/s/a.xyz')
+            done = run('make_shards.py', 's', '--workspace', ws)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn('1 .xyz', done.stderr)
+
+    def test_utf16_source_is_text_and_binary_is_not(self):
+        with tempfile.TemporaryDirectory() as ws:
+            os.makedirs(os.path.join(ws, 'legacy/s'))
+            for name, data in (('le.sql', b'\xff\xfe' + 'SELECT 1\r\nGO\r\n'.encode('utf-16-le')),
+                               ('be.sql', b'\xfe\xff' + 'SELECT 1\nGO'.encode('utf-16-be')),
+                               ('blob.sql', b'ab\x00\x01cd')):
+                with open(os.path.join(ws, 'legacy/s', name), 'wb') as handle:
+                    handle.write(data)
+            done = run('make_shards.py', 's', '--workspace', ws)
+            shards = load(os.path.join(ws, 'analysis/s/extract-rules.modules.json'))
+            self.assertEqual((shards[0]['files'], shards[0]['loc']), (['be.sql', 'le.sql'], 4))
+            self.assertIn('binary, unreadable or over 5 MB: "blob.sql"', done.stdout)
+            self.assertNotIn('tiny estate', done.stdout)
+
+    def test_a_few_very_large_files_are_not_a_tiny_estate(self):
+        with tempfile.TemporaryDirectory() as ws:
+            write(ws, 'legacy/small/a.sql', 'a\n' * 200)
+            self.assertIn('tiny estate', run('make_shards.py', 'small', '--workspace', ws).stdout)
+            for i in range(4):
+                write(ws, f'legacy/big/p{i}.sql', 'a\n' * 4000)
+            self.assertNotIn('tiny estate', run('make_shards.py', 'big', '--workspace', ws).stdout)
+            self.assertNotIn('tiny estate', run('make_shards.py', 'big', 'p0*', '--workspace', ws).stdout)
+
+    def test_source_files_the_map_leaves_out_are_reported(self):
+        with tempfile.TemporaryDirectory() as ws:
+            write(ws, 'legacy/s/A.cs', 'a\n' * 400)
+            write(ws, 'legacy/s/db/big.sql', 'a\n' * 900)
+            write(ws, 'legacy/s/db/q.xyz')
+            write(ws, 'legacy/s/db/job.sql', 'a\n' * 100)
+            topology = {'root': {'kind': 'system', 'id': 'sys', 'children': [
+                {'kind': 'module', 'id': 'A', 'name': 'A', 'file': './A.cs', 'loc': 400},
+                {'kind': 'job', 'id': 'J', 'name': 'J', 'file': 'db/job.sql', 'loc': 100}]}}
+            write(ws, 'analysis/s/topology.json', json.dumps(topology))
+            done = run('make_shards.py', 's', '--workspace', ws)
+            self.assertIn('2 source file(s) (1000 lines: 2 .sql) are not modules in the map', done.stdout)
+            self.assertIn('not a known source type (1 .xyz)', done.stdout)
+            self.assertIn('"db/big.sql" (900 lines)', done.stdout)
+            self.assertNotIn('not modules in the map', run('make_shards.py', 's', 'A*', '--workspace', ws).stdout)
+            self.assertNotIn('not modules in the map', run('make_shards.py', 's', '--unmapped', '--workspace', ws).stdout)
+            shards = load(os.path.join(ws, 'analysis/s/extract-rules.modules.json'))
+            self.assertEqual(sorted(f for s in shards for f in s['files']), ['./A.cs', 'db/big.sql', 'db/job.sql'])
+
+    def test_a_long_file_is_cut_between_blocks_into_ranges_that_cover_it(self):
+        block = 'IF x\nBEGIN\n' + '    SET y\n' * 37 + 'END\n\n'      # 41 lines
+        with tempfile.TemporaryDirectory() as ws:
+            write(ws, 'legacy/s/long.sql', block * 100)
+            write(ws, 'legacy/s/no_blank_lines.sql', 'a\n' * 1600)
+            write(ws, 'legacy/s/short.sql', 'a\n' * 1400)
+            done = run('make_shards.py', 's', '--workspace', ws)
+            self.assertIn('3 files in all, 7100 lines', done.stdout)
+            self.assertIn('2 long file(s) were cut into 7 shards', done.stdout)
+            self.assertIn('"long.sql" (5 shards)', done.stdout)
+            shards = load(os.path.join(ws, 'analysis/s/extract-rules.modules.json'))
+            for name, total, parts in (('long.sql', 4100, 5), ('no_blank_lines.sql', 1600, 2)):
+                ranges = [s['lines'] for s in shards if s['files'] == [name]]
+                self.assertEqual(len(ranges), parts)
+                self.assertEqual([first for first, _ in ranges], [1] + [last + 1 for _, last in ranges[:-1]])
+                self.assertEqual(ranges[-1][1], total)
+            self.assertTrue(all(s['lines'][0] % 41 == 1 for s in shards if s['files'] == ['long.sql']))
+            self.assertNotIn('lines', [s for s in shards if s['files'] == ['short.sql']][0])
+            self.assertEqual(len({s['name'] for s in shards}), len(shards))
+
+    def test_a_long_map_module_is_cut_too(self):
+        with tempfile.TemporaryDirectory() as ws:
+            write(ws, 'legacy/s/A.cbl', 'a\n' * 2500)
+            write(ws, 'legacy/s/B.cbl', 'a\n' * 10)
+            topology = {'root': {'kind': 'system', 'id': 'sys', 'children': [
+                {'kind': 'module', 'id': 'A', 'name': 'A', 'file': 'A.cbl', 'loc': 100},      # an out-of-date size
+                {'kind': 'module', 'id': 'B', 'name': 'B', 'file': 'B.cbl', 'loc': 10}]}}
+            write(ws, 'analysis/s/topology.json', json.dumps(topology))
+            self.assertEqual(run('make_shards.py', 's', '--workspace', ws).returncode, 0)
+            shards = load(os.path.join(ws, 'analysis/s/extract-rules.modules.json'))
+            self.assertEqual([s.get('lines') for s in shards], [[1, 833], [834, 1666], [1667, 2500], None])
+
+    def test_both_depths_are_estimated(self):
+        with tempfile.TemporaryDirectory() as ws:
+            write(ws, 'legacy/tiny/a.sql', 'a\n' * 200)
+            self.assertIn('Standard 20 to 100 agents (about 0.3M to 1.6M tokens); Thorough 20 to 150 agents',
+                          run('make_shards.py', 'tiny', '--workspace', ws).stdout)
+            write(ws, 'legacy/big/a.sql', 'a\n' * 10000)
+            self.assertIn('Standard 150 to 550 agents (about 2.4M to 8.8M tokens); Thorough 200 to 1900 agents (about 3.2M to 30.4M tokens)',
+                          run('make_shards.py', 'big', '--workspace', ws).stdout)
+            for i in range(40):
+                write(ws, f'legacy/many/d{i}/a.sql', 'a\n' * 5)
+            self.assertIn('Standard 20 to 440 agents', run('make_shards.py', 'many', '--workspace', ws).stdout)
+            write(ws, 'legacy/small/a.sql', 'a\n' * 1001)
+            write(ws, 'legacy/small/x/b.sql', 'a\n' * 184)
+            self.assertIn('Standard 20 to 100 agents', run('make_shards.py', 'small', '--workspace', ws).stdout)
+
+    def test_the_estimate_counts_the_files_whatever_the_map_says(self):
+        with tempfile.TemporaryDirectory() as ws:
+            write(ws, 'legacy/s/A.cbl', 'a\n' * 1400)
+            for size in ({}, {'loc': 400}):
+                topology = {'root': {'kind': 'system', 'id': 'sys', 'children': [{'kind': 'module', 'id': 'A', 'name': 'A', 'file': 'A.cbl', **size}]}}
+                write(ws, 'analysis/s/topology.json', json.dumps(topology))
+                self.assertIn('Standard 30 to 80 agents', run('make_shards.py', 's', '--workspace', ws).stdout)
 
     def test_missing_source_says_what_to_do(self):
         with tempfile.TemporaryDirectory() as ws:
@@ -186,6 +308,24 @@ class RenderTests(unittest.TestCase):
             self.assertIn('- Twiddle factors (b.c:3-4) into Twiddle table', text)
             self.assertIn('**Also cited:** b.c:3-4', text)
             self.assertNotIn('\n# fake heading', text)
+
+    def test_a_long_edge_case_keeps_its_ending(self):
+        case = 'when the account is overdue ' * 10 + 'the fee is 12.5% capped at 400.00'
+        result = {'confirmedRules': [{'name': 'Fee', 'category': 'Calculation', 'priority': 'P1', 'source': 'a.sql:1-2', 'plainEnglish': 'x',
+                                      'given': 'g', 'when': 'w', 'then': 't', 'confidence': 'High', 'edgeCases': [case]}]}
+        with tempfile.TemporaryDirectory() as ws:
+            write(ws, 'analysis/s/rules_result.json', json.dumps(result))
+            self.assertEqual(run('render_rules.py', 's', '--workspace', ws).returncode, 0)
+            with open(os.path.join(ws, 'analysis/s/BUSINESS_RULES.md'), encoding='utf-8') as handle:
+                self.assertIn('capped at 400.00', handle.read())
+
+    def test_the_depth_is_shown(self):
+        with tempfile.TemporaryDirectory() as ws:
+            for stats, times in (({'depth': 'thorough', 'agents': 7, 'estimate': 'Standard 20 to 100 agents;\nThorough 20 to 150'}, 1), ({}, 0)):
+                write(ws, 'analysis/s/rules_result.json', json.dumps({'confirmedRules': [], 'stats': stats}))
+                self.assertEqual(run('render_rules.py', 's', '--workspace', ws).returncode, 0)
+                with open(os.path.join(ws, 'analysis/s/BUSINESS_RULES.md'), encoding='utf-8') as handle:
+                    self.assertEqual(handle.read().count('Extraction depth: thorough; 7 agents. Estimated before the run: Standard 20 to 100 agents; Thorough 20 to 150.'), times)
 
     def test_unreadable_result_is_an_error(self):
         with tempfile.TemporaryDirectory() as ws:
