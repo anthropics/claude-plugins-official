@@ -1942,7 +1942,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/intuit/quickbooks-claude-plugin.git",
-        "sha": "c8daa17a64d4d0fdeabdf0516524f72549b6ad19"
+        "sha": "62dd5d5a06ff79a313edec7f569d55aeafbeda7e"
       },
       "homepage": "https://github.com/intuit/quickbooks-claude-plugin"
     },
