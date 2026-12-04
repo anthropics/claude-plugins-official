@@ -216,6 +216,7 @@ def test_test_files_get_no_warning():
     "x = Buffer.alloc(12)\n", "h = jwt.get_unverified_header(t)\n", "#[cfg(test)]\nmod a {\n",
     "createHmac(", "secret + ", "a::", "strings.string(", "req.headers.token == ", "\t{\n",
     "mac := hmac.New(sha256.New, k)\nsum := mac.Sum(nil)\nif a == b {}\n", "x, pass, ok := r.BasicAuth()\n",
+    ".salt=salt=", "\n  .salt(salt = x)", "a.b(c)(",
 ])
 def test_repeated_openings_stay_quick(unit):
     start = time.monotonic()

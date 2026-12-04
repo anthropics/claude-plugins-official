@@ -16,8 +16,11 @@ _TEST_FILE = re.compile(
     r"(?:_test\.go|(?:^|[/\\])(?:test_[^/\\]*|[^/\\]*_tests?|tests?|conftest)\.(?:py|rs)"
     r"|\.(?:test|spec|cy|stories)\.\w+)$|[/\\](?:__tests__|testdata)[/\\]")
 
-# More variables than this in one edit are not followed.
+# These keep one edit quick to check. More variables than this are not followed,
 _MAX_NAMES = 40
+# and no more text than this is looked at, in all and after a variable is set.
+_MAX_TEXT = 200_000
+_MAX_SCOPE = 20_000
 
 
 def _applies(*exts):
@@ -27,9 +30,10 @@ def _applies(*exts):
 _CODE = _applies(".go", ".py", ".rs", *_JS_EXTS)
 
 
-def _without_rust_tests(lines):
+def _without_rust_tests(text):
+    kept = []
     end = after = None
-    for line in lines:
+    for line in text.split("\n"):
         if end is not None:
             if line.rstrip() == end:
                 end = None
@@ -41,17 +45,23 @@ def _without_rust_tests(lines):
             after = line[:_indent(line)]
         elif line.strip() and not line.lstrip().startswith(("#[", "//")):
             after = None
-        yield line
+        kept.append(line)
+    # A module that does not end is not one this can follow.
+    return text if end else "\n".join(kept)
+
+
+def _short_lines(text):
+    """`text` without lines too long to be written by hand."""
+    return "\n".join(line if len(line) < 2000 else "" for line in text.split("\n"))
 
 
 def _prepared(check):
-    """Run `check` on the text with call chains on one line, without Rust test modules
-    and without lines too long to be written by hand."""
+    """Run `check` on the text with call chains on one line, and without Rust test modules."""
     def run(text):
-        lines = (line if len(line) < 2000 else "" for line in text.split("\n"))
-        text = "\n".join(_without_rust_tests(lines) if "#[cfg(test)]" in text else lines)
-        text = re.sub(r"\n[ \t]{1,80}(?=\.\w)", "", text)
-        return check(text)
+        text = _short_lines(text[:_MAX_TEXT])
+        if "#[cfg(test)]" in text:
+            text = _without_rust_tests(text)
+        return check(_short_lines(re.sub(r"\n[ \t]{1,80}(?=\.\w)", "", text)))
     return run
 
 
@@ -62,6 +72,7 @@ def _indent(line):
 def _scope(text, start):
     """The text from `start` up to the end of the block it is in."""
     line_start = text.rfind("\n", 0, start) + 1
+    text = text[:start + _MAX_SCOPE]
     end = text.find("\n", start)
     if end < 0:
         return text[start:]
@@ -116,7 +127,7 @@ _FUNCTION = re.compile(
     # A class method, or a class field that holds a function.
     r"|^\s*(?:(?:public|private|protected|static|override|readonly|async)\s+)*"
     r"(?!(?:if|for|while|switch|catch|with|function)\b)([\w$]+)\s*"
-    r"(?:=\s*(?:async\s*)?\(|\([^;\n]*\)\s*(?::[^={\n]{1,80})?\{\s*$)")
+    r"(?:=\s*(?:async\s*)?\(|\([^;\n]{0,300}\)\s*(?::[^={\n]{1,80})?\{\s*$)")
 
 
 def _enclosing_functions(text, pos):
@@ -266,7 +277,7 @@ def _returned(text, pos, depth):
         # The last expression of a function that has no return.
         return not rest.strip(" \t\n)]};,") and not re.match(r"\s*(?:if|for|while)\b", text[start:pos])
     for name in filter(None, held[-1]):
-        if re.search(rf"\breturn\b[^\n;]*{_name(name)}{_KEPT}|\n\s*{_name(name)}(?:\.\w+\([^\n]*\))*\s*$", rest):
+        if re.search(rf"\breturn\b[^\n;]*{_name(name)}{_KEPT}|\n\s*{_name(name)}(?:\.\w+\([^()\n]*\))*\s*$", rest):
             return True
         # Or it is put into another value that is returned.
         for into in re.findall(rf"(?m)^\s*(?:(?:const|let|var)\s)?([\w$]+)(?:\[[^\]\n]*\])?\s?[:+]?=(?!=)[^\n]*{_name(name)}", rest)[:3]:
@@ -349,7 +360,7 @@ _AEAD_PY = r"\b(?:AESGCM|AESCCM|ChaCha20Poly1305)\("
 # One key for one message, or a mode made for repeated nonces.
 _ONE_MESSAGE_KEY = re.compile(r"(?i)hkdf|x25519|ecdh|ephemeral|gcm[-_]?siv")
 _PASSWORD_KEY = re.compile(r"(?i)argon2|scrypt|pbkdf")
-_RANDOM_SALT = re.compile(r"(?i)salt\w*(?::[^=\n]{1,40})?\s*:?=[^\n]*rand|rand[\w.]*\([^\n]*salt")
+_RANDOM_SALT = re.compile(r"(?i)salt\w*(?::[^=\n]{1,40})?\s*:?=[^\n]{0,200}rand|rand[\w.]{0,40}\([^\n]{0,200}salt")
 
 
 @_prepared
