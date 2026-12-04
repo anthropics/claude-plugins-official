@@ -34,7 +34,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, windows-11-arm, macos-latest]
-        ref: [main, '7281', crypto-more]
+        ref: [main, '7281']
     defaults:
       run:
         shell: bash
@@ -54,7 +54,7 @@ jobs:
 
       - name: Describe the machine
         run: |
-          cmd.exe //c ver 2>/dev/null || { sw_vers; uname -a; }
+          cmd.exe //c ver 2>/dev/null || { sw_vers || true; uname -a; }
           echo "PROCESSOR_ARCHITECTURE=$PROCESSOR_ARCHITECTURE"
           git --version
           bash --version | head -1
