@@ -18,6 +18,7 @@ import time
 
 from _base import debug_log, make_state_dir, portable_output, _PV
 import gitutil
+import session_state
 from gitutil import (
     GIT_CMD,
     _git_dir, _git_toplevel, _stay_out, _git_status_porcelain,
@@ -229,7 +230,11 @@ def _fold_custom_rule_stats(state, stats):
 
 
 def record_custom_rule_stats(session_id, stats):
-    """Fold one edit's custom rule counts into the turn's. Telemetry only."""
+    """Fold one edit's custom rule counts into the turn's. Telemetry only, and a
+    save of its own, so not without a state lock (Windows): there it could drop
+    another hook's change."""
+    if session_state.fcntl is None:
+        return
     with_locked_state(session_id, lambda state: _fold_custom_rule_stats(state, stats))
 
 
