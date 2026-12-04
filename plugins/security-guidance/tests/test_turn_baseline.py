@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A message sent while a turn is running comes with that turn's prompt id and
 takes a baseline of its own. The turn's Stop review still starts where the turn
 began. If the turn is interrupted, the review of the message's turn does."""

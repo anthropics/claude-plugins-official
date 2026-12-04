@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A macOS Python without any CA certificate uses the CA file macOS ships.
 
 A python.org Python has none until its "Install Certificates" command is run.

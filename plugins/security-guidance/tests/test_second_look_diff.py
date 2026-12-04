@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The second look judges a candidate against the diff the first look read.
 
 It used to get the first 8,000 characters, with the rule that code on no + line

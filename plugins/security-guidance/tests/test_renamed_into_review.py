@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A file renamed from a name the commit and push reviews leave out to one
 they read is reviewed whole; every other rename is reviewed as before."""
 import json

@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A security-patterns file that parses to something other than a mapping is
 skipped on its own; rules from the other locations still load."""
 import json
