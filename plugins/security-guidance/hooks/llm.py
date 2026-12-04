@@ -2732,7 +2732,7 @@ def _agentic_review(
         refute_prompt = (
             "You previously flagged these candidate vulnerabilities:\n\n"
             + json.dumps(candidates, indent=2)
-            + "\n\nDIFF:\n" + diff_text[:8000]
+            + "\n\nDIFF:\n" + diff_text
             + "\n\nNow adversarially try to DISPROVE each one. For each "
             "candidate, FIRST identify the attacker (who controls the "
             "input) and the victim (who is harmed). REFUTE if the only "
