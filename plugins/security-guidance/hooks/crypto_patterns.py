@@ -58,7 +58,8 @@ def _short_lines(text):
 def _prepared(check):
     """Run `check` on the text with call chains on one line, and without Rust test modules."""
     def run(text):
-        text = _short_lines(text[:_MAX_TEXT])
+        # A word this long is data, and slow to search.
+        text = re.sub(r"\w{100,}", "_" * 20, _short_lines(text[:_MAX_TEXT]))
         if "#[cfg(test)]" in text:
             text = _without_rust_tests(text)
         return check(_short_lines(re.sub(r"\n[ \t]{1,80}(?=\.\w)", "", text)))
@@ -322,7 +323,7 @@ def weak_random(text):
                 return True
     for name, scope in _assigned(text, r"rand\.NewSource\(|\bSmallRng::\w+\(|\w::seed_from_u64\("):
         for m in re.finditer(rf"{_name(name)}\.(?:Read|fill_bytes|fill)\((?:&mut )?(\w+)"
-                             rf"|(\w+)(?:: ?\w+)? = {_name(name)}\.gen", scope):
+                             rf"|(?<!\w)(\w+)(?:: ?\w+)? = {_name(name)}\.gen", scope):
             if _NAMED_SECRET.match(m.group(1) or m.group(2)):
                 return True
     if '"math/rand' in text and '"crypto/rand"' not in text:

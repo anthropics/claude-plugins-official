@@ -223,3 +223,11 @@ def test_repeated_openings_stay_quick(unit):
     for path in ("a.js", "a.go", "a.rs", "a.py"):
         hook.check_patterns(path, unit * (200_000 // len(unit)))
     assert time.monotonic() - start < 20
+
+
+@pytest.mark.parametrize("start", ["r := rand.New(rand.NewSource(1))\n", "let r = SmallRng::seed_from_u64(1);\n"])
+def test_long_words_stay_quick(start):
+    begin = time.monotonic()
+    for path in ("a.go", "a.rs"):
+        hook.check_patterns(path, start * 40 + ("a" * 1990 + "\n") * 100)
+    assert time.monotonic() - begin < 20
