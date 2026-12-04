@@ -51,6 +51,12 @@ PREVIOUS_FINDINGS_TTL_SEC = int(os.environ.get("PREVIOUS_FINDINGS_TTL_SEC", "360
 # Git baseline + stop-state management
 # =====================================================================
 
+def _stored_id(state, key):
+    """The object id the state has under `key`, or None."""
+    value = state.get(key)
+    return value if gitutil.is_object_id(value) else None
+
+
 def save_baseline_sha(session_id, sha):
     """Save the git baseline SHA to state."""
     def _save(state):
@@ -61,7 +67,7 @@ def save_baseline_sha(session_id, sha):
 def load_baseline_sha(session_id):
     """Load the git baseline SHA from state."""
     def _load(state):
-        return state.get("baseline_sha")
+        return _stored_id(state, "baseline_sha")
     return with_locked_state(session_id, _load)
 
 
@@ -159,8 +165,8 @@ def consume_stop_state(session_id, clear=True):
         findings_expired = (now - findings_ts) > PREVIOUS_FINDINGS_TTL_SEC
         snap = {
             "touched_paths": list(state.get("touched_paths", [])),
-            "baseline_sha": state.get("baseline_sha"),
-            "head_at_capture": state.get("head_at_capture"),
+            "baseline_sha": _stored_id(state, "baseline_sha"),
+            "head_at_capture": _stored_id(state, "head_at_capture"),
             # Where and when the prompt hook captured it; see baseline_origin.
             "baseline_root": state.get("baseline_root"),
             "prompt_at": state.get("prompt_at"),

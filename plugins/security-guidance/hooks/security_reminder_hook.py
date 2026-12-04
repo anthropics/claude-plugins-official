@@ -1068,11 +1068,14 @@ def _resolve_amend_pre_sha(repo_root, expected_post_sha=None):
     if r.returncode != 0:
         return None
     stdout_text = r.stdout.decode("utf-8", errors="replace")
-    lines = [ln for ln in stdout_text.splitlines() if "|" in ln]
+    # Object ids only.
+    lines = [ln for ln in stdout_text.split("\n") if "|" in ln]
     if len(lines) < 2:
         return None
     head0_sha, _, head0_subj = lines[0].partition("|")
     head1_sha, _, head1_subj = lines[1].partition("|")
+    if not (gitutil.is_object_id(head0_sha) and gitutil.is_object_id(head1_sha)):
+        return None
     if not head0_subj.startswith("commit (amend)"):
         return None
     if head1_subj.startswith("commit (amend)"):
@@ -1086,7 +1089,7 @@ def _resolve_amend_pre_sha(repo_root, expected_post_sha=None):
     # strict equality would always fail and silently disable the delta path.
     if expected_post_sha and not head0_sha.startswith(expected_post_sha):
         return None
-    return head1_sha or None
+    return head1_sha
 
 # git-only signals that corroborate a real commit object — NOT emitted by
 # pre-commit / lint-staged / husky hook output, which can contain bracketed

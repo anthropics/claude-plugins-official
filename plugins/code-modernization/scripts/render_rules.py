@@ -72,7 +72,7 @@ def render_rule(number, rule):
         out.append(f"**Parameters:** {block(rule['parameters'])}")
     cases = rule.get('edgeCases') or []
     if cases:
-        out.append('**Edge cases handled:** ' + '; '.join(one_line(c, 200) for c in cases))
+        out.append('**Edge cases handled:** ' + '; '.join(one_line(c, 1000) for c in cases))
     if rule.get('suspectedDefect'):
         out.append(f"**Suspected defect:** {block(rule['suspectedDefect'])}")
     confidence = one_line(rule.get('confidence'), 10)
@@ -116,7 +116,9 @@ def main(argv):
            f"At extraction: {len(rules)} confirmed rules ({sum(1 for r in rules if r.get('priority') == 'P0')} P0); "
            f"later steps may add or correct rules below. "
            f"Each citation was checked by a second agent that read the cited lines; "
-           f"{len(result.get('rejectedRules') or [])} candidate rules were refuted and left out.", '',
+           f"{len(result.get('rejectedRules') or [])} candidate rules were refuted and left out."
+           + (f" Extraction depth: {one_line(stats['depth'], 40)}; {stats.get('agents')} agents." if stats.get('depth') else '')
+           + (f" Estimated before the run: {one_line(stats['estimate'], 400)}." if stats.get('estimate') else ''), '',
            '| ID | Name | Category | Priority | Source | Confidence |', '|---|---|---|---|---|---|']
     for n, r in numbered:
         doc.append(f"| RULE-{n:03d} | {one_line(r.get('name'), 80)} | {one_line(r.get('category'), 20)} | "
@@ -156,17 +158,17 @@ def main(argv):
             doc.append(f'- … and {len(folded) - 100} more')
         doc.append('')
 
-    gaps = [('never attempted (token budget or agent cap)', stats.get('skippedModules')),
+    gaps = [('never attempted (token budget or agent limit)', stats.get('skippedModules')),
             ('extractor returned nothing', stats.get('failedModules')),
             ('malformed entries, fix by hand', stats.get('droppedModules')),
             ('phases cut short', stats.get('skippedPhases')),
             ('candidate rules no referee judged (not in the catalog)',
              [f"{one_line(u.get('name'), 80)} ({one_line(u.get('source'), 80)})" for u in (result.get('unverifiedRules') or [])])]
     gaps = [(label, items) for label, items in gaps if items]
-    if gaps:
+    if gaps or result.get('rerunModules'):
         doc += ['## Coverage gaps', '', 'These parts were NOT fully mined:', '']
         for label, items in gaps:
-            doc.append(f"- **{len(items)} {label}:** " + ', '.join(one_line(i, 100) for i in items[:30]) + (' …' if len(items) > 30 else ''))
+            doc.append(f"- **{len(items)} {label}:** " + ', '.join(one_line(i, 250) for i in items[:30]) + (' …' if len(items) > 30 else ''))
         if result.get('rerunModules'):
             doc.append(f"\nA follow-up run for the {len(result['rerunModules'])} affected shard(s) covers them.")
         doc.append('')

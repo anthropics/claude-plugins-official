@@ -10,6 +10,7 @@
     "adlc": "agentforce-adlc",
     "airwallex": "airwallex-agentos",
     "convex-backend": "convex",
+    "convex": null,
     "vals": "valtown",
     "wordpress.com": "build-with-wordpress",
     "qodo-skills": "qodo",
@@ -68,11 +69,13 @@
       "description": "Agentforce Agent Development Life Cycle — author, discover, scaffold, deploy, test, and optimize .agent files",
       "category": "development",
       "source": {
-        "source": "url",
-        "url": "https://github.com/SalesforceAIResearch/agentforce-adlc.git",
-        "sha": "09bf1539d41f9ff355ba3eb5d05d4a75813423bb"
+        "source": "git-subdir",
+        "url": "https://github.com/forcedotcom/sf-skills.git",
+        "path": "plugins/builder/agentforce-adlc",
+        "ref": "main",
+        "sha": "4bbae5c421e51b40e4169afa72c4496372a602a7"
       },
-      "homepage": "https://github.com/SalesforceAIResearch/agentforce-adlc"
+      "homepage": "https://github.com/forcedotcom/sf-skills/tree/main/plugins/builder/agentforce-adlc"
     },
     {
       "name": "ai-plugins",
@@ -463,7 +466,7 @@
         "url": "https://github.com/aws/agent-toolkit-for-aws.git",
         "path": "plugins/aws-startup-advisor",
         "ref": "main",
-        "sha": "b310d1c46b4ced6423a737542c92a3a22cfe9e96"
+        "sha": "ac9c3f9e6636f5eb0dcc9611eaae248b0db47fc6"
       },
       "homepage": "https://github.com/aws/agent-toolkit-for-aws"
     },
@@ -555,10 +558,10 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/bigquery-data-analytics.git",
-        "sha": "6f9b35627d208b03e840271f6522a28f76e7f8df"
+        "url": "https://github.com/GoogleCloudPlatform/bigquery-data-analytics-plugin.git",
+        "sha": "93e87e9c8145a4c728d44c2959d4eba596f81e92"
       },
-      "homepage": "https://github.com/gemini-cli-extensions/bigquery-data-analytics"
+      "homepage": "https://github.com/GoogleCloudPlatform/bigquery-data-analytics-plugin"
     },
     {
       "name": "boltz",
@@ -902,7 +905,7 @@
     },
     {
       "name": "claude-security",
-      "description": "Deep vulnerability scanning of your own code, run entirely inside your Claude Code session at a chosen effort tier, with every finding challenged before it is reported and the verification tally computed in code. Turns surviving findings into targeted patches, each verified by a panel of agents, that you apply when you choose.",
+      "description": "Find and fix vulnerabilities before attackers exploit them. A team of agents maps your code, hunts for exploitable flaws and challenges every finding, so you spend your time on real bugs. Get patches analyzed by a panel of agents, and apply them when you choose. Triage other scanners' results, build a threat model, review pull requests with a GitHub Action, and see your hosted Claude Security findings.",
       "author": {
         "name": "Anthropic",
         "email": "support@anthropic.com"
@@ -1126,39 +1129,6 @@
       "homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/context7",
       "tags": [
         "community-managed"
-      ]
-    },
-    {
-      "name": "convex",
-      "displayName": "Convex",
-      "description": "Official Convex plugin for Claude Code with bundled Convex skills, the convex-expert subagent for code-writing, a runtime-error monitor, and MCP access for backend development, schema design, real-time features, auth, file storage, scheduled jobs, and AI agents.",
-      "author": {
-        "name": "Convex",
-        "url": "https://convex.dev"
-      },
-      "category": "database",
-      "source": {
-        "source": "url",
-        "url": "https://github.com/get-convex/convex-backend-skill.git",
-        "sha": "6ca54f6e2e7582812187b8a5a4783fb4dff52692"
-      },
-      "homepage": "https://github.com/get-convex/convex-backend-skill",
-      "keywords": [
-        "convex",
-        "backend",
-        "database",
-        "realtime",
-        "reactive",
-        "websocket",
-        "auth",
-        "storage",
-        "scheduler",
-        "cron",
-        "agent",
-        "rag",
-        "mobile",
-        "typescript",
-        "mcp"
       ]
     },
     {
@@ -2477,7 +2447,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/GoogleChrome/modern-web-guidance.git",
-        "sha": "b31dc0a43ff5d19bcf386a3476a216f3b39a6f55"
+        "sha": "9eb7c2884b645e85d6da1731fcaa96f5146f01a6"
       },
       "homepage": "https://goo.gle/modern-web-guidance"
     },
@@ -2507,7 +2477,7 @@
         "url": "https://github.com/mondaycom/mcp.git",
         "path": "plugins/monday-crm",
         "ref": "master",
-        "sha": "8fdc0b4af07a4b7e1059ca3f8320d64968737b8e"
+        "sha": "1261f96cd447d814107ef3496341502c9486d53d"
       },
       "homepage": "https://monday.com"
     },
@@ -2549,7 +2519,7 @@
         "url": "https://github.com/neondatabase/agent-skills.git",
         "path": "plugins/neon-postgres",
         "ref": "main",
-        "sha": "827249744ed96416d799b68fb6bf033f4068b18a"
+        "sha": "a41ede6bd5f3d90b7dfd963283675d386558bee7"
       },
       "homepage": "https://github.com/neondatabase/agent-skills/tree/main/plugins/neon-postgres"
     },
@@ -3483,7 +3453,7 @@
     {
       "name": "security-guidance",
       "description": "Security review for Claude-generated code. Pattern-based warnings on edits, LLM-powered diff review on Stop, and an agentic commit reviewer that catches injection, XSS, SSRF, hardcoded secrets, and 25+ other vulnerability classes.",
-      "version": "2.0.21",
+      "version": "2.0.22",
       "author": {
         "name": "Anthropic",
         "email": "support@anthropic.com"
@@ -3648,7 +3618,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/slackapi/slack-mcp-plugin.git",
-        "sha": "ad6be88096678812c448b0279390b4d25bce0164"
+        "sha": "6ea15dfc0ae807d72ee61e780ec99e1376d2b095"
       },
       "homepage": "https://github.com/slackapi/slack-mcp-plugin/tree/main"
     },
@@ -4149,7 +4119,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/vercel/vercel-plugin.git",
-        "sha": "882e66c2698689324c341b7bb8fd8beb92c27bf6"
+        "sha": "50af4780eed8b2f69bc2290d20c670744f1e739c"
       },
       "homepage": "https://github.com/vercel/vercel-plugin"
     },
@@ -4202,7 +4172,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/wix/skills.git",
-        "sha": "8fc544d319c4a4dfc7ccf3ba4adf328e1fa9866f"
+        "sha": "e2bc48ebb04d355aaa413cfdd55574ed6d0df969"
       },
       "homepage": "https://dev.wix.com/docs/wix-cli/guides/development/about-wix-skills"
     },
