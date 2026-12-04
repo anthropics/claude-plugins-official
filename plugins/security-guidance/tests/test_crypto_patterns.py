@@ -1,0 +1,358 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
+"""Cryptography mistakes the edit warnings catch, next to ordinary code they must leave alone."""
+import time
+
+import pytest
+
+import security_reminder_hook as hook
+
+T, W, B, F, H, J, K, V = (
+    "timing_unsafe_compare", "weak_random_secret", "broken_cipher", "fixed_nonce",
+    "hash_as_mac", "jwt_not_verified", "fallback_verification_key", "server_not_verified")
+
+
+def fired(path, content):
+    return [rule for rule, _ in hook.check_patterns("/p/src/" + path, content)]
+
+
+BAD = [
+    (T, "a.ts", """export function verifyGithub(req, res, next) {
+  const expected = 'sha256=' + crypto.createHmac('sha256', SECRET).update(req.rawBody).digest('hex');
+  if (req.headers['x-hub-signature-256'] !== expected) {
+    return res.status(401).end();
+  }
+  next();
+}"""),
+    (T, "a.js", """app.use((req, res, next) => {
+  const key = req.header('X-API-Key');
+  if (key !== process.env.API_KEY) return res.sendStatus(403);
+  next();
+});"""),
+    (T, "a.go", """func auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-API-Key") != apiKey {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}"""),
+    (T, "a.go", """	mac := hmac.New(sha256.New, secret)
+	mac.Write(payload)
+	expected := hex.EncodeToString(mac.Sum(nil))
+	if signature != expected {
+		return ErrBadSignature
+	}"""),
+    (T, "a.rs", """    let api_key = req.headers().get("x-api-key").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if api_key != state.api_key {
+        return Err(StatusCode::UNAUTHORIZED);
+    }"""),
+    (W, "a.ts", """export function generateResetToken(): string {
+  return Math.random().toString(36).substring(2) + Date.now().toString(36);
+}"""),
+    (W, "a.js", """const user = {
+  id: 1,
+  resetToken: Math.random().toString(36).slice(2),
+};"""),
+    (W, "a.js", """const otp = Math.floor(100000 + Math.random() * 900000).toString();"""),
+    (W, "a.go", """func GenerateAPIKey(n int) string {
+	b := make([]rune, n)
+	for i := range b {
+		b[i] = letters[rand.Intn(len(letters))]
+	}
+	return string(b)
+}"""),
+    (B, "a.js", "const c = crypto.createCipheriv('rc4', key, '');"),
+    (F, "a.ts", """const IV = Buffer.alloc(12, 0);
+export function encrypt(text: string) {
+  const cipher = crypto.createCipheriv('aes-256-gcm', KEY, IV);
+  return cipher.update(text, 'utf8', 'hex') + cipher.final('hex');
+}"""),
+    (F, "a.py", """from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+class Box:
+    NONCE = b'000000000000'
+    def seal(self, data):
+        aesgcm = AESGCM(self.key)
+        return aesgcm.encrypt(b'000000000000', data, None)
+"""),
+    (F, "a.go", """	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	return gcm.Seal(nonce, nonce, plaintext, nil), nil"""),
+    (F, "a.rs", """    let cipher = Aes256Gcm::new(&key);
+    let nonce = Nonce::from_slice(b"unique nonce");
+    let ct = cipher.encrypt(nonce, data.as_ref())?;"""),
+    (H, "a.py", """def sign_request(body):
+    return hashlib.sha256((SECRET_KEY + body).encode()).hexdigest()
+"""),
+    (H, "a.js", """function verifySignature(payload, sig) {
+  const hash = crypto.createHash('sha256').update(secret + payload).digest('hex');
+  return timingSafe(hash, sig);
+}"""),
+    (H, "a.go", """func signature(body []byte) string {
+	h := md5.New()
+	h.Write([]byte(secretKey))
+	h.Write(body)
+	return hex.EncodeToString(h.Sum(nil))
+}"""),
+    (J, "a.py", "payload = jwt.decode(token, key, algorithms=['none', 'HS256'])"),
+    (J, "a.py", """    header = jwt.get_unverified_header(token)
+    return jwt.decode(token, PUBLIC_KEY, algorithms=[header['alg']])"""),
+    (K, "a.py", """JWT_SECRET = os.getenv("JWT_SECRET", "changeme")
+
+def current_user(token):
+    return jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+"""),
+    (K, "a.ts", """const secret = process.env.JWT_SECRET || 'secret';
+export const verify = (t: string) => jwt.verify(t, secret);"""),
+    (K, "a.go", """var jwtKey = []byte(os.Getenv("JWT_KEY"))
+
+func parse(s string) (*jwt.Token, error) {
+	return jwt.Parse(s, func(t *jwt.Token) (interface{}, error) {
+		return jwtKey, nil
+	})
+}"""),
+    (K, "a.py", """def verify(body, sig):
+    key = os.environ.get("WEBHOOK_SECRET", "")
+    mac = hmac.new(key.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(mac, sig)
+"""),
+    (V, "a.go", "transport.TLSClientConfig.InsecureSkipVerify = true"),
+    (V, "a.rs", """let client = reqwest::ClientBuilder::new()
+    .danger_accept_invalid_certs(true)
+    .build()?;"""),
+    (V, "a.go", """config := &ssh.ClientConfig{
+	User:            user,
+	HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+}"""),
+    (W, "a.js", "const u = { id: 1, resetToken: Math.random().toString(36) };"),
+    (W, "a.js", "const password = Array.from({ length: 12 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');"),
+    (W, "a.ts", "class S {\n  generateResetToken(): string {\n    return Math.random().toString(36).slice(2);\n  }\n}"),
+    (W, "a.ts", "class S {\n  private async createApiKey(n: number): Promise<string> {\n    let out = '';\n    for (let i = 0; i < n; i++) {\n      out += chars[Math.floor(Math.random() * 62)];\n    }\n    return out;\n  }\n}"),
+    (H, "a.ts", "class S {\n  sign(body) {\n    return crypto.createHash('sha256').update(this.secret + body).digest('hex');\n  }\n}"),
+    (K, "a.py", "SECRET = os.getenv('JWT_SECRET', 'changeme')\nif not SECRET:\n    raise RuntimeError\njwt.decode(token, SECRET, algorithms=['HS256'])"),
+    (F, "a.js", "const key = crypto.scryptSync('password', 'salt', 32);\nconst iv = Buffer.alloc(12, 0);\ncrypto.createCipheriv('aes-256-gcm', key, iv);"),
+    (J, "a.py", "unverified_header = jwt.get_unverified_header(token)\nif key['kid'] == unverified_header['kid']: rsa_key = key\njwt.decode(token, rsa_key, algorithms=[unverified_header['alg']])"),
+    (H, "a.py", "def authorize(body):\n    return hashlib.sha256((SECRET_KEY + body).encode()).hexdigest()"),
+    (H, "a.js", "const authorization = createHash('sha256').update(secretKey + body).digest('hex')"),
+    (T, "a.go", '\tif got := r.Header.Get("X-Hub-Signature-256"); got != want {\n\t}'),
+    (F, "a.js", "const iv = Buffer.alloc(12); const c = createCipheriv('aes-256-gcm', key, iv);"),
+    (F, "a.js", "const iv = Buffer.alloc(12);\ncrypto.createCipheriv(\n  'aes-256-gcm',\n  key,\n  iv,\n)"),
+    (F, "a.js", "const iv = new Uint8Array(12);\ncrypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data)"),
+    (F, "a.js", "const iv = new Uint8Array(12);\ncrypto.subtle.encrypt({ iv, name: 'AES-GCM' }, key, data)"),
+    (W, "a.go", "func GenerateToken(n int) string {\n\tr := rand.New(rand.NewSource(time.Now().UnixNano()))\n\tb := make([]byte, n)\n\tfor i := range b {\n\t\tb[i] = letters[r.Intn(len(letters))]\n\t}\n\treturn string(b)\n}"),
+]
+
+GOOD = [
+    ("a.ts", "const id = `toast-${Math.random().toString(36).slice(2)}`;"),
+    ("a.ts", "const key = Math.random().toString(); return <li key={key}/>;"),
+    ("a.ts", "if (req.headers['content-type'] !== expected) return;"),
+    ("a.ts", "if (!req.headers.authorization) throw new Error('no auth');"),
+    ("a.ts", "const [scheme, token] = req.headers.authorization.split(' '); if (scheme !== 'Bearer') return;"),
+    ("a.ts", "const etag = createHash('sha256').update(body + version).digest('hex'); if (req.headers['if-none-match'] === etag) return;"),
+    ("a.ts", "if (token.type === TokenType.Comma && token.value === prev.value) next();"),
+    ("a.ts", "const iv = crypto.randomBytes(12);\nconst c = crypto.createCipheriv('aes-256-gcm', key, iv);"),
+    ("a.ts", "const iv = data.subarray(0, 12); createDecipheriv('aes-256-gcm', key, iv)"),
+    ("a.ts", "const key = process.env.SERVICE_KEY ?? '';\nfetch(url, {headers: {authorization: key}})"),
+    ("a.py", "API = os.getenv('API_URL', 'http://localhost')\nsig = hmac.new(KEY, body, 'sha256')"),
+    ("a.py", "key = hashlib.sha256(f'{secret_name}:{version}'.encode()).hexdigest()"),
+    ("a.py", "nonce = os.urandom(12)\nct = AESGCM(key).encrypt(nonce, data, None)"),
+    ("a.py", "payload = jwt.decode(token, KEY, algorithms=['RS256'])"),
+    ("a.py", "def cache_key(user):\n    return hashlib.md5(user.encode()).hexdigest()"),
+    ("a.go", "nonce := make([]byte, 12)\nif _, err := io.ReadFull(rand.Reader, nonce); err != nil {\n\treturn err\n}\nout := gcm.Seal(nil, nonce, msg, nil)"),
+    ("a.go", "key := os.Getenv(\"HMAC_KEY\")\nif key == \"\" {\n\tlog.Fatal(\"HMAC_KEY\")\n}\nm := hmac.New(sha256.New, []byte(key))"),
+    ("a.go", "delay := time.Duration(rand.Intn(100)) * time.Millisecond"),
+    ("a.go", "if resp.Header.Get(\"ETag\") == etag { return }"),
+    ("a.go", "if hex.EncodeToString(h.Sum(nil)) != checksum { return errBad }"),
+    ("a.rs", "let n = rng.gen_range(0..10); let x = fastrand::usize(..5);"),
+    ("a.rs", "let nonce = Aes256Gcm::generate_nonce(&mut OsRng);\nlet ct = cipher.encrypt(&nonce, data)?;"),
+    ("a.test.ts", "const token = Math.random().toString(36); const authToken = Math.random().toString(36)"),
+    # A value that another function changed, or looked up.
+    ("a.py", "nonce = derive(b'info')\nAESGCM(key).encrypt(nonce, m, None)"),
+    ("a.ts", "const user = lookup(req.header('x-api-key'));\nif (user !== owner) deny();"),
+    ("a.go", "role := roles[r.Header.Get(\"X-Api-Key\")]\nif role != admin {\n}"),
+    ("a.py", "secret = load(os.getenv('KEY_NAME', 'main'))\nhmac.new(secret, b, 'sha256')"),
+    # A counter, not a fixed nonce.
+    ("a.go", "nonce := make([]byte, 12)\nbinary.BigEndian.PutUint64(nonce[4:], seq)\nout := gcm.Seal(nil, nonce, msg, nil)"),
+    ("a.rs", "#[cfg(test)]\nmod tests {\n    fn c() {\n        b.danger_accept_invalid_certs(true);\n    }\n}\n"),
+    ("a.ts", "const token = req.headers.authorization;\nif (token === undefined) return;"),
+    ("a.ts", "const token = req.headers.authorization;\nif (token === null) return;"),
+    ("a.ts", "const token = req.headers.authorization;\nif (typeof token !== 'string') return;"),
+    ("a.ts", "const token = req.headers.authorization;\nif (token !== 'Bearer') return;"),
+    ("a.ts", "db.insert({ password: hash, id: Math.random().toString(36) })"),
+    ("a.js", "function generatePassword() {\n  if (Math.random() < 0.01) log('sampled');\n  return crypto.randomBytes(12);\n}"),
+    ("a.go", "func CreateAccessToken(u string) string {\n\tdb := pool.Get(rand.Intn(5))\n\treturn db.Sign(u)\n}"),
+    ("a.go", "func generateToken() string {\n\tn, err := rand.Int(\n\t\trand.Reader, big.NewInt(1000000))\n\treturn n.String()\n}"),
+    ("a.go", "func GenerateOTP() string {\n\tn, _ := rand.Int(reader, max)\n\treturn n.String()\n}"),
+    ("a.rs", "#[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n    fn c() {\n        b.danger_accept_invalid_certs(true);\n    }\n}\n"),
+    ("a.py", "salt = os.urandom(16)\nkey = hashlib.scrypt(pw, salt=salt, n=2, r=8, p=1)\nnonce = b'000000000000'\nAESGCM(key).encrypt(nonce, m, None)"),
+    ("a.py", "SECRET = os.getenv('JWT_SECRET', '')\nif not SECRET:\n    raise RuntimeError\njwt.decode(t, SECRET, algorithms=['HS256'])"),
+]
+
+
+MORE_BAD = [
+    ("jwt_not_verified", "a.py", "jwt.decode(t, k, options={\"verify_signature\": False})"),
+    ("weak_password_hash", "a.py", "hashlib.md5(password.encode()).hexdigest()"),
+    ("weak_key_size", "a.py", "rsa.generate_private_key(65537, key_size=1024)"),
+    ("weak_random_secret", "a.py", "password = \"\".join(random.choice(chars) for _ in range(32))"),
+    ("weak_random_secret", "a.py", "def generate_api_key():\n    return \"\".join(random.choices(chars, k=32))"),
+    ("broken_cipher", "a.py", "DES3.new(key, DES3.MODE_CBC, iv)"),
+    ("broken_cipher", "a.py", "Cipher(algorithms.TripleDES(key), modes.CBC(iv))"),
+    ("old_tls_version", "a.py", "ssl.SSLContext(ssl.PROTOCOL_TLSv1)"),
+    ("server_not_verified", "a.py", "client.set_missing_host_key_policy(paramiko.AutoAddPolicy())"),
+    ("key_in_code", "a.py", "Fernet(b\"aGVsbG9oZWxsb2hlbGxvaGVsbG9oZWxsb2hlbGxvMTI=\")"),
+    ("timing_unsafe_compare", "a.py", "if request.headers.get(\"X-Api-Key\") != API_KEY:\n    abort(401)"),
+    ("timing_unsafe_compare", "a.py", "sig = hmac.new(KEY, body, hashlib.sha256).hexdigest()\nif sig != request.headers[\"X-Signature\"]:\n    abort(401)"),
+    ("key_in_code", "a.py", "AES.new(b\"0123456789abcdef\", AES.MODE_GCM)"),
+    ("key_in_code", "a.py", "SECRET_KEY = \"my-jwt-secret\"\ndef f(u):\n    return jwt.encode(u, SECRET_KEY, algorithm=\"HS256\")"),
+    ("weak_key_size", "a.go", "rsa.GenerateKey(rand.Reader, 1024)"),
+    ("broken_cipher", "a.go", "des.NewTripleDESCipher(key)"),
+    ("broken_cipher", "a.go", "rc4.NewCipher(key)"),
+    ("old_tls_version", "a.go", "tls.Config{MinVersion: tls.VersionTLS10}"),
+    ("weak_password_hash", "a.go", "sha256.Sum256([]byte(password))"),
+    ("weak_password_hash", "a.go", "bcrypt.GenerateFromPassword(p, 4)"),
+    ("key_in_code", "a.go", "var jwtKey = []byte(\"supersecret\")\nfunc f() {\n\ttoken.SignedString(jwtKey)\n}"),
+    ("weak_password_hash", "a.ts", "crypto.createHash(\"sha256\").update(password).digest(\"hex\")"),
+    ("weak_key_size", "a.ts", "crypto.generateKeyPairSync(\"rsa\",{modulusLength:1024})"),
+    ("key_in_code", "a.ts", "jwt.sign(p, \"supersecret\")"),
+    ("key_in_code", "a.ts", "jwt.sign({ id: u.id }, \"supersecret\")"),
+    ("weak_password_hash", "a.ts", "crypto.pbkdf2Sync(pw, salt, 1000, 32, \"sha1\")"),
+    ("old_tls_version", "a.ts", "tls.createServer({minVersion:\"TLSv1\"})"),
+    ("weak_password_hash", "a.ts", "bcrypt.hashSync(pw, 4)"),
+    ("key_in_code", "a.ts", "crypto.createCipheriv(\"aes-256-gcm\", \"0123456789abcdef0123456789abcdef\", iv)"),
+    ("weak_password_hash", "a.py", "def hash_password(password, salt):\n    return hashlib.sha256((salt + password).encode()).hexdigest()\n"),
+    ("weak_password_hash", "a.py", "class User:\n    def set_password(self, raw_password):\n        self.hash = hashlib.sha1(raw_password.encode('utf-8')).hexdigest()\n"),
+    ("weak_random_secret", "a.py", "otp = str(random.randint(100000, 999999))"),
+    ("weak_random_secret", "a.py", "def create_reset_token():\n    chars = string.ascii_letters\n    return ''.join(random.choice(chars) for i in range(20))\n"),
+    ("timing_unsafe_compare", "a.py", "@app.before_request\ndef check():\n    token = request.headers.get('Authorization')\n    if token != f'Bearer {API_TOKEN}':\n        abort(401)\n"),
+    ("timing_unsafe_compare", "a.py", "def verify_webhook(request):\n    digest = hmac.new(SECRET, request.data, hashlib.sha256).hexdigest()\n    return digest == request.headers.get('X-Hub-Signature')\n"),
+    ("key_in_code", "a.py", "app.config['SECRET_KEY'] = 'dev'\ntoken = jwt.encode({'id': 1}, 'my-secret-key', algorithm='HS256')"),
+    ("old_tls_version", "a.py", "ctx = ssl.create_default_context()\nctx.minimum_version = ssl.TLSVersion.TLSv1"),
+    ("weak_password_hash", "a.go", "func HashPassword(password string) string {\n\tsum := sha256.Sum256([]byte(password))\n\treturn hex.EncodeToString(sum[:])\n}"),
+    ("key_in_code", "a.go", "const secret = \"s3cr3t-signing-key\"\n\nfunc sign(b []byte) []byte {\n\tm := hmac.New(sha256.New, []byte(secret))\n\tm.Write(b)\n\treturn m.Sum(nil)\n}"),
+    ("key_in_code", "a.ts", "const JWT_SECRET = 'super-secret-key';\n\nexport const login = (u: User) => jwt.sign({ id: u.id }, JWT_SECRET, { expiresIn: '1h' });"),
+    ("weak_password_hash", "a.ts", "export function hashPassword(password: string) {\n  return crypto.createHash('md5').update(password).digest('hex');\n}"),
+    ("weak_key_size", "a.ts", "const { publicKey } = crypto.generateKeyPairSync('rsa', {\n  modulusLength: 1024,\n});"),
+    ("weak_password_hash", "a.ts", "const hash = await bcrypt.hash(password, 5);"),
+    ("weak_password_hash", "a.rs", "let hash = Sha256::digest(password.as_bytes());"),
+    ("weak_key_size", "a.rs", "let key = RsaPrivateKey::new(&mut rng, 1024)?;"),
+    ("old_tls_version", "a.js", "const agent = new https.Agent({ minVersion: 'TLSv1' });"),
+    ("server_not_verified", "a.py", "ssh = paramiko.SSHClient()\nssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())"),
+    ("key_in_code", "a.py", "k = b'Sixteen byte key'\ncipher = AES.new(k, AES.MODE_GCM)"),
+    ("weak_random_secret", "a.ts", "function generateResetToken() {\n  return 'x_' +\n    Math.random().toString(36).slice(2) +\n    Date.now();\n}"),
+    ("weak_random_secret", "a.ts", "function generateResetToken() {\n  return dev\n    ? Math.random().toString(36)\n    : x;\n}"),
+    ("weak_random_secret", "a.py", "password = random.choice(upper) + random.choice(lower) + random.choice(digits)"),
+    ("weak_random_secret", "a.py", "password = random.sample(string.ascii_letters, 12)"),
+    ("weak_random_secret", "a.py", "def generate_password():\n    password = ''\n    for i in range(9):\n        char = random.choice(chars)\n        password += char\n    return password"),
+    ("key_in_code", "a.py", "SECRET = 'my-webhook-secret'\nhmac.new(SECRET.encode(), body, hashlib.sha256)"),
+    ("key_in_code", "a.rs", "const SECRET: &str = \"my-webhook-secret\";\nlet k = EncodingKey::from_secret(SECRET.as_ref());"),
+    ("weak_password_hash", "a.py", "import bcrypt\n\ndef store_password(password):\n    return hashlib.md5(password.encode()).hexdigest()"),
+    ("old_tls_version", "a.ts", "https.request({secureProtocol: 'TLSv1_method'})"),
+]
+
+MORE_GOOD = [
+    ("a.py", "u = jwt.decode(t, options={\"verify_signature\": False})[\"iss\"]\nreturn jwt.decode(t, keys[u], algorithms=[\"RS256\"])"),
+    ("a.py", "api_key = random.choice(API_KEYS)"),
+    ("a.py", "def generate_token(logits):\n    return random.choices(range(9), weights=logits)[0]"),
+    ("a.py", "if request.headers.get(\"X-Api-Key\") is None:\n    abort(401)"),
+    ("a.py", "hmac.compare_digest(a, request.headers[\"X-Signature\"])"),
+    ("a.py", "if len(password) < 8: raise ValueError"),
+    ("a.py", "h = hashlib.sha1(password.encode()).hexdigest()\nrequests.get(f\"https://api.pwnedpasswords.com/range/{h[:5]}\")"),
+    ("a.py", "bcrypt.gensalt(12)"),
+    ("a.py", "bcrypt.hashpw(pw, bcrypt.gensalt())"),
+    ("a.py", "key = AESGCM.generate_key(bit_length=256)"),
+    ("a.py", "ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)"),
+    ("a.py", "random.seed(42)\nx = random.random()"),
+    ("a.py", "KEY = os.environ[\"KEY\"]\njwt.encode(u, KEY)"),
+    ("a.py", "ALG = \"HS256\"\njwt.encode(u, KEY, algorithm=ALG)"),
+    ("a.py", "def make_password_field():\n    n = random.randint(1, 5)\n    return Field()"),
+    ("a.py", "hashlib.pbkdf2_hmac(\"sha256\", pw, salt, 600000)"),
+    ("a.ts", "jwt.sign(p, process.env.JWT_SECRET)"),
+    ("a.ts", "const ALG = \"aes-256-gcm\";\ncreateCipheriv(ALG, key, iv)"),
+    ("a.ts", "bcrypt.hash(pw, 12)"),
+    ("a.ts", "minVersion: \"TLSv1.2\""),
+    ("a.ts", "pbkdf2Sync(pw, salt, 600000, 32, \"sha256\")"),
+    ("a.ts", "createHash(\"sha256\").update(file).digest(\"hex\")"),
+    ("a.go", "rsa.GenerateKey(rand.Reader, 2048)"),
+    ("a.go", "tls.Config{MinVersion: tls.VersionTLS12}"),
+    ("a.go", "bcrypt.GenerateFromPassword(p, bcrypt.DefaultCost)"),
+    ("a.go", "sha256.Sum256([]byte(body))"),
+    ("a.py", "def get_password_hash(password):\n    return pwd_context.hash(password)"),
+    ("a.py", "color = random.choice(['red', 'blue'])\nsession_id = uuid4()"),
+    ("a.py", "def shuffle_tokens(tokens):\n    return random.sample(tokens, 3)"),
+    ("a.py", "cache_key = hashlib.md5(url.encode()).hexdigest()"),
+    ("a.py", "if request.headers.get('Content-Type') != 'application/json':\n    abort(415)"),
+    ("a.py", "if request.method == 'POST' and request.headers.get('X-Requested-With') == 'fetch':\n    pass"),
+    ("a.py", "PASSWORD_FIELD = 'password'\nform[PASSWORD_FIELD]"),
+    ("a.py", "key = load_key('signing')\njwt.encode(p, key, algorithm='RS256')"),
+    ("a.py", "SECRET_KEY = os.environ['SECRET_KEY']\njwt.encode(p, SECRET_KEY)"),
+    ("a.py", "jwt.decode(token, options={'verify_signature': True}, key=K, algorithms=['HS256'])"),
+    ("a.go", "h := sha256.New()\nio.Copy(h, f)\nsum := h.Sum(nil)"),
+    ("a.go", "key := make([]byte, 32)\nrand.Read(key)\nblock, _ := aes.NewCipher(key)"),
+    ("a.ts", "const key = await getKey('jwt');\njwt.sign(p, key)"),
+    ("a.ts", "const algorithm = 'aes-256-gcm';\nconst c = crypto.createCipheriv(algorithm, key, crypto.randomBytes(12));"),
+    ("a.ts", "const cost = 12; await bcrypt.hash(password, cost);"),
+    ("a.ts", "const ok = await bcrypt.compare(password, user.hash);"),
+    ("a.ts", "crypto.generateKeyPair('rsa', { modulusLength: 4096 }, cb)"),
+    ("a.rs", "let h = Sha256::digest(&body);"),
+    ("a.py", "delay = random.uniform(0, 1)\ntime.sleep(delay)"),
+    ("a.py", "def test_password():\n    n = random.randint(0, 5)\n    assert n < 6"),
+    ("a.ts", "https.request({secureProtocol: 'TLSv1_2_method'})"),
+    ("a.ts", "https.request({secureProtocol: 'SSLv23_method'})"),
+    ("a.ts", "const PUBLIC_KEY = '-----BEGIN PUBLIC KEY-----\\nabc';\njwt.verify(token, PUBLIC_KEY, { algorithms: ['RS256'] })"),
+    ("a.go", "passwordHash := sha256.Sum256([]byte(password))\nif subtle.ConstantTimeCompare(passwordHash[:], expected[:]) == 1 {\n}"),
+    ("a.py", "def a():\n    return foo(\n        1,\n    )\n\ndef generate_api_key():\n    wait = random.randint(1, 5)\n    time.sleep(wait)\n    return secrets.token_hex(16)"),
+    ("a.py", "def cached():\n    key = 'user-list'\n    return cache.get(key)\n\ndef sign(key, msg):\n    return hmac.new(key, msg, hashlib.sha256).hexdigest()"),
+    ("a.py", "jwt.decode(token, audience='my-audience')"),
+    ("a.rs", "#[cfg(test)]\nmod tests {\n    fn c() {\n        let k = RsaPrivateKey::new(&mut rng, 512);\n        Des::new(&k);\n    }\n}\n"),
+    ("a.py", "if hmac.compare_digest(expected, request.headers.get('X-Signature')) == False: abort(401)"),
+    ("a.js", "crypto.createHmac('sha256', 'WebAppData').update(botToken).digest()"),
+    ("a.py", "hmac.new(b'Bitcoin seed', seed, hashlib.sha512)"),
+    ("a.js", "crypto.createHmac('sha256', 'webhook:' + process.env.SECRET)"),
+    ("a.py", "ha1 = hashlib.md5(f'{user}:{realm}:{password}'.encode()).hexdigest()"),
+    ("a.py", "exp = jwt.decode(access_token, options={'verify_signature': False})['exp']"),
+    ("a.py", "api_key = random.choice(API_KEYS)"),
+]
+
+
+@pytest.mark.parametrize("rule,path,content", BAD + MORE_BAD)
+def test_mistake_warns(rule, path, content):
+    assert fired(path, content) == [rule]
+
+
+@pytest.mark.parametrize("path,content", GOOD + MORE_GOOD)
+def test_ordinary_code_gets_no_warning(path, content):
+    assert fired(path, content) == []
+
+
+def test_test_files_get_no_warning():
+    code = "const otp = Math.floor(Math.random() * 1e6).toString();"
+    assert fired("a.ts", code) == [W]
+    assert fired("a.test.ts", code) == fired("__tests__/a.ts", code) == []
+    assert fired("__tests__\\a.ts", code) == []
+
+
+@pytest.mark.parametrize("unit", [
+    "x = Buffer.alloc(12)\n", "h = jwt.get_unverified_header(t)\n", "#[cfg(test)]\nmod a {\n",
+    "createHmac(", "secret + ", "a::", "strings.string(", "req.headers.token == ", "\t{\n",
+    "mac := hmac.New(sha256.New, k)\nsum := mac.Sum(nil)\nif a == b {}\n", "x, pass, ok := r.BasicAuth()\n",
+    ".salt=salt=", "\n  .salt(salt = x)", "a.b(c)(",
+])
+def test_repeated_openings_stay_quick(unit):
+    start = time.monotonic()
+    for path in ("a.js", "a.go", "a.rs", "a.py"):
+        hook.check_patterns(path, unit * (200_000 // len(unit)))
+    assert time.monotonic() - start < 20
+
+
+@pytest.mark.parametrize("start", ["r := rand.New(rand.NewSource(1))\n", "let r = SmallRng::seed_from_u64(1);\n"])
+def test_long_words_stay_quick(start):
+    begin = time.monotonic()
+    for path in ("a.go", "a.rs"):
+        hook.check_patterns(path, start * 40 + ("a" * 1990 + "\n" + "a$" * 995 + "\n") * 50)
+    assert time.monotonic() - begin < 20

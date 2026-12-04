@@ -786,7 +786,9 @@ def check_patterns(file_path, content):
 
         if "path_check" in pattern:
             try:
-                if pattern["path_check"](normalized_path):
+                # Claude Code sends backslashes on Windows. Only here: the
+                # filter of a custom rule has to see the path as it is.
+                if pattern["path_check"](normalized_path.replace("\\", "/")):
                     matched = True
             except Exception:
                 pass
@@ -796,6 +798,12 @@ def check_patterns(file_path, content):
                 if substring in content:
                     matched = True
                     break
+
+        if not matched and "check" in pattern and content:
+            try:
+                matched = pattern["check"](content)
+            except Exception:
+                pass
 
         if not matched and "regex" in pattern and content:
             if "_source" in pattern:  # a custom rule: searched below
@@ -853,8 +861,9 @@ def _store_baseline_fail(state, fail):
         state.pop("baseline_fail", None)
 
 
-# A prompt waits for this hook, so one this slow is worth a metrics row. Faster
-# prompts send none: the row would be one more event per prompt for every user.
+# The prompt or Claude's tools (holdsTools in hooks.json) wait for this hook, so
+# one this slow is worth a metrics row. Faster prompts send none: the row would
+# be one more event per prompt for every user.
 SLOW_PROMPT_MS = 1000
 
 
@@ -882,7 +891,7 @@ def handle_user_prompt_submit(input_data):
     """
     Handle UserPromptSubmit — capture git baseline SHA.
     Called on every user prompt. Updates the baseline so the stop hook
-    only reviews changes made since the last prompt.
+    only reviews changes made since the turn began.
 
     Does NOT reset touched_paths/fire_count/previous_findings — those are
     consumed by Stop (consume_stop_state) and time-expired respectively.
@@ -963,6 +972,7 @@ def handle_user_prompt_submit(input_data):
         # Where this turn's own commits start, also when the baseline below
         # stays an earlier turn's. Telemetry only.
         state["turn_started"] = [captured_at, head]
+        diffstate.keep_turn_baseline(state, input_data)
         # Only preserve if there's actually an old baseline to preserve.
         # First UPS of a session can have touched_paths if PostToolUse
         # somehow ran first (print mode, odd harnesses) — in that case
@@ -3056,7 +3066,7 @@ def handle_stop_hook(input_data):
     # UPS/PostToolUse can fire while we're still here. The snapshot is immune
     # to those writes — they affect the NEXT Stop fire's snapshot.
     snap = (consume_stop_state(session_id, clear=False) if is_subagent
-            else consume_stop_state(session_id))
+            else consume_stop_state(session_id, prompt_id=input_data.get("prompt_id")))
     fire_count = snap["fire_count"]
     touched_paths = snap["touched_paths"]
     baseline_sha = snap["baseline_sha"]
@@ -3729,6 +3739,9 @@ def main():
                 baseline_content = get_baseline_file_content(session_id, file_path, cwd)
                 if baseline_content is not None:
                     baseline_matches = set(r for r, _ in check_patterns(file_path, baseline_content))
+                    # A path rule matches every version of the file, so the
+                    # baseline says nothing about it.
+                    baseline_matches -= {p["ruleName"] for p in SECURITY_PATTERNS if "path_check" in p}
                     pattern_matches = [(r, msg) for r, msg in pattern_matches if r not in baseline_matches]
                     if pattern_matches:
                         debug_log(f"New patterns (not in baseline): {[r for r, _ in pattern_matches]}")

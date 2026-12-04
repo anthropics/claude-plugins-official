@@ -150,23 +150,35 @@ def _route_credentials(env, on_other_host: bool) -> bool:
     return held_back
 
 
-# On 3P providers (Bedrock/Vertex/Foundry/Mantle), credentials live in the
-# provider env (AWS_PROFILE, GOOGLE_APPLICATION_CREDENTIALS, etc.) — not in
-# ANTHROPIC_*. Treat presence of any 3P provider flag as "has credentials"
-# so the Stop-hook / commit-review entry gates don't short-circuit before
-# _call_claude can route to the SDK path. Same env-var list as
-# _is_3p_provider() below; duplicated inline to avoid a forward reference
-# at module-load time.
-_HAS_3P_PROVIDER_AT_LOAD = any(
-    os.environ.get(v, "").strip().lower() in ("1", "true", "yes", "on")
-    for v in (
-        "CLAUDE_CODE_USE_BEDROCK",
-        "CLAUDE_CODE_USE_VERTEX",
-        "CLAUDE_CODE_USE_FOUNDRY",
-        "CLAUDE_CODE_USE_MANTLE",
-        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    )
+# Every switch with which Claude Code is set to a cloud provider.
+_PROVIDER_ENV_VARS = (
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 )
+
+
+def _is_3p_provider() -> bool:
+    """True iff a 3P provider env var is set to a truthy value.
+
+    Mirrors how the CC harness itself decides 1P vs 3P at startup. Cheap to
+    call — no network, no file I/O.
+    """
+    for var in _PROVIDER_ENV_VARS:
+        v = os.environ.get(var, "").strip().lower()
+        if v in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+# On 3P providers credentials live in the provider env (AWS_PROFILE,
+# GOOGLE_APPLICATION_CREDENTIALS, etc.) — not in ANTHROPIC_*. Treat presence
+# of any 3P provider flag as "has credentials" so the Stop-hook / commit-review
+# entry gates don't short-circuit before _call_claude can route to the SDK path.
+_HAS_3P_PROVIDER_AT_LOAD = _is_3p_provider()
 # In os.environ itself, so the CLI a review starts gets the same credentials.
 AUTH_TOKEN_HELD_BACK = _route_credentials(os.environ, other_host())
 
@@ -739,27 +751,6 @@ def _model_supports_adaptive_thinking(model: str) -> bool:
 # dispatches to the right endpoint. SDK overhead is ~1-2s/call but only
 # 3P users pay it; 1P stays on the direct-HTTP fast path.
 
-_PROVIDER_ENV_VARS = (
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_MANTLE",
-    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-)
-
-
-def _is_3p_provider() -> bool:
-    """True iff a 3P provider env var is set to a truthy value.
-
-    Mirrors how the CC harness itself decides 1P vs 3P at startup. Cheap to
-    call — no network, no file I/O.
-    """
-    for var in _PROVIDER_ENV_VARS:
-        v = os.environ.get(var, "").strip().lower()
-        if v in ("1", "true", "yes", "on"):
-            return True
-    return False
-
 
 # ── Default review model ─────────────────────────────────────────────────
 # The API has no alias for "newest Opus", so the raw-HTTP path asks the
@@ -1121,8 +1112,8 @@ def _gateway_signed_in(cli: str) -> Optional[bool]:
 
 
 def gateway_review_cli(session_id) -> Optional[str]:
-    """The CLI to review through when the plugin has no credential but the
-    session is signed in to a Claude apps gateway; None otherwise. A yes or
+    """The CLI to review through when the session is signed in to a Claude
+    apps gateway; None otherwise. A yes or
     no from the CLI is kept for the rest of the session, so signing in or
     out mid-session takes effect in the next one. When the CLI gives no
     usable answer, nothing is saved, so the next hook asks again."""
@@ -1163,10 +1154,33 @@ def gateway_review_cli(session_id) -> Optional[str]:
 
 
 def can_review(session_id) -> bool:
-    """True when the plugin has a credential, or has none but the session is
-    signed in to a Claude apps gateway. Call it before reviewing: the review
-    takes the gateway route only after it has said yes in this process."""
-    return HAS_API_CREDENTIALS or gateway_review_cli(session_id) is not None
+    """True when the plugin has a credential, or the session is signed in to a
+    Claude apps gateway. Call it before reviewing: the review takes the
+    gateway route only after it has said yes in this process."""
+    global HAS_API_CREDENTIALS, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN
+    if HAS_API_CREDENTIALS and not _may_be_behind_gateway_sign_in():
+        return True
+    if gateway_review_cli(session_id) is None:
+        return HAS_API_CREDENTIALS
+    if HAS_API_CREDENTIALS:
+        # Claude Code itself uses the gateway then, whatever is exported, so
+        # reviews use it too.
+        debug_log("gateway sign-in: the exported API credential is not used")
+        HAS_API_CREDENTIALS, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN = False, "", ""
+    return True
+
+
+def _may_be_behind_gateway_sign_in() -> bool:
+    """Whether a session with the credentials in the environment can still be
+    signed in to a Claude apps gateway. Not in a host other than Claude Code,
+    whose credentials are its own. Not on a cloud provider: its reviews go
+    through Claude Code as it is. And not with a claude.ai token alone: that is what Claude
+    Code hands the hooks of a claude.ai sign-in, and it hands over nothing
+    on a gateway."""
+    return not other_host() and not _is_3p_provider() and (
+        bool(ANTHROPIC_API_KEY) or bool(
+            ANTHROPIC_AUTH_TOKEN
+            and not ANTHROPIC_AUTH_TOKEN.startswith(_CLAUDE_AI_TOKEN_PREFIX)))
 
 
 def _forget_failed_call():
@@ -2226,8 +2240,9 @@ def _agentic_spawn_env() -> Dict[str, str]:
         "GIT_OPTIONAL_LOCKS": "0",
         **git_config_env(SAFE_GIT_CONFIG),
     }
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        # API key present → blank the OAuth token so API-key auth wins.
+    if os.environ.get("ANTHROPIC_API_KEY") and not _is_3p_provider():
+        # API key present → blank the OAuth token so API-key auth wins. A cloud
+        # provider does not use the key, and may use the token.
         env["ANTHROPIC_AUTH_TOKEN"] = ""
         return env
     # No API key — forward the OAuth token from the parent process so the
@@ -2720,7 +2735,7 @@ def _agentic_review(
         refute_prompt = (
             "You previously flagged these candidate vulnerabilities:\n\n"
             + json.dumps(candidates, indent=2)
-            + "\n\nDIFF:\n" + diff_text[:8000]
+            + "\n\nDIFF:\n" + diff_text
             + "\n\nNow adversarially try to DISPROVE each one. For each "
             "candidate, FIRST identify the attacker (who controls the "
             "input) and the victim (who is harmed). REFUTE if the only "
