@@ -340,9 +340,19 @@ def _record_build_result(state_dir, outcome, err_phase, err_kind) -> None:
                 return
             count = _build_failures(state_dir)[0] + 1
             make_state_dir(str(state_dir))
-            marker.unlink(missing_ok=True)
-            with open(marker, "x") as f:
+            try:
+                st = os.lstat(marker)
+                keep = stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+            except FileNotFoundError:
+                keep = False
+            if not keep:
+                marker.unlink(missing_ok=True)
+            # Over the old text: on a full disk a new file would stay empty,
+            # and the wait would never grow.
+            with open(marker, "r+" if keep else "x") as f:
                 f.write(str(count))
+                f.truncate()
+            os.utime(marker)
     except OSError:
         pass
 
@@ -800,6 +810,7 @@ def _bootstrap() -> tuple[int, str, str]:
     global _skipped_for_build_failed
     _venv_was_emptied = False
     _skipped_for_pip_timeout = False
+    _skipped_for_build_failed = False
     # Before any early return: nothing else ever clears the state dir.
     # Narrow an existing state dir first; a new one is made only if needed.
     if os.path.isdir(_resolve_state_dir()):

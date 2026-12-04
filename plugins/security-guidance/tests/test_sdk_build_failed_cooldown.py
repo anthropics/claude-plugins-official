@@ -157,6 +157,19 @@ def test_old_failures_do_not_count(builds):
     assert builds.marker.read_text() == "1"
 
 
+def test_marker_is_written_over_not_made_anew(builds):
+    """On a full disk a new file would stay empty and read as one failure."""
+    builds.fail = exits(FORBIDDEN)
+    boot.main()
+    inode = builds.marker.stat().st_ino
+    for count in ("2", "3"):
+        builds.age(5 * 3600)
+        boot.main()
+        assert builds.marker.read_text() == count
+        assert builds.marker.stat().st_ino == inode
+        assert time.time() - builds.marker.stat().st_mtime < 60
+
+
 def test_deleting_the_marker_allows_a_build(builds):
     builds.fail = exits(FORBIDDEN)
     boot.main()
