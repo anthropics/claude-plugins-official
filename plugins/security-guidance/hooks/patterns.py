@@ -6,6 +6,8 @@ side-effect-free so it can be imported in isolation.
 """
 from enum import IntEnum
 
+from crypto_patterns import CRYPTO_PATTERNS
+
 
 _JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte")
 _PY_EXTS = (".py", ".pyi", ".ipynb")
@@ -340,6 +342,7 @@ Additionally, validate user inputs:
         ),
         "reminder": _UNSAFE_DESERIALIZATION_REMINDER,
     },
+    *CRYPTO_PATTERNS,
 ]
 
 
@@ -377,6 +380,18 @@ class RuleId(IntEnum):
     TORCH_UNSAFE_LOAD = 23
     YAML_UNSAFE_LOAD_VARIANTS = 24
     PICKLE_WRAPPER_LOAD = 25
+    TIMING_UNSAFE_COMPARE = 26
+    WEAK_RANDOM_SECRET = 27
+    BROKEN_CIPHER = 28
+    FIXED_NONCE = 29
+    HASH_AS_MAC = 30
+    JWT_NOT_VERIFIED = 31
+    FALLBACK_VERIFICATION_KEY = 32
+    SERVER_NOT_VERIFIED = 33
+    WEAK_PASSWORD_HASH = 34
+    KEY_IN_CODE = 35
+    WEAK_KEY_SIZE = 36
+    OLD_TLS_VERSION = 37
 
 
 _RULE_NAME_TO_ID = {
@@ -405,6 +420,18 @@ _RULE_NAME_TO_ID = {
     "torch_unsafe_load": RuleId.TORCH_UNSAFE_LOAD,
     "yaml_unsafe_load_variants": RuleId.YAML_UNSAFE_LOAD_VARIANTS,
     "pickle_wrapper_load": RuleId.PICKLE_WRAPPER_LOAD,
+    "timing_unsafe_compare": RuleId.TIMING_UNSAFE_COMPARE,
+    "weak_random_secret": RuleId.WEAK_RANDOM_SECRET,
+    "broken_cipher": RuleId.BROKEN_CIPHER,
+    "fixed_nonce": RuleId.FIXED_NONCE,
+    "hash_as_mac": RuleId.HASH_AS_MAC,
+    "jwt_not_verified": RuleId.JWT_NOT_VERIFIED,
+    "fallback_verification_key": RuleId.FALLBACK_VERIFICATION_KEY,
+    "server_not_verified": RuleId.SERVER_NOT_VERIFIED,
+    "weak_password_hash": RuleId.WEAK_PASSWORD_HASH,
+    "key_in_code": RuleId.KEY_IN_CODE,
+    "weak_key_size": RuleId.WEAK_KEY_SIZE,
+    "old_tls_version": RuleId.OLD_TLS_VERSION,
 }
 
 # Fail loudly at import time if a pattern is added without a RuleId.
