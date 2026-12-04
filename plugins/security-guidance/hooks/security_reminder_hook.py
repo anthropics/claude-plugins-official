@@ -783,7 +783,9 @@ def check_patterns(file_path, content):
 
         if "path_check" in pattern:
             try:
-                if pattern["path_check"](normalized_path):
+                # Claude Code sends backslashes on Windows. Only here: the
+                # filter of a custom rule has to see the path as it is.
+                if pattern["path_check"](normalized_path.replace("\\", "/")):
                     matched = True
             except Exception:
                 pass
@@ -3728,6 +3730,9 @@ def main():
                 baseline_content = get_baseline_file_content(session_id, file_path, cwd)
                 if baseline_content is not None:
                     baseline_matches = set(r for r, _ in check_patterns(file_path, baseline_content))
+                    # A path rule matches every version of the file, so the
+                    # baseline says nothing about it.
+                    baseline_matches -= {p["ruleName"] for p in SECURITY_PATTERNS if "path_check" in p}
                     pattern_matches = [(r, msg) for r, msg in pattern_matches if r not in baseline_matches]
                     if pattern_matches:
                         debug_log(f"New patterns (not in baseline): {[r for r, _ in pattern_matches]}")
