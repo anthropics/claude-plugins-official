@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The agent SDK is not installed for reviews that are switched off.
 
 ensure_agent_sdk.py (SessionStart) and the PostToolUse rescue spawn built a

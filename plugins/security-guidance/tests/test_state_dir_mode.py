@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The state dir holds the reviewer's venv, review logs and session state. It
 is created, and kept, with access for its user alone, whatever the umask."""
 import os

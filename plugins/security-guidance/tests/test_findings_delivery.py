@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Findings reach Claude on the channel Claude Code reads for an asyncRewake
 hook (`stderr || stdout`, never additionalContext)."""
 import json

@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The Stop row counts a turn's commits and how many no commit hook saw.
 Count only: what is reviewed does not change."""
 import json

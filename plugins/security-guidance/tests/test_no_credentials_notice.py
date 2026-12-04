@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Without credentials the LLM reviews are skipped; the user is told."""
 import json
 import os

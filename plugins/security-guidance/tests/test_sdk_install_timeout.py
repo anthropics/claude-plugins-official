@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A `pip install` that is killed leaves nothing in the system temp dir.
 
 pip keeps each wheel it downloads in a `pip-unpack-*` folder under the temp

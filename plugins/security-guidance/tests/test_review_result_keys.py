@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Review rows keep their result, kind and time when they have more keys than
 Claude Code keeps (the first 20)."""
 import json

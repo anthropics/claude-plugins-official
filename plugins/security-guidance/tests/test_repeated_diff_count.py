@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Reviews report whether their diff was reviewed before; nothing is skipped."""
 from conftest import bash_payload, commit_file, git, make_repo, metrics_of, run_hook
 

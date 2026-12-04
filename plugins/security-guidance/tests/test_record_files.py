@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The records and markers kept in the git directory are the plugin's own
 regular files; anything else by one of their names is neither read nor written."""
 import os

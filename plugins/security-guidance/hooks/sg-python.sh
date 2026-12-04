@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+#
 # Find a working Python 3 interpreter and exec the hook with it.
 #
 # On Windows + Git Bash, `python3` typically resolves to the Microsoft Store
