@@ -58,7 +58,7 @@ def main(root):
     for entry in sorted(os.listdir(root)):
         if not entry.startswith("results-"):
             continue
-        image, _, ref = entry[len("results-"):].rpartition("-")
+        image, _, ref = entry.replace("crypto-more", "cryptomore")[len("results-"):].rpartition("-")
         trees.setdefault(image, {})[ref] = os.path.join(root, entry)
     for entry in sorted(os.listdir(root)):
         if entry.startswith("sdk-"):
