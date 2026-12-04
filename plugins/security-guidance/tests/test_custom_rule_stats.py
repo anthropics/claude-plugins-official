@@ -6,6 +6,7 @@ import pytest
 
 import diffstate
 import extensibility
+import session_state
 
 from conftest import edit_payload, git, metrics_of, run_hook, stop_payload, ups_payload
 
@@ -150,6 +151,7 @@ def test_shapes(rule, bits, env, workspace):
     assert stats.get("cr_shapes", 0) == bits
 
 
+@pytest.mark.skipif(session_state.fcntl is None, reason="not counted without a state lock")
 def test_a_slow_regex_is_timed(env, workspace):
     _, repo = workspace
     _rules(repo, {"substrings": [], "regex": "(a+){2,}$"})
@@ -158,6 +160,14 @@ def test_a_slow_regex_is_timed(env, workspace):
     run_hook(edit_payload(repo, repo / "n.txt", "a" * 23 + "!"), env)
     m = metrics_of(run_hook(stop_payload(repo), env)[1])
     assert _unpack(m)["cr_slow_ms"] >= 100
+
+
+def test_no_second_save_without_a_state_lock(monkeypatch):
+    """It could drop the path another hook recorded in between."""
+    monkeypatch.setattr(session_state, "fcntl", None)
+    monkeypatch.setattr(diffstate, "with_locked_state",
+                        lambda *a: pytest.fail("saved without a lock"))
+    diffstate.record_custom_rule_stats("s1", {"cr_slow_ms": 500})
 
 
 def test_no_custom_rules_no_keys(env, workspace):
