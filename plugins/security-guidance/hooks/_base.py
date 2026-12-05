@@ -76,7 +76,8 @@ def agent_sdk_dir():
     Claude Code keeps for it under its plugins folder. The state dir where
     Claude Code gives no data folder (before 2.1.78), or where
     SECURITY_WARNINGS_STATE_DIR names one. Where there is a data folder, an
-    install in the state dir is not used."""
+    install in the state dir is used only by reviews that cannot run without
+    the SDK, and only until there is one here (llm._call_claude_via_sdk)."""
     data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
     if not os.environ.get("SECURITY_WARNINGS_STATE_DIR") and os.path.isabs(data):
         return os.path.abspath(data)

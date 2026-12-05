@@ -14,6 +14,7 @@ import pytest
 from conftest import HOOKS_DIR
 import _base
 import ensure_agent_sdk as boot
+import llm
 import security_reminder_hook as hook
 from test_sdk_bootstrap_switches import SWITCHES, _install
 
@@ -95,6 +96,29 @@ def test_reviewer_loads_the_sdk_from_the_data_folder_only(dirs, tmp_path):
     r = subprocess.run([sys.executable, "-c", code, str(HOOKS_DIR)], capture_output=True, text=True)
     assert r.stdout.strip() == "new", r.stderr
     assert not any(str(state) in p for p in sys.path)
+
+
+@pytest.mark.parametrize("new_is_ready", [False, True])
+def test_reviews_that_need_the_sdk_use_the_old_install_until_then(dirs, monkeypatch, new_is_ready):
+    state, data = dirs
+    _install(state / "agent-sdk-libs")
+    _install(data / "agent-sdk-libs", finished=new_is_ready)
+    asked = []
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", None)  # not importable
+    monkeypatch.setattr(llm, "_inject_agent_sdk_venv_into_syspath", asked.append)
+    assert llm._call_claude_via_sdk("x", {}) is None
+    assert asked == [str(data if new_is_ready else state)]
+
+
+def test_agentic_review_never_uses_the_old_install(dirs, monkeypatch, tmp_path):
+    state, data = dirs
+    _install(state / "agent-sdk-libs")
+    asked = []
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", None)
+    monkeypatch.setattr(llm, "_inject_agent_sdk_venv_into_syspath",
+                        lambda d: asked.append(d) or False)
+    llm.agentic_review(str(tmp_path), [("a.py", "+x")], ["a.py"])
+    assert asked == [str(data)]
 
 
 def test_rescue_looks_in_the_data_folder(dirs, monkeypatch):
