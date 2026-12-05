@@ -1416,12 +1416,18 @@ def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents):
                 prev_upstream)
     return base, settled
 
+# For all merges of a push together. On a slow disk one git call per merge, each
+# with a limit of its own, could use up the hook's time before any review.
+MERGE_RESOLVED_TIMEOUT_S = 30
+
 def _merge_resolved_diff_files(repo_root, merges):
     """{path: combined-diff hunks} of what `merges` resolved themselves, or
-    None if git failed."""
+    None if git failed or took too long."""
     resolved = {}
+    deadline = time.monotonic() + MERGE_RESOLVED_TIMEOUT_S
     for sha in merges:
-        files = _git_merge_resolved_files(repo_root, sha)
+        left = deadline - time.monotonic()
+        files = _git_merge_resolved_files(repo_root, sha, left) if left > 0 else None
         if files is None:
             return None
         for path, hunks in files:
