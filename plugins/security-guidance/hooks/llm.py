@@ -183,7 +183,11 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 # OAuth access token — Claude Code passes this for /login users.
 # The Anthropic API accepts it as `Authorization: Bearer <token>` instead of `x-api-key`.
 ANTHROPIC_AUTH_TOKEN = os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
-HAS_API_CREDENTIALS = bool(
+# No LLM review runs on Claude Platform on Google Cloud, whatever is exported:
+# a key or token in the environment need not be meant for the API host.
+ON_GOOGLE_CLOUD = os.environ.get("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "").strip().lower() in (
+    "1", "true", "yes", "on")
+HAS_API_CREDENTIALS = not ON_GOOGLE_CLOUD and bool(
     ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN or _HAS_3P_PROVIDER_AT_LOAD
 )
 
@@ -1189,6 +1193,9 @@ def can_review(session_id) -> bool:
     Claude apps gateway. Call it before reviewing: the review takes the
     gateway route only after it has said yes in this process."""
     global HAS_API_CREDENTIALS, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN
+    if ON_GOOGLE_CLOUD:
+        debug_log("no review: the session is on Claude Platform on Google Cloud")
+        return False
     if HAS_API_CREDENTIALS and not _may_be_behind_gateway_sign_in():
         return True
     if gateway_review_cli(session_id) is None:

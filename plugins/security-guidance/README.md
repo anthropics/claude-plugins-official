@@ -64,6 +64,8 @@ Claude Code does not pass your sign-in to plugins in a session started with `CLA
 
 On the default API host, a claude.ai token (`sk-ant-oat`) that arrives as `ANTHROPIC_API_KEY`, for example from an `apiKeyHelper`, is sent as a bearer token. On hosts other than Claude Code, any other `ANTHROPIC_AUTH_TOKEN` is not used without a base URL, because it is meant for a gateway: set `ANTHROPIC_BASE_URL` to that gateway.
 
+On Claude Platform on Google Cloud the LLM reviews do not run, also when an API key or token is set. Only the pattern warnings do, and the plugin tells you so, as above.
+
 ### Enabling/disabling layers
 
 | Variable | Default | What it does |
