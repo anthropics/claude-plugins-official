@@ -147,7 +147,8 @@ def _route_credentials(env, on_other_host: bool) -> bool:
     return held_back
 
 
-# Every switch with which Claude Code is set to a cloud provider.
+# Every switch with which Claude Code is set to a cloud provider, except the one
+# for Claude Platform on Google Cloud (ON_GOOGLE_CLOUD below).
 _PROVIDER_ENV_VARS = (
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
@@ -157,17 +158,24 @@ _PROVIDER_ENV_VARS = (
 )
 
 
+# What JavaScript's trim() takes off, as Claude Code does before it compares a
+# switch. Python's strip() with no argument takes off a slightly different set.
+_JS_WHITESPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+                  "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
+
+
+def _provider_switch_on(var: str) -> bool:
+    """Whether Claude Code takes this provider switch as on."""
+    return os.environ.get(var, "").strip(_JS_WHITESPACE).lower() in ("1", "true", "yes", "on")
+
+
 def _is_3p_provider() -> bool:
     """True iff a 3P provider env var is set to a truthy value.
 
     Mirrors how the CC harness itself decides 1P vs 3P at startup. Cheap to
     call — no network, no file I/O.
     """
-    for var in _PROVIDER_ENV_VARS:
-        v = os.environ.get(var, "").strip().lower()
-        if v in ("1", "true", "yes", "on"):
-            return True
-    return False
+    return any(_provider_switch_on(var) for var in _PROVIDER_ENV_VARS)
 
 
 # On 3P providers credentials live in the provider env (AWS_PROFILE,
@@ -185,8 +193,7 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 ANTHROPIC_AUTH_TOKEN = os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
 # No LLM review runs on Claude Platform on Google Cloud, whatever is exported:
 # a key or token in the environment need not be meant for the API host.
-ON_GOOGLE_CLOUD = os.environ.get("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "").strip().lower() in (
-    "1", "true", "yes", "on")
+ON_GOOGLE_CLOUD = _provider_switch_on("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD")
 HAS_API_CREDENTIALS = not ON_GOOGLE_CLOUD and bool(
     ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN or _HAS_3P_PROVIDER_AT_LOAD
 )
