@@ -1323,9 +1323,14 @@ _COMMAND_SETTING = re.compile(
 _LFS_VALUE = re.compile(rb"git-lfs (?:clean (?:-- )?%f|filter-process(?: --skip)?)\Z")
 # git-lfs reads `git config --list` by line, so a value can hold a setting.
 _LFS_IN_VALUE = re.compile(rb"[\r\n][^\S\r\n]*lfs\.", re.IGNORECASE)
+# The same for a key: git-lfs takes it to end at the first `=`.
+_LFS_IN_KEY = re.compile(rb"lfs\.[^=]*=")
+# Another file with settings.
+_INCLUDE = re.compile(rb"include(?:if\..*)?\.path\Z", re.DOTALL)
 # A partial clone: git downloads an object it left out when a command needs it ...
+# The name can be missing; git then takes it to be empty.
 _PARTIAL_CLONE = re.compile(
-    rb"(?:extensions\.partialclone|remote\..*\.(?:promisor|partialclonefilter))\Z", re.DOTALL)
+    rb"(?:extensions\.partialclone|remote\.(?:.*\.)?(?:promisor|partialclonefilter))\Z", re.DOTALL)
 # ... by the remote's URL, unless one of these changes how.
 _TRANSPORT_SETTING = re.compile(
     rb"(?:core\.(?:sshcommand|gitproxy|askpass|alternaterefscommand|gvfs|unsetenvvars)|gvfs\..*|gc\.recentobjectshook"
@@ -1417,7 +1422,7 @@ def _names_commands(settings):
         if _COMMAND_SETTING.match(key) and value and not (
                 key.startswith(b"filter.lfs.") and _LFS_VALUE.match(value)):
             return True
-        if _LFS_IN_VALUE.search(value):
+        if _LFS_IN_VALUE.search(value) or _LFS_IN_KEY.match(key):
             return True
     promisors = {value if key.startswith(b"extensions.") else key[len(b"remote."):].rpartition(b".")[0]
                  for key, value in settings if _PARTIAL_CLONE.match(key)}
@@ -1493,19 +1498,34 @@ def _other_repo_with_commands(cwd):
         return out
 
 
+def _only_empty_git_entries(top):
+    """True when there is nothing in the `.git` of `top`, nor in any above it:
+    then git finds no repository from any folder below either."""
+    while top:
+        entry = os.path.join(top, ".git")
+        if os.path.islink(entry) or (os.listdir(entry) if os.path.isdir(entry) else os.path.getsize(entry)):
+            return False
+        parent = os.path.dirname(top)
+        top = _folder_with_git_entry(parent) if parent != top else None
+    return True
+
+
 def _is_other_repo_with_commands(top, project):
     if _is_session_checkout(top, project):
         return False
+    # A folder where git stops with an error is left out as well.
     try:
         settings = _own_settings(top)
     except ValueError:
         if not _git_paths(top, "rev-parse", "--absolute-git-dir"):
-            return False  # as below
+            return not _only_empty_git_entries(top)
         raise
-    out = _names_commands(settings) or not _reads_as_text(top)
+    out = (_names_commands(settings) or any(_INCLUDE.match(key) for key, _ in settings)
+           or not _reads_as_text(top))
     named = _git_paths(top, "rev-parse", "--show-toplevel")
     if not named:
-        if not _git_paths(top, "rev-parse", "--absolute-git-dir"):
+        if (not _git_paths(top, "rev-parse", "--absolute-git-dir")
+                and _only_empty_git_entries(top)):
             return False  # git finds no repository and runs nothing
         out = True
     elif not _same_dir(named[0], top):
