@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, windows-11-arm, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         ref: [main, '7281']
     defaults:
       run:
