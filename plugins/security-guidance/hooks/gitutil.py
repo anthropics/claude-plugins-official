@@ -2488,8 +2488,52 @@ def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_pa
         return None
 
 
+# Endings a file has on top of its own while it is a template: `.npmrc.j2` is
+# an `.npmrc`.
+_TEMPLATE_EXTENSIONS = frozenset((
+    '.tmpl', '.tpl', '.gotmpl', '.j2', '.jinja', '.jinja2', '.njk', '.erb', '.eex', '.hbs', '.handlebars',
+    '.mustache', '.liquid', '.ftl',
+))
+
+# Those used for any kind of file. `wg0.conf.j2` is no more code than `wg0.conf`.
+_ANY_FILE_TEMPLATES = ('.tmpl', '.tpl', '.gotmpl', '.j2', '.jinja', '.jinja2')
+
+# Kinds of files the review took up after the ones below; counted on their
+# own, to show how much of the reviews they are.
+_LATER_EXTENSIONS = frozenset((
+    # other languages, and other endings of the ones below
+    '.cc', '.cxx', '.hh', '.hxx', '.m', '.mm', '.kts', '.pyw', '.pyx',
+    '.dart', '.ex', '.exs', '.erl', '.pl', '.pm', '.lua', '.r', '.jl', '.zig',
+    '.fs', '.fsx', '.vb', '.clj', '.cljs', '.sol', '.vy',
+    # templates, where output is escaped or not
+    '.haml', '.slim', '.jsp', '.jspx', '.tag', '.aspx', '.ascx', '.ashx', '.cshtml', '.vbhtml',
+    '.razor', '.phtml', '.twig', '.pug', '.heex', '.leex', '.gohtml', '.astro',
+    # scripts, builds, infrastructure, interfaces
+    '.bat', '.cmd', '.psm1', '.mk', '.cmake', '.bzl', '.bazel', '.nix', '.bicep',
+    '.graphql', '.gql', '.proto',
+)) | _TEMPLATE_EXTENSIONS
+# Server configuration and dependency lists. Other `.conf`, `.ini`, `.txt` and
+# `.xml` files stay out: they are mostly data, and some hold passwords.
+_LATER_BASENAMES = frozenset((
+    'nginx.conf', 'httpd.conf', 'apache2.conf', '.htaccess', 'haproxy.cfg', 'web.config',
+    'androidmanifest.xml', 'pom.xml', 'go.mod', 'cmakelists.txt',
+))
+_REQUIREMENTS_RE = re.compile(r'(?:[\w.-]*[._-])?(?:requirements|constraints)(?:[._-][\w.-]*)?\.(?:txt|in)')
+
+
+def _is_later_kind(file_path):
+    base = os.path.basename(file_path.replace("\\", "/")).lower()
+    return (os.path.splitext(base)[1] in _LATER_EXTENSIONS
+            or base in _LATER_BASENAMES
+            or bool(_REQUIREMENTS_RE.fullmatch(base)))
+
+
+def count_later_kinds(diff_files):
+    return sum(1 for file_path, _ in diff_files if _is_later_kind(file_path))
+
+
 # Source file extensions worth reviewing for security
-SOURCE_CODE_EXTENSIONS = {
+SOURCE_CODE_EXTENSIONS = _LATER_EXTENSIONS | {
     '.py', '.js', '.ts', '.jsx', '.tsx', '.go', '.java', '.rb', '.php',
     '.rs', '.c', '.cpp', '.h', '.hpp', '.cs', '.swift', '.kt', '.scala',
     '.html', '.htm', '.ejs', '.yaml', '.yml', '.properties',
@@ -2536,7 +2580,7 @@ SKIP_PATH_PATTERNS = (
 )
 SKIP_FILE_SUFFIXES = (
     '.min.js', '.min.css', '.d.ts', '.d.mts', '.d.cts',
-    '.lock', '_pb2.py', '.pb.go',
+    '.lock', '_pb2.py', '.pb.go', '.pb.cc', '.g.dart', '.freezed.dart',
 )
 
 # Files that hold secrets by naming convention are never sent for review. The
@@ -2585,8 +2629,16 @@ def _skip_secret_shaped(file_path):
     return True
 
 
+def _without_template_ending(name):
+    stem, ext = os.path.splitext(name)
+    while stem and ext in _TEMPLATE_EXTENSIONS:
+        name = stem
+        stem, ext = os.path.splitext(name)
+    return name
+
+
 def _is_secret_shaped(file_path):
-    base = os.path.basename(file_path.replace("\\", "/")).lower()
+    base = _without_template_ending(os.path.basename(file_path.replace("\\", "/")).lower())
     target = base
     encrypted = False
     stripped = True
@@ -2731,7 +2783,13 @@ def _is_reviewable_source(file_path):
     if file_path.endswith(SKIP_FILE_SUFFIXES):
         return False
     ext = os.path.splitext(file_path)[1].lower()
+    if ext in _ANY_FILE_TEMPLATES:
+        name = _without_template_ending(os.path.basename(norm).lower())
+        if '.' in name:
+            return _is_reviewable_source(name)
     if ext in SOURCE_CODE_EXTENSIONS:
+        return True
+    if _is_later_kind(file_path):
         return True
     base = os.path.basename(file_path).lower()
     # Accept dot-suffixed variants too: `Dockerfile.dev`, `Makefile.am`,
@@ -2951,7 +3009,7 @@ def _is_secret_text(file_path):
     """Whether a name says the file holds secrets, if it is not a code name."""
     path = "/" + file_path.replace("\\", "/").lower()
     return (_is_secret_shaped(file_path)
-            or os.path.splitext(path)[1] not in _CODE_EXTENSIONS
+            or os.path.splitext(path)[1] not in _CODE_EXTENSIONS - _TEMPLATE_EXTENSIONS
             and os.path.basename(path) not in SOURCE_CODE_BASENAMES
             and (_is_secret_stem(path) or bool(_SECRET_TEXT_RE.search(path))))
 
@@ -2961,7 +3019,8 @@ def _is_text_turned_code(old_path, new_path):
     return (os.path.splitext(old_path)[1].lower() in _TEXT_EXTENSIONS
             and not _is_secret_text(old_path) and not _is_secret_stem(new_path)
             and (ext in _CODE_EXTENSIONS
-                 or os.path.basename(new_path).lower() in SOURCE_CODE_BASENAMES)
+                 or os.path.basename(new_path).lower() in SOURCE_CODE_BASENAMES
+                 or _is_later_kind(new_path))
             and _section_is_reviewable(new_path, old_path)
             and not _is_reviewable_source(old_path))
 
