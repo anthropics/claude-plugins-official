@@ -73,7 +73,7 @@
         "url": "https://github.com/forcedotcom/sf-skills.git",
         "path": "plugins/builder/agentforce-adlc",
         "ref": "main",
-        "sha": "4bbae5c421e51b40e4169afa72c4496372a602a7"
+        "sha": "52bfe20111596663344e5592398389da8ffce596"
       },
       "homepage": "https://github.com/forcedotcom/sf-skills/tree/main/plugins/builder/agentforce-adlc"
     },
