@@ -711,11 +711,19 @@ _regex_seconds_left = REGEX_TIME_LIMIT_S
 # Regexes stopped in this hook run. They are not tried again.
 _stopped_regexes: set = set()
 
+# Seconds per hook run that children may take to start, apart from the time
+# above. Python can start slowly (a virus scanner), which says nothing about a
+# regex.
+REGEX_START_LIMIT_S = 10.0
+_regex_start_left = REGEX_START_LIMIT_S
+
 _REGEX_WORKER = """
 import faulthandler, json, re, sys, time
 job = json.load(sys.stdin)
-# Ends this process if the hook that started it is killed first.
-faulthandler.dump_traceback_later(job["limit"] + 1, exit=True)
+# Ends this process at the limit, whatever re is doing, and also if the hook
+# that started it is killed first.
+faulthandler.dump_traceback_later(job["limit"], exit=True)
+print("ready", flush=True)
 for regex in job["regexes"]:
     started = time.perf_counter()
     try:
@@ -727,8 +735,9 @@ for regex in job["regexes"]:
 
 
 def _reset_regex_limit() -> None:
-    global _regex_seconds_left
+    global _regex_seconds_left, _regex_start_left
     _regex_seconds_left = REGEX_TIME_LIMIT_S
+    _regex_start_left = REGEX_START_LIMIT_S
     _stopped_regexes.clear()
 
 
@@ -736,13 +745,12 @@ def search_custom_regexes(regexes: List[str], content: str) -> List[bool]:
     """Whether each regex is found in content. A regex that does not finish in
     time counts as not found and is left out for the rest of this hook run;
     the ones after it are still searched while time remains."""
-    global slowest_regex, _regex_seconds_left
+    global slowest_regex, _regex_seconds_left, _regex_start_left
     found = [False] * len(regexes)
     waiting = [i for i, r in enumerate(regexes) if r not in _stopped_regexes]
-    while waiting and _regex_seconds_left > 0.05:
+    while waiting and _regex_seconds_left > 0.05 and _regex_start_left > 0:
         limit = _regex_seconds_left / 2  # one stuck regex leaves time for the rest
-        started = time.monotonic()
-        timed_out = False
+        began = time.monotonic()
         try:
             done = subprocess.run(
                 [sys.executable, "-I", "-S", "-c", _REGEX_WORKER],
@@ -751,29 +759,44 @@ def search_custom_regexes(regexes: List[str], content: str) -> List[bool]:
                     "content": content,
                     "limit": limit,
                 }).encode("ascii"),
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=limit)
-            lines = done.stdout
-            if done.returncode:
-                raise OSError(f"exit {done.returncode}")
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=_regex_start_left + limit)
+            output, ended = done.stdout, f"exit {done.returncode}"
+            stopped = bool(done.returncode)
         except subprocess.TimeoutExpired as e:
-            timed_out = True
-            lines = e.stdout or b""
+            # The child ends itself at its limit, so it was late: no regex is
+            # to blame, and there is no time for another child.
+            output, ended, stopped = e.stdout or b"", "no answer", False
+            _regex_start_left = 0.0
         except (OSError, TypeError, ValueError, subprocess.SubprocessError) as e:
+            output, ended, stopped = b"", str(e), True
+        ready, *lines = output.split(b"\n")[:-1] or [b""]  # whole lines only
+        if ready.strip() != b"ready":
+            # The child never got to a regex, so none of them is to blame.
+            debug_log(f"extensibility: regex worker did not start: {ended}")
+            if ended == "no answer":
+                break
             # As it was before the limit: no worse than a machine with no child.
-            debug_log(f"extensibility: regex worker failed: {e}")
-            return _search_here(regexes, content)
-        _regex_seconds_left -= time.monotonic() - started
-        results = lines.split(b"\n")[:-1][:len(waiting)]  # whole lines only
+            # Not the regexes stopped above, and what was found stays found.
+            for i, hit in zip(waiting, _search_here([regexes[i] for i in waiting], content)):
+                found[i] = hit
+            return found
+        results = lines[:len(waiting)]
+        spent = 0.0
         for i, line in zip(waiting, results):
             hit, seconds = line.split()
             found[i] = hit == b"1"
+            spent += float(seconds)
             slowest_regex = max(slowest_regex, float(seconds))
         waiting = waiting[len(results):]
-        if timed_out and waiting:
+        if stopped and waiting:
             stuck = regexes[waiting.pop(0)]
             _stopped_regexes.add(stuck)
-            slowest_regex = max(slowest_regex, limit)
-            debug_log(f"extensibility: stopped a custom regex after {limit:.1f} s: {stuck!r:.60}")
+            slowest_regex = max(slowest_regex, limit - spent)
+            debug_log(f"extensibility: stopped a custom regex after {limit - spent:.1f} s: {stuck!r:.60}")
+            spent = limit
+        _regex_seconds_left -= spent
+        _regex_start_left -= max(0.0, time.monotonic() - began - spent)
     if waiting:
         debug_log(f"extensibility: no time left for {len(waiting)} custom regexes")
     return found

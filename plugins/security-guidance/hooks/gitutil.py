@@ -192,6 +192,19 @@ def on_windows_drive(path):
         return False
 
 
+_OBJECT_ID_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def is_object_id(value):
+    """True for a full object id (SHA-1 or SHA-256) and nothing else."""
+    return isinstance(value, str) and bool(_OBJECT_ID_RE.fullmatch(value))
+
+
+def is_revision(value):
+    """True for what can be a revision name."""
+    return isinstance(value, str) and bool(value) and not value.startswith("-")
+
+
 def _git_rev_parse_head(cwd):
     """Return the current HEAD SHA, or None if not a git repo / no commits."""
     try:
@@ -1789,7 +1802,7 @@ def turn_commit_shas(repo_root, since, until, head_before=None):
         return None if _git_rev_parse_head(repo_root) or not _git_toplevel(repo_root) else []
     since = int(since)
     entries = []
-    for line in r.stdout.decode("utf-8", errors="replace").splitlines():
+    for line in r.stdout.decode("utf-8", errors="replace").split("\n"):
         # 40 digits only: the reviewed record knows no SHA-256 ids.
         m = re.match(r"([0-9a-f]{40}) HEAD@\{(\d+)\} commit(?! \((?:merge|cherry-pick)\))", line)
         if m and since <= int(m.group(2)) <= until:
@@ -1861,14 +1874,15 @@ def _git_reflog_recent_commits(repo_root, max_age_s=120, max_n=5):
     import time as _time
     now = int(_time.time())
     fresh, stale = [], 0
-    for idx, line in enumerate(stdout.splitlines()):
+    # Object ids only.
+    for idx, line in enumerate(stdout.split("\n")):
         parts = line.split("|", 2)
         if len(parts) != 3:
             continue
         sha, ct, subject = parts
         # `commit: msg`, `commit (amend): msg`, `commit (initial): msg`,
         # `commit (merge): msg` — all create a reviewable commit object.
-        if not subject.startswith("commit"):
+        if not subject.startswith("commit") or not is_object_id(sha):
             continue
         try:
             age = now - int(ct)
@@ -1937,6 +1951,10 @@ def _git_name_only(cwd, base, include_untracked=False):
     # changed path would crash the subprocess reader thread, leave
     # result.stdout=None, and propagate AttributeError out of the helper.
     # Same fix shape as diffstate._list_untracked. See #2056.
+    if not is_revision(base):
+        debug_log("_git_name_only: not a revision")
+        return None
+
     def _run(env):
         # core.quotePath=false comes from GIT_CMD globally (see definition).
         result = subprocess.run(
@@ -2029,6 +2047,8 @@ def _git_status_porcelain(cwd):
 def _is_ancestor(cwd, maybe_ancestor, descendant):
     """True if `maybe_ancestor` is reachable from `descendant` (i.e. HEAD
     moved forward via commit/merge, not sideways via checkout)."""
+    if not (is_revision(maybe_ancestor) and is_revision(descendant)):
+        return False
     try:
         # See #2099: only returncode matters, but text=True spawns reader
         # threads that decode stderr — git error messages can carry non-ASCII
@@ -2423,6 +2443,10 @@ def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_pa
     """
     _path_list_too_long.clear()
     _add_failed["left_out"] = False
+    _diff_read.update(bytes=0, cut_files=0, cut_bytes=0)
+    if not is_revision(baseline_sha):
+        debug_log("get_git_diff: not a revision")
+        return None
     pathspec = _diff_pathspec(cwd, paths)
     if paths and not pathspec:
         # Caller restricted to specific paths but none are inside this repo
@@ -2433,7 +2457,6 @@ def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_pa
 
     # core.quotePath=false comes from GIT_CMD globally (see definition).
     args = ["diff", IGNORE_SUBMODULES, "--no-color", "--no-ext-diff", "--no-textconv", baseline_sha] + (["--unified=99999"] if full_context else [])
-    _diff_read.update(bytes=0, cut_files=0, cut_bytes=0)
 
     def _run(env):
         if pathspec:
@@ -2973,26 +2996,67 @@ _SECRET_ORIGIN_COMMITS = 50
 def came_from_secret(repo_root, rev, paths, timeout):
     """Those of `paths` at `rev` that one of the last commits renamed from a
     secret's name, whatever they were called in between. None on error."""
-    try:
-        result = subprocess.run(
-            [*GIT_CMD, "-c", "log.diffMerges=separate", "log", "-m",
-             "-n", str(_SECRET_ORIGIN_COMMITS), "--format=", "--name-status", "-z",
-             "--no-ext-diff", rev, "--"],
-            cwd=repo_root, capture_output=True, timeout=timeout,
-            # A partial clone would download old files to compare them.
-            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
-    except (subprocess.TimeoutExpired, OSError) as e:
-        debug_log(f"came_from_secret: {e}")
-        return None
-    if result.returncode != 0:
-        return None
+    deadline = time.monotonic() + timeout
+
+    def log(*renames):
+        try:
+            result = subprocess.run(
+                [*GIT_CMD, "-c", "log.diffMerges=separate", "log", "-m",
+                 "-n", str(_SECRET_ORIGIN_COMMITS), "--format=", "--name-status", "-z",
+                 "--no-ext-diff", *renames, rev, "--"],
+                cwd=repo_root, capture_output=True,
+                timeout=max(deadline - time.monotonic(), 0.1),
+                # A partial clone would download old files to compare them.
+                env=no_download_env())
+        except (subprocess.TimeoutExpired, OSError) as e:
+            debug_log(f"came_from_secret: {e}")
+            return None
+        return result.stdout if result.returncode == 0 else None
+
+    stdout = log()
+    # In a partial clone the old files may not be here to compare. A rename
+    # that changed nothing is found by the object ids alone.
+    exact_only = stdout is None
+    if exact_only:
+        stdout = log("-M100%")
+        if stdout is None:
+            return None
     # Newest commit first: every name each path has had so far.
     had = {path: {path} for path in paths}
-    for old, new in _name_status_pairs(result.stdout):
+    for old, new in _name_status_pairs(stdout):
         for names in had.values():
             if old and new in names:
                 names.add(old)
-    return {path for path, names in had.items() if any(map(_is_secret_text, names))}
+    secret = {path for path, names in had.items() if any(map(_is_secret_text, names))}
+    if exact_only:
+        # A rename that also changed the file is listed as one file gone and
+        # one added. Where a secret went in these commits, a path that was
+        # added may be it.
+        gone, added = _gone_and_added(stdout)
+        if any(map(_is_secret_text, gone)) and any(
+                names & added for path, names in had.items() if path not in secret):
+            debug_log("came_from_secret: cannot tell without the old files")
+            return None
+    return secret
+
+
+def _gone_and_added(stdout):
+    """(names deleted, changed or renamed away, names added) in `git log
+    --name-status -z` output. A changed file can be what an added one was
+    copied from."""
+    gone, added = set(), set()
+    fields = iter(stdout.decode("utf-8", errors="replace").split("\0"))
+    for status in fields:
+        if status[:1] in ("R", "C"):
+            gone.add(next(fields, ""))
+            next(fields, "")
+        elif status:
+            name = next(fields, "")
+            if status in ("D", "M"):
+                gone.add(name)
+            elif status == "A":
+                added.add(name)
+    return gone, added
 
 
 def git_diff_unpaired(repo_root, revs, paths, timeout):

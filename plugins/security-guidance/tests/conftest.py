@@ -156,6 +156,7 @@ def hook_env(tmp_path, stub_api):
                         "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy",
                         "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
                         "CLAUDE_CODE_USE_FOUNDRY",
+                        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
                         "PLUGIN_ROOT", "SECURITY_GUIDANCE_PORTABLE_OUTPUT")}
     env.update(GIT_ENV)
     env.update({

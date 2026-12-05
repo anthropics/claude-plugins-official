@@ -147,23 +147,35 @@ def _route_credentials(env, on_other_host: bool) -> bool:
     return held_back
 
 
-# On 3P providers (Bedrock/Vertex/Foundry/Mantle), credentials live in the
-# provider env (AWS_PROFILE, GOOGLE_APPLICATION_CREDENTIALS, etc.) — not in
-# ANTHROPIC_*. Treat presence of any 3P provider flag as "has credentials"
-# so the Stop-hook / commit-review entry gates don't short-circuit before
-# _call_claude can route to the SDK path. Same env-var list as
-# _is_3p_provider() below; duplicated inline to avoid a forward reference
-# at module-load time.
-_HAS_3P_PROVIDER_AT_LOAD = any(
-    os.environ.get(v, "").strip().lower() in ("1", "true", "yes", "on")
-    for v in (
-        "CLAUDE_CODE_USE_BEDROCK",
-        "CLAUDE_CODE_USE_VERTEX",
-        "CLAUDE_CODE_USE_FOUNDRY",
-        "CLAUDE_CODE_USE_MANTLE",
-        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    )
+# Every switch with which Claude Code is set to a cloud provider.
+_PROVIDER_ENV_VARS = (
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 )
+
+
+def _is_3p_provider() -> bool:
+    """True iff a 3P provider env var is set to a truthy value.
+
+    Mirrors how the CC harness itself decides 1P vs 3P at startup. Cheap to
+    call — no network, no file I/O.
+    """
+    for var in _PROVIDER_ENV_VARS:
+        v = os.environ.get(var, "").strip().lower()
+        if v in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+# On 3P providers credentials live in the provider env (AWS_PROFILE,
+# GOOGLE_APPLICATION_CREDENTIALS, etc.) — not in ANTHROPIC_*. Treat presence
+# of any 3P provider flag as "has credentials" so the Stop-hook / commit-review
+# entry gates don't short-circuit before _call_claude can route to the SDK path.
+_HAS_3P_PROVIDER_AT_LOAD = _is_3p_provider()
 # In os.environ itself, so the CLI a review starts gets the same credentials.
 AUTH_TOKEN_HELD_BACK = _route_credentials(os.environ, other_host())
 
@@ -220,6 +232,12 @@ def last_review_failed() -> bool:
     from the model (every call failed, or the reply could not be read), which
     a caller must not treat as "nothing found"."""
     return getattr(_review_status, "failed", False)
+
+
+def last_review_from_fences() -> bool:
+    """True if this thread's last analyze_code_security call got its verdict
+    from _from_fences: better than none, and no more than that."""
+    return getattr(_review_status, "from_fences", False)
 
 
 def last_review_status() -> Optional[int]:
@@ -736,27 +754,6 @@ def _model_supports_adaptive_thinking(model: str) -> bool:
 # dispatches to the right endpoint. SDK overhead is ~1-2s/call but only
 # 3P users pay it; 1P stays on the direct-HTTP fast path.
 
-_PROVIDER_ENV_VARS = (
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_MANTLE",
-    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-)
-
-
-def _is_3p_provider() -> bool:
-    """True iff a 3P provider env var is set to a truthy value.
-
-    Mirrors how the CC harness itself decides 1P vs 3P at startup. Cheap to
-    call — no network, no file I/O.
-    """
-    for var in _PROVIDER_ENV_VARS:
-        v = os.environ.get(var, "").strip().lower()
-        if v in ("1", "true", "yes", "on"):
-            return True
-    return False
-
 
 # ── Default review model ─────────────────────────────────────────────────
 # The API has no alias for "newest Opus", so the raw-HTTP path asks the
@@ -1118,8 +1115,8 @@ def _gateway_signed_in(cli: str) -> Optional[bool]:
 
 
 def gateway_review_cli(session_id) -> Optional[str]:
-    """The CLI to review through when the plugin has no credential but the
-    session is signed in to a Claude apps gateway; None otherwise. A yes or
+    """The CLI to review through when the session is signed in to a Claude
+    apps gateway; None otherwise. A yes or
     no from the CLI is kept for the rest of the session, so signing in or
     out mid-session takes effect in the next one. When the CLI gives no
     usable answer, nothing is saved, so the next hook asks again."""
@@ -1160,10 +1157,33 @@ def gateway_review_cli(session_id) -> Optional[str]:
 
 
 def can_review(session_id) -> bool:
-    """True when the plugin has a credential, or has none but the session is
-    signed in to a Claude apps gateway. Call it before reviewing: the review
-    takes the gateway route only after it has said yes in this process."""
-    return HAS_API_CREDENTIALS or gateway_review_cli(session_id) is not None
+    """True when the plugin has a credential, or the session is signed in to a
+    Claude apps gateway. Call it before reviewing: the review takes the
+    gateway route only after it has said yes in this process."""
+    global HAS_API_CREDENTIALS, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN
+    if HAS_API_CREDENTIALS and not _may_be_behind_gateway_sign_in():
+        return True
+    if gateway_review_cli(session_id) is None:
+        return HAS_API_CREDENTIALS
+    if HAS_API_CREDENTIALS:
+        # Claude Code itself uses the gateway then, whatever is exported, so
+        # reviews use it too.
+        debug_log("gateway sign-in: the exported API credential is not used")
+        HAS_API_CREDENTIALS, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN = False, "", ""
+    return True
+
+
+def _may_be_behind_gateway_sign_in() -> bool:
+    """Whether a session with the credentials in the environment can still be
+    signed in to a Claude apps gateway. Not in a host other than Claude Code,
+    whose credentials are its own. Not on a cloud provider: its reviews go
+    through Claude Code as it is. And not with a claude.ai token alone: that is what Claude
+    Code hands the hooks of a claude.ai sign-in, and it hands over nothing
+    on a gateway."""
+    return not other_host() and not _is_3p_provider() and (
+        bool(ANTHROPIC_API_KEY) or bool(
+            ANTHROPIC_AUTH_TOKEN
+            and not ANTHROPIC_AUTH_TOKEN.startswith(_CLAUDE_AI_TOKEN_PREFIX)))
 
 
 def _forget_failed_call():
@@ -1310,12 +1330,113 @@ def _call_claude_via_sdk(prompt, output_schema, *, max_tokens=16000, model=None,
         return None
 
 
+_FENCED_RE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*)```", re.S | re.I | re.A)
+
+
+def _each_key_once(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("a key is there twice")
+    return obj
+
+
+def _fits(value, schema):
+    """Whether `value` is what `schema` describes: the part of JSON schema
+    that the review schemas use, and nothing for any other."""
+    kind = schema.get("type")
+    if kind == "object":
+        props = schema.get("properties") or {}
+        return (isinstance(value, dict) and all(k in value for k in schema.get("required") or ())
+                and all(k in props and _fits(v, props[k]) for k, v in value.items()))
+    if kind == "array":
+        return isinstance(value, list) and all(_fits(v, schema.get("items") or {}) for v in value)
+    if kind == "string":
+        return isinstance(value, str) and value in schema.get("enum", [value])
+    return kind == "boolean" and isinstance(value, bool)
+
+
+def _fenced_verdict(content, schema, stop_reason):
+    """(the verdict in the code fence that is the whole reply, or None, and why
+    not) for a reply whose first text block is not JSON.
+
+    The API holds a reply to the schema. A model behind a gateway may be held
+    to nothing and put the object in a code fence (#6928). That is read, but
+    only as the whole of a reply that ended by itself. Never out of a longer
+    text: the model has just read code that somebody may have written for it,
+    and next to a verdict in prose an object may be a quotation from there, in
+    whatever way it was spelled.
+    """
+    texts = []
+    for block in content:
+        kind = block.get("type") if isinstance(block, dict) else None
+        if kind == "text" and isinstance(block.get("text"), str):
+            text = block["text"].strip("\ufeff \t\r\n")
+            if text:
+                texts.append(text)
+        elif kind not in ("thinking", "redacted_thinking"):
+            return None, "a block that is no text"
+    keys = list((schema or {}).get("required") or ())
+    if len(keys) != 2:
+        return None, ""
+    if len(texts) != 1:
+        return None, f"{len(texts)} blocks with text"
+    fenced = _FENCED_RE.fullmatch(texts[0])
+    if not fenced:
+        return None, ""
+    if stop_reason != "end_turn":
+        return None, "in a code fence, but the reply did not end by itself"
+    try:
+        value = json.loads(fenced.group(1), object_pairs_hook=_each_key_once)
+    except (ValueError, RecursionError) as e:
+        return None, f"in its code fence: {e}"
+    if not _fits(value, schema):
+        return None, "the object does not fit the schema"
+    if value[keys[0]] != bool(value[keys[1]]):
+        return None, "the object contradicts itself"
+    return value, ""
+
+
+def _from_fences(replies, pinned, bool_key, list_key):
+    """The verdict of a review in which no reply was one, or None. `replies`
+    has a list for each call, with the verdict of its code fence if any.
+
+    Only here do fenced replies count: every model has been asked by now, so
+    they take the place of nothing. A finding counts. "Nothing found" (or
+    nothing above low, which is not reported) is easier to give, so it counts
+    if every call gave just that, and more than one did unless the model is
+    pinned and there is no other to ask.
+    """
+    items = [item for reply in replies for verdict in reply for item in verdict[list_key] if isinstance(item, dict)]
+    if all(item.get("severity") == "low" for item in items):
+        if not all(replies) or len(replies) < (1 if pinned else 2):
+            if any(replies):
+                debug_log("a fenced reply without findings does not count here: not every call gave one, or only one did")
+            return None
+    rank = {"critical": 0, "high": 1, "medium": 2}
+    merged: list = []
+    seen: set = set()
+    for item in sorted(items, key=lambda item: rank.get(item.get("severity"), 3)):
+        key = (item.get("filePath"), item.get("category"), item.get("vulnerableCode")) if "filePath" in item else tuple(
+            sorted((k, str(v)) for k, v in item.items()))
+        if key not in seen:
+            seen.add(key)
+            merged.append(item)
+    debug_log(f"the verdict is from code fences, {sum(map(bool, replies))} of {len(replies)} calls")
+    _forget_failed_call()
+    return _FromFences({bool_key: bool(merged), list_key: merged})
+
+
+class _FromFences(dict):
+    """A verdict that _from_fences gave."""
+
+
 def _call_claude(prompt, output_schema, thinking_budget=10000, max_tokens=16000, model=None,
-                 retry_5xx=True, cacheable_prefix=None):
+                 retry_5xx=True, cacheable_prefix=None, fenced=None):
     """
     Call the configured LLM model with extended thinking and structured outputs.
     cacheable_prefix: static text sent ahead of `prompt` as its own content block
     with cache_control, so repeated calls share a cached request prefix.
+    fenced: a list that gets the verdict of a reply that is wholly a code fence.
     Model defaults to default_review_model(); SECURITY_REVIEW_MODEL overrides it.
     Returns parsed JSON response or None on failure.
     On failure, sets module-level _last_call_claude_http_error to the HTTP status
@@ -1460,13 +1581,22 @@ def _call_claude(prompt, output_schema, thinking_budget=10000, max_tokens=16000,
             _record_http_error(401)
         return None
 
+    return _read_reply(response_data, output_schema, fenced)
+
+
+def _read_reply(response_data, output_schema, fenced=None):
     # Find the text block (skip thinking blocks)
-    for block in response_data.get("content", []):
+    content = response_data.get("content", [])
+    for block in content:
         if block.get("type") == "text":
             try:
                 return json.loads(block["text"])
             except json.JSONDecodeError as e:
-                debug_log(f"JSON parse error: {e}")
+                value, why = _fenced_verdict(content, output_schema, response_data.get("stop_reason"))
+                debug_log(f"JSON parse error: {e}" + ("; a verdict in a code fence, kept for the end" if value is not None
+                                                      else f"; {why}" if why else ""))
+                if value is not None and fenced is not None:
+                    fenced.append(value)
                 return None
 
     debug_log("No text block in response")
@@ -1512,28 +1642,35 @@ def _call_claude_dual_or(prompt, output_schema, *, bool_key: str, list_key: str,
     # Not looked up for a pinned model, which is never retried on another.
     fallback = None if explicit else retry_review_model()
 
+    replies: list = []  # a list for each call, see _from_fences
+
+    def _fenced():
+        mine: list = []
+        replies.append(mine)
+        return mine
+
     if not _dual_or_enabled():
         # Single-call path. Reuse the same sonnet-fallback retry as a dual_or
         # leg so a 529/400 on the primary doesn't drop recall to zero.
         r = _call_claude(prompt, output_schema, thinking_budget=thinking_budget,
                          max_tokens=max_tokens, model=primary, retry_5xx=False,
-                         cacheable_prefix=cacheable_prefix)
+                         cacheable_prefix=cacheable_prefix, fenced=_fenced())
         if r is None and not explicit and not _gateway_review_timed_out:
             debug_log(f"single: {primary} failed, falling back to sonnet")
             r = _call_claude(prompt, output_schema, thinking_budget=thinking_budget,
                              max_tokens=max_tokens, model=fallback,
-                             retry_5xx=True, cacheable_prefix=cacheable_prefix)
-        return r
+                             retry_5xx=True, cacheable_prefix=cacheable_prefix, fenced=_fenced())
+        return r if r is not None else _from_fences(replies, bool(explicit), bool_key, list_key)
 
     def _leg():
         r = _call_claude(prompt, output_schema, thinking_budget=thinking_budget,
                          max_tokens=max_tokens, model=primary, retry_5xx=False,
-                         cacheable_prefix=cacheable_prefix)
+                         cacheable_prefix=cacheable_prefix, fenced=_fenced())
         if r is None and not explicit and not _gateway_review_timed_out:
             debug_log(f"dual_or: {primary} leg failed, falling back to sonnet")
             r = _call_claude(prompt, output_schema, thinking_budget=thinking_budget,
                              max_tokens=max_tokens, model=fallback,
-                             retry_5xx=True, cacheable_prefix=cacheable_prefix)
+                             retry_5xx=True, cacheable_prefix=cacheable_prefix, fenced=_fenced())
         return r
 
     with ThreadPoolExecutor(max_workers=2) as ex:
@@ -1542,7 +1679,7 @@ def _call_claude_dual_or(prompt, output_schema, *, bool_key: str, list_key: str,
         ra, rb = fa.result(), fb.result()
 
     if ra is None and rb is None:
-        return None
+        return _from_fences(replies, bool(explicit), bool_key, list_key)
 
     a_list = (ra or {}).get(list_key) or []
     b_list = (rb or {}).get(list_key) or []
@@ -1823,6 +1960,7 @@ def analyze_code_security(files: List[Tuple[str, str]], is_diff: bool = False, p
     """
     _review_status.failed = False
     _review_status.status = None
+    _review_status.from_fences = False
     if not (HAS_API_CREDENTIALS or _gateway_cli) or not files:
         return None, []
 
@@ -1955,6 +2093,7 @@ Respond with a JSON object. If vulnerabilities are found, set hasVulnerabilities
         _review_status.status = _last_call_claude_http_error
         debug_log("LLM code review: no verdict from the model")
         return None, []
+    _review_status.from_fences = isinstance(analysis, _FromFences)
     if not analysis.get("hasVulnerabilities") or not analysis.get("vulnerabilities"):
         debug_log("LLM code review: no vulnerabilities found")
         return None, []
@@ -2223,8 +2362,9 @@ def _agentic_spawn_env() -> Dict[str, str]:
         "GIT_OPTIONAL_LOCKS": "0",
         **git_config_env(SAFE_GIT_CONFIG),
     }
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        # API key present → blank the OAuth token so API-key auth wins.
+    if os.environ.get("ANTHROPIC_API_KEY") and not _is_3p_provider():
+        # API key present → blank the OAuth token so API-key auth wins. A cloud
+        # provider does not use the key, and may use the token.
         env["ANTHROPIC_AUTH_TOKEN"] = ""
         return env
     # No API key — forward the OAuth token from the parent process so the
@@ -2717,7 +2857,7 @@ def _agentic_review(
         refute_prompt = (
             "You previously flagged these candidate vulnerabilities:\n\n"
             + json.dumps(candidates, indent=2)
-            + "\n\nDIFF:\n" + diff_text[:8000]
+            + "\n\nDIFF:\n" + diff_text
             + "\n\nNow adversarially try to DISPROVE each one. For each "
             "candidate, FIRST identify the attacker (who controls the "
             "input) and the victim (who is harmed). REFUTE if the only "

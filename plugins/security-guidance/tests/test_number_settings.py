@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A setting that is not a number is ignored. It used to end every hook of the
 session while the hook's modules loaded."""
 import json
