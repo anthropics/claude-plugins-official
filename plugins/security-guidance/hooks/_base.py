@@ -100,15 +100,19 @@ def agent_sdk_site_dirs(state_dir):
     )
 
 
-def agent_sdk_installed(state_dir):
-    """True iff one of those directories holds a finished install of the SDK:
-    its package and the metadata pip writes once the package is unpacked. A
-    file check only, no import."""
-    return any(
-        os.path.isfile(os.path.join(d, "claude_agent_sdk", "__init__.py"))
-        and glob.glob(os.path.join(d, "claude_agent_sdk-*.dist-info"))
-        for d in agent_sdk_site_dirs(state_dir)
+def agent_sdk_complete(site_dir):
+    """True iff `site_dir` holds a finished install of the SDK: its package
+    and the metadata pip writes once the package is unpacked. A file check
+    only, no import."""
+    return bool(
+        os.path.isfile(os.path.join(site_dir, "claude_agent_sdk", "__init__.py"))
+        and glob.glob(os.path.join(glob.escape(str(site_dir)), "claude_agent_sdk-*.dist-info"))
     )
+
+
+def agent_sdk_installed(state_dir):
+    """True iff one of the directories above holds a finished install."""
+    return any(agent_sdk_complete(d) for d in agent_sdk_site_dirs(state_dir))
 
 
 # Debug log file. Lives under the plugin state dir (default ~/.claude/security/)
