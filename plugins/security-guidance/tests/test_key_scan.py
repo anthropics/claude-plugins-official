@@ -394,3 +394,12 @@ def test_said_once_where_the_model_found_it_too(env, gateway, workspace):
     rc, m, se, _ = commit(repo, env, {"app.py": f"T = '{GITHUB}'\n" + VULN_PY})
     assert rc == 2 and m["vulns_found"] == 4 and "PASSWORD = 'x'" in se and "Missing Token Verification" in se and m["keys_found"] == 1
     assert "GitHub token on line 1" in se and "T = '" not in se and "Command Injection" in se
+
+
+def test_private_key_quoted_by_the_model_is_not_repeated(env, gateway, workspace):
+    _, repo = workspace
+    line = json.dumps({"private_key": pem()})
+    gateway.reply = json.dumps({"hasVulnerabilities": True, "vulnerabilities": [
+        {**STUB_VULN, "filePath": "sa.json", "category": "Hardcoded Secrets", "vulnerableCode": line[:60]}]})
+    rc, m, se, _ = commit(repo, env, {"sa.json": line})
+    assert rc == 2 and m["keys_found"] == 1 and "Private key on line 1" in se and "BEGIN" not in se

@@ -80,7 +80,8 @@ def _is_placeholder(key):
 
 
 def quotes_a_key(text):
-    return any(pattern.search(str(text or "")) for _, pattern in _FORMATS)
+    text = str(text or "")
+    return bool(_KEY_START.search(text)) or any(pattern.search(text) for _, pattern in _FORMATS)
 
 
 class KeyScan:
