@@ -38,16 +38,29 @@ from _base import (
 )
 
 
+def _session_in_root() -> bool:
+    try:
+        return os.path.samefile(os.getcwd(), "/")
+    except OSError:  # the folder is gone
+        return False
+
+
 def _spawn_cwd() -> str:
     """Working directory for every Python this file starts.
 
     `python -c` and `python -m` put the working directory first on the import
     path, and hooks run in the user's repository, so a repository file named
     `claude_agent_sdk.py`, `venv.py` or `pip.py` would be imported in place
-    of the real module. The state dir is the plugin's own (the venv is built
-    there, so the interpreter can reach it); the plugin folder is the
-    fallback when it can't be created.
+    of the real module. Programs that pip starts look there too, and in the
+    folders above: rustup picks the rustc for pip's `rustc --version` from a
+    rust-toolchain file. So the root folder, which has nothing above it. Not
+    when the session itself runs there, as in some containers: then its files
+    are the repository's. Nor on Windows, where users can write in the root of
+    a drive. In those cases it is the folder the venv is built in, or the
+    plugin folder when that can't be created.
     """
+    if os.name != "nt" and not _session_in_root():
+        return "/"
     d = _resolve_state_dir()
     try:
         return make_state_dir(d)
@@ -1067,6 +1080,9 @@ def _bootstrap() -> tuple[int, str, str]:
         subprocess.run(
             [sys.executable, "-m", "venv", "--clear", str(venv)],
             capture_output=True, timeout=60, check=True, cwd=_spawn_cwd(),
+            # venv starts a pip in the new folder, and that asks for rustc's
+            # version too. With no toolchain of this name rustup starts none.
+            env={**os.environ, "RUSTUP_TOOLCHAIN": "none"},
             **_build_fds(),
         )
         # Some machines route pip through a private registry; we

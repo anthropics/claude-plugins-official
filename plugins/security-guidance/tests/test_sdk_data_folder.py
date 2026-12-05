@@ -64,7 +64,7 @@ def test_build_stays_out_of_the_state_dir(dirs, builds):
     state, data = dirs
     assert boot.main()[0] == boot.BUILT
     assert builds[0][0][-1] == str(data / "agent-sdk-venv")
-    assert all(kw["cwd"] == str(data) for _, kw in builds)
+    assert all(kw["cwd"] == (str(data) if os.name == "nt" else "/") for _, kw in builds)
     assert not state.exists()
 
 
