@@ -59,7 +59,7 @@ ls -la src/ app/ lib/ tests/ components/ pages/ api/ 2>/dev/null
 | External APIs | Stripe, OpenAI, AWS SDKs | context7 MCP for docs |
 | Testing | Jest, pytest, Playwright configs | Testing hooks, subagents |
 | CI/CD | GitHub Actions, CircleCI | GitHub MCP server |
-| Issue tracking | Linear, Jira references | Issue tracker MCP |
+| Issue tracking | Linear, Jira references | Linear MCP or Atlassian MCP, whichever the repo links to |
 | Docs patterns | OpenAPI, JSDoc, docstrings | Documentation skills |
 
 ### Phase 2: Generate Recommendations
@@ -79,6 +79,7 @@ See [references/mcp-servers.md](references/mcp-servers.md) for detailed patterns
 | PostgreSQL/MySQL database | **Database MCP** - Query and schema tools |
 | GitHub repository | **GitHub MCP** - Issues, PRs, actions |
 | Uses Linear for issues | **Linear MCP** - Issue management |
+| Uses Jira, Confluence or Bitbucket Cloud | **Atlassian MCP** - Issues, docs and pull requests (install the `atlassian` plugin) |
 | AWS infrastructure | **AWS MCP** - Cloud resource management |
 | Slack workspace | **Slack MCP** - Team notifications |
 | Memory/context persistence | **Memory MCP** - Cross-session memory |
@@ -218,7 +219,7 @@ disable-model-invocation: true  # for user-only
 - External service integration needed (databases, APIs)
 - Documentation lookup for libraries/SDKs
 - Browser automation or testing
-- Team tool integration (GitHub, Linear, Slack)
+- Team tool integration (GitHub, Linear, Jira, Slack)
 - Cloud infrastructure management
 
 ### When to Recommend Skills
