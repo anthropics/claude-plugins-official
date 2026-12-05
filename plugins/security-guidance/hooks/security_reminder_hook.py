@@ -3438,6 +3438,13 @@ def handle_stop_hook(input_data):
         debug_log(f"Stop hook: pathological diff ({len(diff_files)} files > "
                   f"{10 * MAX_DIFF_FILES}), skipping")
         _skip(8, diff_files_count=len(diff_files))
+    _encrypted = gitutil.plaintext_of_encrypted(repo_root, [fp for fp, _ in diff_files])
+    if _encrypted:
+        debug_log(f"Stop hook: leaving out {len(_encrypted)} files that HEAD holds encrypted")
+        _TAIL_METRICS["encrypted_skipped"] = len(_encrypted)
+        diff_files = [f for f in diff_files if f[0] not in _encrypted]
+        if not diff_files:
+            _skip(7, restore=left_out)
     if len(diff_files) > MAX_DIFF_FILES:
         diff_files, _stop_dropped = _prioritize_diff_files(
             diff_files, MAX_DIFF_FILES)

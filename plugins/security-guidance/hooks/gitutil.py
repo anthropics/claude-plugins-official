@@ -3083,6 +3083,117 @@ def git_diff_unpaired(repo_root, revs, paths, timeout):
     return {name: hunks for name, hunks in shown.items() if name in paths}
 
 
+# How a file starts that a tool stored encrypted: git-crypt, OpenSSL (binary
+# and base64, as transcrypt writes it), Ansible Vault, age and PGP.
+_ENCRYPTED_STARTS = (
+    b"\0GITCRYPT\0", b"Salted__", b"U2FsdGVkX1", b"$ANSIBLE_VAULT;",
+    b"age-encryption.org/", b"-----BEGIN AGE ENCRYPTED FILE-----",
+    b"-----BEGIN PGP MESSAGE-----",
+)
+STORED_ENCRYPTED_TIMEOUT_S = 10
+
+
+def stored_encrypted(repo_root, paths):
+    """What HEAD holds under each of `paths` (relative to the repository's
+    root): {path: True where it is encrypted, False where it is not, None where
+    HEAD has no such file}. A path git gave no answer for is not in it.
+
+    Only the start of each file is kept."""
+    # One name per line is all `cat-file --batch` takes in older versions.
+    paths = [p for p in paths if "\n" not in p]
+    found = {}
+    if not paths:
+        return found
+    try:
+        proc = subprocess.Popen(
+            [*GIT_CMD, "cat-file", "--batch"], cwd=repo_root, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=no_download_env())
+    except (OSError, ValueError) as e:
+        debug_log(f"stored_encrypted: {e}")
+        return found
+    timer = threading.Timer(STORED_ENCRYPTED_TIMEOUT_S, proc.kill)
+    timer.daemon = True
+    timer.start()
+    try:
+        for path in paths:
+            proc.stdin.write(b"HEAD:" + path.encode("utf-8", "surrogateescape") + b"\n")
+            proc.stdin.flush()
+            header = proc.stdout.readline()
+            if not header:
+                break  # ended, or stopped by the timer
+            # "<id> <type> <size>", or "<name> missing" for a file not in HEAD.
+            m = re.fullmatch(rb"[0-9a-f]{40,64} (\w+) (\d+)\n", header)
+            if not m:
+                found[path] = None
+                continue
+            left = int(m.group(2)) + 1  # and the line end after the content
+            start = proc.stdout.read(min(left, 64))
+            left -= len(start)
+            while left:
+                chunk = proc.stdout.read(min(left, 1 << 16))
+                if not chunk:
+                    break
+                left -= len(chunk)
+            found[path] = m.group(1) == b"blob" and start.startswith(_ENCRYPTED_STARTS)
+    except (OSError, ValueError) as e:
+        debug_log(f"stored_encrypted: {e}")
+    finally:
+        timer.cancel()
+        proc.kill()
+        for pipe in (proc.stdin, proc.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+        proc.wait()
+    return found
+
+
+def _gone_files(repo_root):
+    """Files of HEAD that are not in the work tree or not in the index. Only
+    names and file times are looked at: no content, so no git filter runs."""
+    gone = set()
+    for cmd in (["ls-files", "--deleted", "-z"],
+                ["diff", "--cached", IGNORE_SUBMODULES, "--name-only", "--no-renames",
+                 "--diff-filter=D", "-z", "HEAD"]):
+        try:
+            r = subprocess.run([*GIT_CMD, *cmd], cwd=repo_root, capture_output=True, timeout=10)
+        except (subprocess.TimeoutExpired, OSError):
+            continue
+        if r.returncode == 0:
+            gone.update(p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p)
+    return sorted(gone)
+
+
+def plaintext_of_encrypted(repo_root, paths):
+    """Which of `paths`, files with changes to review, can show in plaintext
+    what HEAD holds encrypted. The work tree can have such a file in plaintext:
+    decrypted for an edit, or after the git filter that encrypted it is gone,
+    when git shows the edit as any other. It is not for a review until the user
+    commits it in plaintext.
+
+    Where an encrypted file is gone, a new file with its extension, or its name
+    without one, can be that file under another name, and counts too. So does a
+    file git gave no answer for."""
+    stored = stored_encrypted(repo_root, paths)
+    stems, extensions = set(), set()
+    if None in stored.values():
+        for path, encrypted in stored_encrypted(repo_root, _gone_files(repo_root)).items():
+            if encrypted:
+                stem, extension = os.path.splitext(os.path.basename(path))
+                stems.add(stem)
+                extensions.add(extension)
+
+    def left_out(path):
+        if path not in stored:
+            return "\n" not in path
+        if stored[path] is None:
+            stem, extension = os.path.splitext(os.path.basename(path))
+            return stem in stems or extension in extensions
+        return stored[path]
+    return {p for p in paths if left_out(p)}
+
+
 def filter_preexisting_from_diff(diff_files, cwd, baseline_sha):
     """
     Filter out pre-existing content from diff files.
