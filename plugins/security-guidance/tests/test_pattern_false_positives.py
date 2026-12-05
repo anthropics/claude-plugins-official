@@ -6,8 +6,9 @@ import pytest
 
 import security_reminder_hook as hook
 
-EVAL, FUNCTION, INNER, OUTER = (
-    "eval_injection", "new_function_injection", "innerHTML_xss", "outerHTML_xss")
+EVAL, FUNCTION, INNER, OUTER, EXEC = (
+    "eval_injection", "new_function_injection", "innerHTML_xss", "outerHTML_xss",
+    "child_process_exec")
 
 
 def fired(path, content):
@@ -29,6 +30,16 @@ QUIET = [
     ("t.js", "if (el.innerHTML == expected) { pass() }\n"),
     ("t.js", "if (el.innerHTML=== expected) { pass() }\n"),
     ("t.js", "expect(el.outerHTML === golden).toBe(true)\n"),
+    ("t.js", "if (el.innerHTML  === expected) { pass() }\n"),
+    ("t.js", "if (el.innerHTML\n    !== expected) { pass() }\n"),
+    ("t.js", "s += el.innerHTML\n"),
+    # execFile() starts the program itself: the warning recommends it.
+    ("t.js", "child_process.execFile('git', ['status'], cb)\n"),
+    ("t.js", "child_process.execFileSync('git', ['status'])\n"),
+    ("t.js", "const run = util.promisify(child_process.execFile)\n"),
+    ("t.js", "child_process.execFile('git', [a], { shell: false })\n"),
+    ("t.js", "child_process.execFile('git', [a], { 'shell': false })\n"),
+    ("t.js", "// use child_process.execFile instead\n"),
 ]
 
 CAUGHT = [
@@ -73,6 +84,36 @@ CAUGHT = [
     (OUTER, "c.js", "el.outerHTML = html\n"),
     (OUTER, "c.js", "el.outerHTML=html\n"),
     (OUTER, "c.js", "if (el.outerHTML !== a && el.outerHTML === c) el.outerHTML = b\n"),
+    # Appending is an assignment too, however it is spaced.
+    (INNER, "c.js", "el.innerHTML += html\n"),
+    (INNER, "c.js", "el.innerHTML+=html\n"),
+    (INNER, "c.js", "el.innerHTML  = html\n"),
+    (INNER, "c.js", "el.innerHTML\t= html\n"),
+    (INNER, "c.js", "el.innerHTML\r\n  += html\n"),
+    (OUTER, "c.js", "el.outerHTML += html\n"),
+    (OUTER, "c.js", "el.outerHTML\n  = html\n"),
+    (EXEC, "c.js", "child_process.exec(`ls ${dir}`, cb)\n"),
+    (EXEC, "c.js", "child_process.execSync(`ls ${dir}`)\n"),
+    (EXEC, "c.js", "const run = promisify(child_process.exec)\n"),
+    (EXEC, "c.js", "child_process.exec.call(null, cmd)\n"),
+    (EXEC, "c.js", "(child_process.exec as any)(cmd)\n"),
+    (EXEC, "c.js", "exec(cmd)\n"),
+    (EXEC, "c.js", "cp.execSync(cmd)\n"),
+    (EXEC, "c.js", "child_process.execFile('a', [])\nchild_process.exec(cmd)\n"),
+    # execFile() through a shell is exec().
+    (EXEC, "c.js", "child_process.execFile(cmd, args, { shell: true }, cb)\n"),
+    (EXEC, "c.js", "child_process.execFileSync(cmd, [], {\n  stdio: 'inherit',\n  shell: true,\n})\n"),
+    (EXEC, "c.js", "child_process.execFile(cmd, { shell: '/bin/bash' })\n"),
+    (EXEC, "c.js", "child_process.execFile('sh', ['-c', cmd], cb)\n"),
+    (EXEC, "c.js", "child_process.execFileSync('/bin/bash', ['-lc', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFile('cmd.exe', ['/c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFile('CMD.EXE', ['/c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFile('/bin/ash', ['-c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFile('fish', ['-c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFile(process.env.SHELL, ['-c', cmd])\n"),
+    (EXEC, "c.js", "child_process.execFileSync(process.env.ComSpec, ['/c', cmd])\n"),
+    (EXEC, "c.js", "options.shell = true\nchild_process.execFileSync(command, args, options)\n"),
+    (EXEC, "c.js", "const s = '/bin/sh'\nchild_process.execFile(s, ['-c', cmd])\n"),
 ]
 
 
@@ -89,6 +130,8 @@ def test_real_use_still_warns_once(rule, path, content):
 @pytest.mark.parametrize("path,unit", [
     ("t.js", "$eval("), ("t.js", "$eval('"), ("t.js", "$eval(`"), ("t.js", "$eval('a',("),
     ("t.js", "$eval('a' "), ("t.js", "$eval('a',(b): "), ("t.js", ".innerHTML "),
+    ("t.js", ".innerHTML" + " " * 5000), ("t.js", "child_process.execFile("),
+    ("t.js", "shell "), ("t.js", "'sh' "), ("t.js", "shell" + " " * 30),
 ])
 def test_repeated_openings_stay_quick(path, unit):
     start = time.monotonic()

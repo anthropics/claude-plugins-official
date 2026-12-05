@@ -8,6 +8,7 @@ to work without retargeting.
 """
 import errno
 import hashlib
+import json
 import os
 import stat
 import subprocess
@@ -17,6 +18,7 @@ import time
 
 from _base import debug_log, make_state_dir, portable_output, _PV
 import gitutil
+import session_state
 from gitutil import (
     GIT_CMD,
     _git_dir, _git_toplevel, _stay_out, _git_status_porcelain,
@@ -51,6 +53,12 @@ PREVIOUS_FINDINGS_TTL_SEC = int(os.environ.get("PREVIOUS_FINDINGS_TTL_SEC", "360
 # Git baseline + stop-state management
 # =====================================================================
 
+def _stored_id(state, key):
+    """The object id the state has under `key`, or None."""
+    value = state.get(key)
+    return value if gitutil.is_object_id(value) else None
+
+
 def save_baseline_sha(session_id, sha):
     """Save the git baseline SHA to state."""
     def _save(state):
@@ -58,10 +66,99 @@ def save_baseline_sha(session_id, sha):
     with_locked_state(session_id, _save)
 
 
+# The state keys that make up a baseline.
+BASELINE_KEYS = ("baseline_sha", "head_at_capture", "baseline_root", "prompt_at",
+                 "untracked_at_baseline", "baseline_kept", "baseline_fail")
+
+
+def _baseline_of(state):
+    """The baseline in `state`, a whole state or one that was put aside."""
+    return {
+        "baseline_sha": _stored_id(state, "baseline_sha"),
+        "head_at_capture": _stored_id(state, "head_at_capture"),
+        # Where and when the prompt hook captured it; see baseline_origin.
+        "baseline_root": state.get("baseline_root"),
+        "prompt_at": state.get("prompt_at"),
+        "untracked_at_baseline": (
+            dict(state["untracked_at_baseline"])
+            if isinstance(state.get("untracked_at_baseline"), dict) else {}
+        ),
+        "baseline_kept": state.get("baseline_kept") or 0,
+        "baseline_fail": state.get("baseline_fail") or 0,
+    }
+
+
+# How much of the transcript's end turn_ran_a_tool reads.
+_TRANSCRIPT_TAIL = 1 << 20
+
+
+def turn_ran_a_tool(transcript_path, prompt_id):
+    """Whether the transcript has the result of a tool that ran in the turn with
+    `prompt_id`. Claude's tools, other than a call of one that does not exist,
+    wait for the hook of a new prompt, so a hook that finds a result was
+    started by a message sent during that turn."""
+    def is_result(line):
+        if b'"tool_result"' not in line or prompt_id.encode() not in line:
+            return False
+        try:
+            row = json.loads(line)
+            # toolDenialKind: a call that was refused, or cancelled as it waited.
+            return row["promptId"] == prompt_id and "toolDenialKind" not in row and any(
+                part["type"] == "tool_result" for part in row["message"]["content"])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return False
+
+    try:
+        with open(transcript_path, "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - _TRANSCRIPT_TAIL))
+            lines = f.read(_TRANSCRIPT_TAIL).splitlines()
+    except (OSError, TypeError) as e:
+        debug_log(f"UPS: transcript not read: {e}")
+        return False
+    return any(is_result(line) for line in reversed(lines))
+
+
+def keep_turn_baseline(state, input_data):
+    """Called by every prompt hook before it changes the baseline.
+
+    A message sent while a turn is running comes with the prompt id of that
+    turn. Its baseline is for the turn that may follow. The running turn's own
+    Stop review still starts where the turn began, so that baseline is put
+    aside. If the message was queued, it starts a turn with an id of its own
+    and no prompt hook: its tool results in the transcript show that it is
+    running.
+    """
+    prompt_id = input_data.get("prompt_id")
+    if not isinstance(prompt_id, str) or not prompt_id:
+        prompt_id = None
+    over = prompt_id and prompt_id == state.get("turn_over")
+    running = prompt_id and not over and (
+        prompt_id == state.get("baseline_prompt")
+        or (state.get("message_sent")
+            and turn_ran_a_tool(input_data.get("transcript_path"), prompt_id)))
+    if not running:
+        state.pop("turn_baseline", None)
+    elif "turn_baseline" not in state and state.get("baseline_sha"):
+        state["turn_baseline"] = {k: state[k] for k in BASELINE_KEYS if k in state}
+    state["baseline_prompt"] = prompt_id
+    state["message_sent"] = bool(running or over)
+
+
+def _take_turn_baseline(state, prompt_id):
+    """The baseline that keep_turn_baseline put aside, under the keys that
+    consume_stop_state uses, and forgets it. {} if there is none."""
+    # A prompt hook that comes later with this id is not in this turn.
+    state["turn_over"] = prompt_id
+    # Another turn's baseline is left only where that turn was interrupted
+    # before its Stop hook ran. This review then starts where it began.
+    kept = state.pop("turn_baseline", None)
+    return _baseline_of(kept) if isinstance(kept, dict) else {}
+
+
 def load_baseline_sha(session_id):
     """Load the git baseline SHA from state."""
     def _load(state):
-        return state.get("baseline_sha")
+        return _stored_id(state, "baseline_sha")
     return with_locked_state(session_id, _load)
 
 
@@ -133,11 +230,15 @@ def _fold_custom_rule_stats(state, stats):
 
 
 def record_custom_rule_stats(session_id, stats):
-    """Fold one edit's custom rule counts into the turn's. Telemetry only."""
+    """Fold one edit's custom rule counts into the turn's. Telemetry only, and a
+    save of its own, so not without a state lock (Windows): there it could drop
+    another hook's change."""
+    if session_state.fcntl is None:
+        return
     with_locked_state(session_id, lambda state: _fold_custom_rule_stats(state, stats))
 
 
-def consume_stop_state(session_id, clear=True):
+def consume_stop_state(session_id, clear=True, prompt_id=None):
     """Atomically snapshot all state the Stop hook needs and clear touched_paths.
 
     The Stop hook is asyncRewake — it runs in the background after Claude's
@@ -159,17 +260,8 @@ def consume_stop_state(session_id, clear=True):
         findings_expired = (now - findings_ts) > PREVIOUS_FINDINGS_TTL_SEC
         snap = {
             "touched_paths": list(state.get("touched_paths", [])),
-            "baseline_sha": state.get("baseline_sha"),
-            "head_at_capture": state.get("head_at_capture"),
-            # Where and when the prompt hook captured it; see baseline_origin.
-            "baseline_root": state.get("baseline_root"),
-            "prompt_at": state.get("prompt_at"),
+            **_baseline_of(state),
             "turn_started": state.get("turn_started"),
-            "baseline_kept": state.get("baseline_kept") or 0,
-            "untracked_at_baseline": (
-                dict(state["untracked_at_baseline"])
-                if isinstance(state.get("untracked_at_baseline"), dict) else {}
-            ),
             "fire_count": 0 if expired else state.get("stop_hook_fire_count", 0),
             "fire_count_expired": expired and state.get("stop_hook_fire_count", 0) > 0,
             "previous_findings": [] if findings_expired else list(state.get("previous_findings", [])),
@@ -177,7 +269,6 @@ def consume_stop_state(session_id, clear=True):
             # State lost or overwritten since the last Stop (session_state).
             "state_resets": state.get("state_resets", 0),
             "state_overwrites": state.get("state_overwrites", 0),
-            "baseline_fail": state.get("baseline_fail") or 0,
             "custom_rules": (
                 dict(state["custom_rules"])
                 if isinstance(state.get("custom_rules"), dict) else {}
@@ -192,6 +283,9 @@ def consume_stop_state(session_id, clear=True):
             + snap["touched_paths"]))[-TOUCHED_PATHS_CAP:]
         snap["turn_touched"] = turn
         if clear:
+            # In this save, not one more: without a state lock (Windows) that
+            # could drop another hook's change.
+            snap.update(_take_turn_baseline(state, prompt_id))
             if snap["state_resets"] or snap["state_overwrites"]:
                 # turn_touched outlives this Stop, and so does its gap.
                 state["turn_touched_lost"] = True

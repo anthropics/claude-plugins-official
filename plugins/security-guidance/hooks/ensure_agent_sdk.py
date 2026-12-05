@@ -80,6 +80,8 @@ SKIP_COOLDOWN = 9    # a recent build was signal-killed (memory pressure) — no
                      # (rc<0, empty streams). See #2154 follow-up.
                      # Also, for a shorter time, after a pip install ran out
                      # of time (sdk_timeout_cooldown says which). See #6979.
+                     # Also, for a time that grows with each failure in a row
+                     # (sdk_failed_cooldown), after any other failed build.
 SKIP_REVIEWS_OFF = 10  # the environment turns off every review that would
                        # load the SDK (kill switch included), so nothing is
                        # installed. See #5331.
@@ -96,6 +98,17 @@ SIGNAL_KILL_COOLDOWN_SEC = 24 * 3600
 # signal-kill window because a slow or stalled connection is often temporary.
 # See #6979.
 PIP_TIMEOUT_COOLDOWN_SEC = 3600
+
+# How long to skip rebuilds after a build failed in any other way: a package
+# index that answers 403, no network, pip's own read timeout, a full disk.
+# Each attempt deletes and writes the whole venv again, at every SessionStart
+# and every 5 minutes from the tool hooks, for as long as the cause lasts.
+# Short after the first failure, so one hiccup costs little, then doubled for
+# each failure in a row: 10, 20, 40, 80 and 160 minutes, then 4 hours.
+BUILD_FAILED_COOLDOWN_SEC = 600
+BUILD_FAILED_COOLDOWN_MAX_SEC = 4 * 3600
+# Failures this long ago no longer count as "in a row".
+BUILD_FAILED_FORGET_SEC = 24 * 3600
 
 
 # Phase + err-kind integer encoding for sdk_bootstrap_phase / sdk_bootstrap_err.
@@ -254,6 +267,8 @@ def _is_signal_kill(returncode) -> bool:
 
 _SIGNAL_KILL_MARKER = "agent-sdk-venv.cooldown"
 _PIP_TIMEOUT_MARKER = "agent-sdk-venv.timeout"
+# Its text is the number of failures in a row, its mtime the last of them.
+_BUILD_FAILED_MARKER = "agent-sdk-venv.failed"
 
 
 def _marker_remaining(state_dir, name, window) -> float:
@@ -275,6 +290,71 @@ def _cooldown_remaining(state_dir) -> float:
 def _timeout_cooldown_remaining(state_dir) -> float:
     """Seconds left in the pip-timeout cooldown (0 if none/expired)."""
     return _marker_remaining(state_dir, _PIP_TIMEOUT_MARKER, PIP_TIMEOUT_COOLDOWN_SEC)
+
+
+def _build_failures(state_dir) -> tuple[int, float]:
+    """(failed builds in a row, seconds since the last one); (0, 0.0) when
+    there is none to count. A marker stamped in the future (clock set back
+    since) is not counted: it could hold the build off for any length of
+    time, and the next failure stamps it anew."""
+    marker = Path(state_dir) / _BUILD_FAILED_MARKER
+    try:
+        st = os.lstat(marker)
+    except OSError:
+        return 0, 0.0
+    if not stat.S_ISREG(st.st_mode):
+        return 0, 0.0
+    age = time.time() - st.st_mtime
+    # A few seconds of slack for a file system with coarse or skewed times.
+    if not -5 < age < BUILD_FAILED_FORGET_SEC:
+        return 0, 0.0
+    try:
+        with open(marker, "rb") as f:
+            count = int(f.read(16))
+    except (OSError, ValueError):
+        count = 1
+    return min(max(count, 1), 1000), max(age, 0.0)
+
+
+def _failed_cooldown_remaining(state_dir) -> float:
+    """Seconds left in the cooldown for failed builds (0 if none/expired)."""
+    count, age = _build_failures(state_dir)
+    if not count:
+        return 0.0
+    window = min(BUILD_FAILED_COOLDOWN_MAX_SEC,
+                 BUILD_FAILED_COOLDOWN_SEC * 2 ** min(count - 1, 10))
+    return max(0.0, window - age)
+
+
+def _record_build_result(state_dir, outcome, err_phase, err_kind) -> None:
+    """Count a build that failed; forget the failures once the SDK is there.
+    Best-effort. The two failures with a cooldown of their own (a signal
+    kill, pip out of time) are left to it."""
+    marker = Path(state_dir) / _BUILD_FAILED_MARKER
+    try:
+        if outcome in (BUILT, BUILT_TARGET, NOOP_VENV, NOOP_TARGET):
+            marker.unlink(missing_ok=True)
+        elif outcome == BUILD_FAILED:
+            if err_kind.startswith("signal_killed:") or (
+                    err_kind == "subprocess_timeout" and err_phase != "venv"):
+                return
+            count = _build_failures(state_dir)[0] + 1
+            make_state_dir(str(state_dir))
+            try:
+                st = os.lstat(marker)
+                keep = stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+            except FileNotFoundError:
+                keep = False
+            if not keep:
+                marker.unlink(missing_ok=True)
+            # Over the old text: on a full disk a new file would stay empty,
+            # and the wait would never grow.
+            with open(marker, "r+" if keep else "x") as f:
+                f.write(str(count))
+                f.truncate()
+            os.utime(marker)
+    except OSError:
+        pass
 
 
 def _write_cooldown(state_dir, name=_SIGNAL_KILL_MARKER) -> None:
@@ -456,6 +536,8 @@ _SDK_IMPORT_PROBE = (
 _venv_was_emptied = False
 # Set by main() when it skipped the build for the pip-timeout cooldown.
 _skipped_for_pip_timeout = False
+# Set by main() when it skipped the build for the failed-build cooldown.
+_skipped_for_build_failed = False
 
 
 def _target_dir(state_dir) -> Path:
@@ -653,12 +735,24 @@ def _install_context_metrics(outcome, state_dir) -> dict:
 
     sdk_timeout_cooldown: this run skipped the build (SKIP_COOLDOWN) because
     a pip install ran out of time, not because one was signal-killed. See
-    #6979."""
+    #6979.
+
+    sdk_failed_cooldown: this run skipped the build because the last one
+    failed some other way.
+
+    sdk_failures: how many builds in a row have failed that way, this run's
+    included."""
     out = {}
     if _venv_was_emptied:
         out["sdk_venv_emptied"] = 1
     if _skipped_for_pip_timeout:
         out["sdk_timeout_cooldown"] = 1
+    if _skipped_for_build_failed:
+        out["sdk_failed_cooldown"] = 1
+    if outcome in (BUILD_FAILED, SKIP_COOLDOWN):
+        failures = _build_failures(state_dir)[0]
+        if failures:
+            out["sdk_failures"] = failures
     if outcome not in (NOOP_VENV, BUILT, BUILT_TARGET, NOOP_TARGET):
         return out
     try:
@@ -699,14 +793,24 @@ def _plugin_version_int() -> int:
 
 
 def main() -> tuple[int, str, str]:
+    """Run the bootstrap and keep count of the builds that fail. Returns what
+    _bootstrap() returns."""
+    result = _bootstrap()
+    _record_build_result(_resolve_state_dir(), *result)
+    return result
+
+
+def _bootstrap() -> tuple[int, str, str]:
     """Run the bootstrap. Returns (outcome, err_phase, err_kind).
 
     err_phase / err_kind are non-empty only on BUILD_FAILED — they let
     telemetry split bootstrap failures by root cause.
     """
     global _venv_was_emptied, _skipped_for_pip_timeout
+    global _skipped_for_build_failed
     _venv_was_emptied = False
     _skipped_for_pip_timeout = False
+    _skipped_for_build_failed = False
     # Before any early return: nothing else ever clears the state dir.
     # Narrow an existing state dir first; a new one is made only if needed.
     if os.path.isdir(_resolve_state_dir()):
@@ -799,6 +903,10 @@ def main() -> tuple[int, str, str]:
     # Likewise after a pip install that ran out of time, for a shorter while.
     if _timeout_cooldown_remaining(state_dir) > 0:
         _skipped_for_pip_timeout = True
+        return SKIP_COOLDOWN, "", ""
+    # And after a build that failed any other way.
+    if _failed_cooldown_remaining(state_dir) > 0:
+        _skipped_for_build_failed = True
         return SKIP_COOLDOWN, "", ""
 
     err_phase = ""
@@ -940,6 +1048,7 @@ def main() -> tuple[int, str, str]:
     except subprocess.TimeoutExpired:
         # Only the download is known to repeat; a slow `python -m venv` is
         # more likely a busy machine, and the next attempt may be quicker.
+        # It gets the shorter wait for failed builds instead.
         if err_phase == "pip":
             _write_cooldown(state_dir, _PIP_TIMEOUT_MARKER)
         return BUILD_FAILED, err_phase, "subprocess_timeout"
