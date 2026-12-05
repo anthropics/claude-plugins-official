@@ -1510,6 +1510,38 @@ def _only_empty_git_entries(top):
     return True
 
 
+def _is_plain_path(base, path):
+    """True when `path`, as git would take it in `base`, goes through no link."""
+    real = os.path.realpath(os.path.join(base, path))
+    return os.path.normcase(real) == os.path.normcase(os.path.normpath(os.path.join(base, path)))
+
+
+def _has_linked_settings(top):
+    """True when the way from `top` to its settings goes through a link."""
+    base = os.path.realpath(top)
+    git_dir = os.path.join(base, ".git")
+    if os.path.islink(git_dir):
+        return True
+    if os.path.isfile(git_dir):
+        with _open_file(git_dir) as f:
+            named = os.fsdecode(f.read(8192)).partition("gitdir:")[2].strip("\r\n ")
+        if not named or not _is_plain_path(base, named):
+            return True
+        git_dir = os.path.normpath(os.path.join(base, named))
+    common = git_dir
+    shared = os.path.join(git_dir, "commondir")
+    if os.path.islink(shared):
+        return True
+    if os.path.isfile(shared):
+        with _open_file(shared) as f:
+            named = os.fsdecode(f.read(8192)).strip("\r\n ")
+        if not named or not _is_plain_path(git_dir, named):
+            return True
+        common = os.path.normpath(os.path.join(git_dir, named))
+    return any(os.path.islink(p) for p in (
+        os.path.join(common, "config"), os.path.join(git_dir, "config.worktree"), common))
+
+
 def _is_other_repo_with_commands(top, project):
     if _is_session_checkout(top, project):
         return False
@@ -1521,7 +1553,7 @@ def _is_other_repo_with_commands(top, project):
             return not _only_empty_git_entries(top)
         raise
     out = (_names_commands(settings) or any(_INCLUDE.match(key) for key, _ in settings)
-           or not _reads_as_text(top))
+           or not _reads_as_text(top) or _has_linked_settings(top))
     named = _git_paths(top, "rev-parse", "--show-toplevel")
     if not named:
         if (not _git_paths(top, "rev-parse", "--absolute-git-dir")
@@ -1535,7 +1567,8 @@ def _is_other_repo_with_commands(top, project):
         if any(key == b"core.worktree" for key, _ in settings) or not _is_below(top, [named[0]]):
             out = True
         else:
-            return not _reads_as_text(top) or _is_other_repo_with_commands(named[0], project)
+            return (not _reads_as_text(top) or os.path.islink(os.path.join(top, ".git"))
+                    or _is_other_repo_with_commands(named[0], project))
     return out and not _is_session_repo(top, project)
 
 

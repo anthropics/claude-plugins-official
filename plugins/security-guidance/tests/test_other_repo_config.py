@@ -1261,6 +1261,40 @@ def test_folder_in_no_repository_below_an_entry_that_is_none(project, tmp_path, 
     assert gitutil.repos_left_alone() == 0
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links")
+@pytest.mark.parametrize("how, kept", [
+    ("plain", True), ("file", True), ("worktree", True), ("linked-folder", False), ("linked-file-target", False),
+    ("linked-config", False), ("linked-worktree-config", False), ("dangling", False),
+])
+def test_settings_behind_a_link(project, tmp_path, how, kept):
+    other = new_repo(project / "lib")
+    at = other / ".git"
+    if how == "file":
+        at.rename(other / "data")
+        at.write_text("gitdir: data\n")
+    elif how == "worktree":
+        git(other, "worktree", "add", "-q", str(tmp_path / "wt"))
+        other = tmp_path / "wt"
+    elif how == "linked-folder":
+        at.rename(other / "data")
+        at.symlink_to("data")
+    elif how == "linked-file-target":
+        at.rename(other / "data")
+        (other / "link").symlink_to("data")
+        at.write_text("gitdir: link\n")
+    elif how == "linked-config":
+        (at / "config").rename(at / "config2")
+        (at / "config").symlink_to("config2")
+    elif how == "linked-worktree-config":
+        git(other, "config", "extensions.worktreeConfig", "true")
+        (at / "config2").write_text("")
+        (at / "config.worktree").symlink_to("config2")
+    elif how == "dangling":
+        at.rename(other / "data")
+        at.symlink_to("gone")
+    assert (gitutil._git_toplevel(str(other)) is not None) is kept
+
+
 @pytest.mark.parametrize("what", ["worktree", "other", "session"])
 def test_config_that_lists_too_much(project, tmp_path, monkeypatch, what):
     repo = project
