@@ -3,15 +3,14 @@
 agentic commit reviewer.
 
 If claude_agent_sdk already imports in the current python3, this is a no-op.
-Otherwise it creates a venv at ~/.claude/security/agent-sdk-venv and installs
-the SDK there. security_reminder_hook.py prepends that venv's site-packages to
-sys.path before attempting the SDK import, so the venv is used as a
-fallback only when the system install is missing.
+Otherwise it creates a venv, agent-sdk-venv, in the plugin's data folder (see
+_base.agent_sdk_dir) and installs the SDK there. llm.py prepends that venv's
+site-packages to sys.path before attempting the SDK import, so the venv is
+used as a fallback only when the system install is missing.
 
-The venv lives under ~/.claude/security/ (same dir the plugin already uses
-for per-session state) so it persists across plugin updates — rebuilding
-on every update is 30-60s of wasted work for a package that changes far
-less often than the plugin does.
+The data folder persists across plugin updates — rebuilding on every update
+is 30-60s of wasted work for a package that changes far less often than the
+plugin does. Claude Code removes it when the plugin is uninstalled.
 """
 from __future__ import annotations
 
@@ -24,13 +23,13 @@ import sys
 import time
 from pathlib import Path
 
-# Shared state-dir resolver: SECURITY_WARNINGS_STATE_DIR → CLAUDE_CONFIG_DIR/security
-# → ~/.claude/security. See _base.state_dir for resolution precedence. Re-aliased
-# here to match the existing local name (state_dir was already a local var in
-# main() and _maybe_emit_user_notice).
+# Everything this file keeps is about the SDK install, so its "state dir" is
+# _base.agent_sdk_dir: the plugin's data folder, or the state dir where there is
+# none. Re-aliased here to match the existing local name (state_dir was already
+# a local var in main() and _maybe_emit_user_notice).
 from _base import (
     interp_reparse_metric, launcher_direct_metric, launcher_probe_metrics, portable_output,
-    state_dir as _resolve_state_dir,
+    agent_sdk_dir as _resolve_state_dir, state_dir as _default_state_dir,
     write_hook_output,
 )
 from _base import llm_reviews_switched_off, make_state_dir
@@ -819,6 +818,9 @@ def _bootstrap() -> tuple[int, str, str]:
         except OSError:
             pass
     _sweep_pip_temp(_resolve_state_dir())
+    if _default_state_dir() != _resolve_state_dir():
+        # What a killed install left there before the data folder was used.
+        _sweep_pip_temp(_default_state_dir())
     # The SDK only serves the LLM reviews. With those switched off, or the
     # whole plugin (SECURITY_GUIDANCE_DISABLE=1), a venv of a few hundred MB
     # would be built for code that never runs, and the notice below would
