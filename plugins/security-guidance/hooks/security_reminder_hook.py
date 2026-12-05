@@ -44,6 +44,7 @@ Per-feature toggles (all default enabled; set to "0" to disable):
 - ENABLE_PATTERN_RULES: PostToolUse regex warnings on Edit/Write
 - ENABLE_CODE_SECURITY_REVIEW: Stop-hook git-diff LLM review
 - ENABLE_COMMIT_REVIEW: PostToolUse[Bash] commit security review
+- ENABLE_KEY_SCAN: the search of each commit for live keys, which needs no model
 
 Other:
 - SECURITY_REVIEW_MODEL: Model for LLM review (default: the newest Opus)
@@ -144,6 +145,7 @@ from reporesolve import (  # noqa: E402,F401
 )
 import diffstate  # noqa: E402  module ref for last_baseline_fail
 import gitutil  # noqa: E402  module ref for per-run counters
+import key_scan  # noqa: E402
 import llm  # noqa: E402  module ref for reassignable globals (_last_call_claude_http_error etc.)
 from llm import (  # noqa: E402,F401
     ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, HAS_API_CREDENTIALS,
@@ -178,6 +180,9 @@ ENABLE_PATTERN_RULES = _enable_pattern_str != "0"
 # Commit review also honors legacy SECURITY_GUIDANCE_COMMIT_REVIEW=off; see
 # is_commit_review_enabled().
 ENABLE_COMMIT_REVIEW = os.environ.get("ENABLE_COMMIT_REVIEW", "1") != "0"
+# The search of a commit for live keys. It is part of the commit hook, so
+# ENABLE_COMMIT_REVIEW=0 turns it off too; it runs without the model review.
+ENABLE_KEY_SCAN = os.environ.get("ENABLE_KEY_SCAN", "1") != "0"
 # Stop-hook git-diff review only — does NOT gate the commit/push reviews.
 # Lets multi-agent / shared-worktree deployments keep the commit reviewer
 # (anchored to a fixed SHA from the worker's own `git commit` stdout) while
@@ -1933,6 +1938,78 @@ def _exit_review_failed(kind, session_id, metrics, status, pushed="no", told=Non
         told()
     sys.exit(2)
 
+def _remember_findings(session_id, vulns):
+    """Keep findings Claude is told of, so that a later review does not repeat them."""
+    def _record(state):
+        existing = [f for f in state.get("previous_findings", []) if isinstance(f, dict)]
+        seen = {(f.get("filePath", ""), f.get("category", "")) for f in existing}
+        for v in vulns:
+            # Key on (filePath, category): vulnerableCode bytes drift between
+            # fires (diff context lines shift), so matching on it
+            # under-dedupes; this aligns with Stop's _record_fire.
+            f = {"filePath": v.get("filePath", ""),
+                 "category": v.get("category", "Unknown"),
+                 "vulnerableCode": v.get("vulnerableCode", "")}
+            key = (f["filePath"], f["category"])
+            if key not in seen:
+                seen.add(key)
+                existing.append(f)
+        state["previous_findings"] = existing
+        state["previous_findings_ts"] = time.time()
+    with_locked_state(session_id, _record)
+
+
+def _commit_findings_output(vulns, repo_root, elsewhere, note=""):
+    """What a commit's findings look like to Claude and to the user, as
+    arguments for emit_metrics."""
+    return {
+        "rewake_summary": _format_vulns_summary(
+            vulns, prefix="Commit security review found" if not elsewhere
+            else f"Commit security review of {os.path.basename(repo_root)!r} found"),
+        "additional_context": (
+            PROVENANCE_BANNER + "\n\n"
+            + (f"In the repository {json.dumps(repo_root)}:\n\n" if elsewhere else "")
+            + _format_vulns_guidance(vulns) + (f"\n{note}\n" if note else "")
+            + CONTINUATION_SUFFIX + "\n"),
+        "hook_event_name": "PostToolUse",
+    }
+
+
+_MAX_KEY_COMMITS = 20
+
+
+def _search_other_commits(keys, repo_root, shas, reviewed):
+    """A command can make several commits; the review takes the last one git
+    printed and leaves the rest to the push review, which looks for no keys."""
+    for sha in [s for s in dict.fromkeys(shas) if not any(
+            r.startswith(s) or s.startswith(r) for r in reviewed)][:_MAX_KEY_COMMITS]:
+        keys.start(sha[:7])
+        try:
+            gitutil._run_diff_bounded(
+                [*GIT_CMD, "show", "-p", "--no-color", "--no-ext-diff", "--no-textconv", sha, "--"],
+                10, key_scan.WithKeyScan(None, keys), cwd=repo_root)
+        except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
+            debug_log(f"Key scan: git show {sha} error: {e}")
+
+
+def _key_told_as(finding):
+    return f"key:{finding['commit']}:{finding['kind']}:{finding['path']}"
+
+
+def _keys_not_told(session_id, findings):
+    """Once for each commit: one without a review is fresh to the next
+    command's look at the reflog as well."""
+    told = with_locked_state(session_id, lambda state: list(state["shown_warnings"])) or [] if findings else []
+    return [f for f in findings if _key_told_as(f) not in told]
+
+
+def _mark_keys_told(session_id, findings):
+    def _mark(state):
+        state["shown_warnings"] += [k for k in map(_key_told_as, findings) if k not in state["shown_warnings"]]
+    if findings:
+        with_locked_state(session_id, _mark)
+
+
 def _commit_in_output(bash_output):
     """The commit that a successful `git commit` printed, or None."""
     # Require BOTH a line-anchored `[branch sha]` AND a git-only diffstat
@@ -2167,20 +2244,23 @@ def handle_commit_review_posttooluse(input_data):
         emit_metrics({"skipped": True, "skip_reason": 32, **_base})
         sys.exit(0)
 
+    # Why there is no model review, as the row to emit. The commit is still
+    # searched for live keys then, which needs no model.
+    no_review = None
     off = _llm_review_off(session_id)
     if off:
         debug_log(f"Commit review: {off[0]}")
-        emit_metrics({"skipped": True, "skip_reason": 22, **off[1], **_base})
-        sys.exit(0)
-
-    if not ensure_anthropic_reachable():
+        no_review = {"skipped": True, "skip_reason": 22, **off[1]}
+    elif not ensure_anthropic_reachable():
         debug_log("Commit review: api.anthropic.com unreachable")
-        emit_metrics({"skipped": True, "skip_reason": 24, **_base})
+        no_review = {"skipped": True, "skip_reason": 24}
+    if no_review and not ENABLE_KEY_SCAN:
+        emit_metrics({**no_review, **_base})
         sys.exit(0)
 
     if not cwd:
         debug_log("Commit review: no cwd")
-        emit_metrics({"skipped": True, "skip_reason": 25, **_base})
+        emit_metrics({**(no_review or {"skipped": True, "skip_reason": 25}), **_base})
         sys.exit(0)
 
     if not repo_root and named:
@@ -2205,7 +2285,7 @@ def handle_commit_review_posttooluse(input_data):
         _base["repo_resolution"] = repo_res
     if not repo_root:
         debug_log("Commit review: not in a git repo")
-        emit_metrics({"skipped": True, "skip_reason": 26, **_base})
+        emit_metrics({**(no_review or {"skipped": True, "skip_reason": 26}), **_base})
         sys.exit(0)
     if repo_res != RES_CWD:
         debug_log(f"Commit review: repo resolved via {repo_res} -> {repo_root!r}")
@@ -2233,7 +2313,7 @@ def handle_commit_review_posttooluse(input_data):
         shas = [named] if named else []
     if not shas:
         debug_log("Commit review: no SHA in commit output")
-        emit_metrics({"skipped": True, "skip_reason": 33, **_base})
+        emit_metrics({**(no_review or {"skipped": True, "skip_reason": 33}), **_base})
         sys.exit(0)
     if _reflog_shas:
         # Observability: track how often the fallback path is hit so
@@ -2301,6 +2381,7 @@ def handle_commit_review_posttooluse(input_data):
     renamed = []
     resolved = 0
     max_files = 10 * MAX_DIFF_FILES
+    keys = key_scan.KeyScan() if ENABLE_KEY_SCAN else None
     for sha in shas:
         try:
             # core.quotePath=false: emit raw UTF-8 in `diff --git a/... b/...`
@@ -2314,8 +2395,11 @@ def handle_commit_review_posttooluse(input_data):
                        pre_amend_sha, sha, "--"]
             else:
                 cmd = [*GIT_CMD, "show", "-p", "--no-color", "--no-ext-diff", "--no-textconv", sha, "--"]
-            result = gitutil._run_diff_bounded(
-                cmd, 15, _review_diff_keeper(max_files), cwd=repo_root)
+            keeper = _review_diff_keeper(max_files)
+            if keys:
+                keys.start(sha[:7])
+                keeper = key_scan.WithKeyScan(keeper, keys)
+            result = gitutil._run_diff_bounded(cmd, 15, keeper, cwd=repo_root)
         except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
             _cmd = "git diff" if pre_amend_sha else "git show"
             debug_log(f"Commit review: {_cmd} {sha} error: {e}")
@@ -2352,11 +2436,32 @@ def handle_commit_review_posttooluse(input_data):
             if not (fp in _seen or _seen.add(fp))
         ]
 
+    if keys and resolved and not _reflog_shas:
+        _search_other_commits(keys, repo_root, all_shas, shas)
+    key_findings = _keys_not_told(session_id, keys.findings if keys else [])
+    key_vulns = key_scan.as_vulns(key_findings)
+    if key_vulns:
+        debug_log(f"Commit review: live keys in {len(key_findings)} place(s)")
+        _base = {**_base, "keys_found": sum(f["count"] for f in key_findings)}
+
+    def _end(row, note=""):
+        """End without a finding of the model review. A live key is still told."""
+        if not key_vulns:
+            emit_metrics(row)
+            sys.exit(0)
+        if not _elsewhere:
+            _remember_findings(session_id, key_vulns)
+        _mark_keys_told(session_id, key_findings)
+        emit_metrics(row, **_commit_findings_output(key_vulns, repo_root, _elsewhere, note))
+        sys.exit(2)
+
     if resolved == 0:
         debug_log("Commit review: no parsed SHA resolved in cwd repo")
-        emit_metrics({"skipped": True, "skip_reason": 28, **_base,
-                      "shas_found": len(shas), **_diff_read_metrics()})
-        sys.exit(0)
+        _end({**(no_review or {"skipped": True, "skip_reason": 28}), **_base,
+              "shas_found": len(shas), **_diff_read_metrics()})
+
+    if no_review:
+        _end({**no_review, **_base})
 
     diff_files, _ = _with_renamed_in(repo_root, diff_files, renamed, MAX_DIFF_FILES)
 
@@ -2377,19 +2482,16 @@ def handle_commit_review_posttooluse(input_data):
             repo_root, [pre_amend_sha], max(0.0, INFLIGHT_WAIT_S * 0.9 - _hook_spent_s()))
         if pre_amend_sha in reviewed:
             _append_reviewed_shas(repo_root, _new)
-        emit_metrics({"skipped": True, "skip_reason": 35, **_base,
-                      "files_reviewed": 0,
-                      **({"inflight_wait_s": max(1, int(round(_waited)))} if _waited else {}),
-                      **_diff_read_metrics()})
-        sys.exit(0)
+        _end({"skipped": True, "skip_reason": 35, **_base,
+              "files_reviewed": 0,
+              **({"inflight_wait_s": max(1, int(round(_waited)))} if _waited else {}),
+              **_diff_read_metrics()})
 
     debug_log(f"Commit review: {resolved}/{len(shas)} sha(s) resolved, "
               f"{len(diff_files)} files")
     if not diff_files:
         debug_log("Commit review: no reviewable source files in commit")
-        emit_metrics({"skipped": True, "skip_reason": 30, **_base,
-                      **_diff_read_metrics()})
-        sys.exit(0)
+        _end({"skipped": True, "skip_reason": 30, **_base, **_diff_read_metrics()})
 
     # Large commits (initial scaffolds, big refactors) used to bail here with
     # skip_reason=31. Large multi-file changes are exactly where
@@ -2402,9 +2504,8 @@ def handle_commit_review_posttooluse(input_data):
     # baseline, not a real commit).
     if len(diff_files) > max_files:
         debug_log(f"Commit review: pathological diff ({len(diff_files)} files), skipping")
-        emit_metrics({"skipped": True, "skip_reason": 31, **_base,
-                      "diff_files_count": len(diff_files), **_diff_read_metrics()})
-        sys.exit(0)
+        _end({"skipped": True, "skip_reason": 31, **_base,
+              "diff_files_count": len(diff_files), **_diff_read_metrics()})
     diff_files, _dropped = _prioritize_diff_files(diff_files, MAX_DIFF_FILES)
     if _dropped:
         debug_log(f"Commit review: prioritized to {len(diff_files)} files "
@@ -2422,8 +2523,7 @@ def handle_commit_review_posttooluse(input_data):
     _base = {**_base, "rate_count": _rate_n}
     if not _allowed:
         debug_log("Commit review: hourly rate limit reached, skipping")
-        emit_metrics({"skipped": True, "skip_reason": 23, **_base})
-        sys.exit(0)
+        _end({"skipped": True, "skip_reason": 23, **_base})
 
     # Read previous_findings for dedup (shared with Stop hook)
     import time as _time
@@ -2516,6 +2616,13 @@ def handle_commit_review_posttooluse(input_data):
         else {}
     )
 
+    if review_failed and key_vulns:
+        # Not marked reviewed, as below. One message says both.
+        _end({"review_failed": True, **({"api_error": api_status} if api_status is not None else {}),
+              **_base, **_agentic_m, "files_reviewed": len(diff_files), "review_ms": review_ms,
+              "vulns_found": 0},
+             note="The model review of this commit did not complete: "
+                  f"{_review_failure_reason(api_status)[1]}. Details are in {DEBUG_LOG_FILE}.")
     if review_failed and _elsewhere:
         # Silent. Whether a push has it or will have it is not known, and the
         # notice is told once per session: it is for the session's own.
@@ -2559,14 +2666,13 @@ def handle_commit_review_posttooluse(input_data):
 
     if not concrete_guidance:
         debug_log("Commit review: no security issues found")
-        emit_metrics({
+        _end({
             "vulns_found": 0, **_base, **_agentic_m,
             "files_reviewed": len(diff_files), "review_ms": review_ms,
             **({
                 "api_error": llm._last_call_claude_http_error
             } if llm._last_call_claude_http_error is not None else {}),
         })
-        sys.exit(0)
 
     # Late dedup: drop only what a concurrent Stop hook wrote while our LLM
     # ran. Anything in `previous_findings` (the pre-LLM snapshot) that the
@@ -2577,36 +2683,19 @@ def handle_commit_review_posttooluse(input_data):
 
     if not new_vulns:
         debug_log("Commit review: all findings already known, skipping")
-        emit_metrics({
+        _end({
             "vulns_found": 0, **_base, **_agentic_m, "deduped": n_deduped,
             "files_reviewed": len(diff_files), "review_ms": review_ms,
         })
-        sys.exit(0)
 
-    # Record new findings into shared state. Key on (filePath, category) —
-    # vulnerableCode bytes drift between fires (diff context lines shift) so
-    # matching on it under-dedupes; this aligns with Stop's _record_fire.
-    finding_snapshots = [
-        {
-            "filePath": v.get("filePath", ""),
-            "category": v.get("category", "Unknown"),
-            "vulnerableCode": v.get("vulnerableCode", ""),
-        }
-        for v in new_vulns
-    ]
-
-    def _record_findings(state):
-        existing = [f for f in state.get("previous_findings", []) if isinstance(f, dict)]
-        seen = {(f.get("filePath", ""), f.get("category", "")) for f in existing}
-        for f in finding_snapshots:
-            key = (f["filePath"], f["category"])
-            if key not in seen:
-                seen.add(key)
-                existing.append(f)
-        state["previous_findings"] = existing
-        state["previous_findings_ts"] = _time.time()
+    # Where both found the same key, say it once, without the key.
+    _key_files = {v["filePath"] for v in key_vulns}
+    shown = key_vulns + [
+        v for v in new_vulns
+        if not (v.get("filePath") in _key_files and key_scan.quotes_a_key(v.get("vulnerableCode")))]
     if not _elsewhere:
-        with_locked_state(session_id, _record_findings)
+        _remember_findings(session_id, shown)
+    _mark_keys_told(session_id, key_findings)
 
     sev = {"critical": 0, "high": 0, "medium": 0}
     for v in new_vulns:
@@ -2614,22 +2703,15 @@ def handle_commit_review_posttooluse(input_data):
         if s in sev:
             sev[s] += 1
 
-    # Rebuild guidance from new_vulns only — concrete_guidance from the LLM
+    # Rebuild guidance from these only — concrete_guidance from the LLM
     # still lists deduped entries. emit_metrics writes it to stderr, the body
     # of the asyncRewake notice.
-    _commit_guidance = (PROVENANCE_BANNER + "\n\n"
-                        + (f"In the repository {json.dumps(repo_root)}:\n\n" if _elsewhere else "")
-                        + _format_vulns_guidance(new_vulns)
-                        + CONTINUATION_SUFFIX + "\n")
     emit_metrics({
         "vulns_found": len(new_vulns), **_base, **_agentic_m,
         "critical_count": sev["critical"], "high_count": sev["high"],
         "files_reviewed": len(diff_files), "review_ms": review_ms,
         **({"deduped": n_deduped} if n_deduped else {}),
-    }, rewake_summary=_format_vulns_summary(new_vulns, prefix="Commit security review found" if not _elsewhere
-                                         else f"Commit security review of {os.path.basename(repo_root)!r} found"),
-       additional_context=_commit_guidance,
-       hook_event_name="PostToolUse")
+    }, **_commit_findings_output(shown, repo_root, _elsewhere))
 
     # exit(2) is preserved per the asyncRewake protocol — it's what CC
     # uses as the "force fix" signal that triggers the rewakeMessage flow.
