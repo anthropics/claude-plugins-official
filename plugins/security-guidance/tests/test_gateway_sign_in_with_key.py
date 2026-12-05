@@ -4,6 +4,7 @@ Claude Code uses the gateway in such a session. The plugin used to send its
 own review to the API host on the exported credential.
 """
 import json
+import os
 
 import pytest
 
@@ -20,7 +21,8 @@ SIGN_IN_TOKEN = "sk-ant-oat01-x"
 def exported(no_credential, monkeypatch, tmp_path):  # noqa: F811
     def set_up(answer, key="", token="", **cli_args):
         cli, calls = make_cli(tmp_path, answer, **cli_args)
-        monkeypatch.setenv("SG_AGENTIC_CLI_PATH", str(cli))
+        monkeypatch.delenv("SG_AGENTIC_CLI_PATH", raising=False)
+        monkeypatch.setattr(llm, "_installed_cli", lambda: str(cli))
         monkeypatch.setattr(llm, "ANTHROPIC_API_KEY", key)
         monkeypatch.setattr(llm, "ANTHROPIC_AUTH_TOKEN", token)
         monkeypatch.setattr(llm, "HAS_API_CREDENTIALS", True)
@@ -58,7 +60,7 @@ def test_credential_is_used_without_a_gateway_sign_in(exported, cred, answer):
 
 def test_credential_is_used_when_no_claude_is_found(exported, monkeypatch):
     exported(SIGNED_IN, key="sk-ant-api03-x")
-    monkeypatch.setattr(llm, "_user_cli_path", lambda: None)
+    monkeypatch.setattr(llm, "_installed_cli", lambda: None)
     assert llm.can_review("s1") is True
     assert llm.ANTHROPIC_API_KEY == "sk-ant-api03-x"
 
@@ -91,3 +93,25 @@ def test_not_asked_on_a_cloud_provider(exported, monkeypatch):
     assert llm.can_review("s1") is True
     assert calls_of(calls) == []
     assert llm.ANTHROPIC_API_KEY == "sk-ant-api03-x"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the home folder of the account")
+def test_only_the_usual_install_folders_are_looked_at(monkeypatch, tmp_path):
+    mine = tmp_path / "mine"
+    mine.write_text("")
+    for var in ("SG_AGENTIC_CLI_PATH", "CLAUDE_CODE_EXECPATH"):
+        monkeypatch.setenv(var, str(mine))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    bin_dir = tmp_path / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "claude").write_text("")
+    assert llm._installed_cli() not in (str(mine), str(bin_dir / "claude"))
+
+    import pwd
+
+    def no_entry(uid):
+        raise KeyError(uid)
+    monkeypatch.setattr(pwd, "getpwuid", no_entry)
+    assert llm._installed_cli() not in (str(mine), str(bin_dir / "claude"))
+    monkeypatch.setattr(llm, "_WINDOWS", True)
+    assert llm._installed_cli() is None

@@ -154,7 +154,6 @@ _PROVIDER_ENV_VARS = (
     "CLAUDE_CODE_USE_FOUNDRY",
     "CLAUDE_CODE_USE_MANTLE",
     "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 )
 
 
@@ -1008,6 +1007,32 @@ def _user_cli_path() -> Optional[str]:
     return None
 
 
+def _installed_cli() -> Optional[str]:
+    """Claude Code in a folder its installers use on macOS or Linux, or None.
+    Nothing from the environment is read, HOME included. None on Windows, where
+    the home folder is known only from the environment."""
+    if _WINDOWS:
+        return None
+    import pwd
+    probes = ["/root/.local/bin/claude", "/opt/claude-code/bin/claude"]
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        home = ""  # no account entry, as in some containers
+    if os.path.isabs(home):
+        probes.insert(0, os.path.join(home, ".local", "bin", "claude"))
+    return next((p for p in probes if os.path.isfile(p)), None)
+
+
+def _gateway_check_cli() -> Optional[str]:
+    """The CLI to ask about a gateway sign-in. With a key or token in the
+    environment, only _installed_cli() is asked, and nothing is asked when
+    SG_AGENTIC_CLI_PATH is set."""
+    if HAS_API_CREDENTIALS:
+        return None if "SG_AGENTIC_CLI_PATH" in os.environ else _installed_cli()
+    return _user_cli_path()
+
+
 def _windows_user_cli() -> Optional[str]:
     """Windows: the full path of the user's claude.exe, from the native
     installer's folder, else from PATH; None when neither has one. Skips any
@@ -1123,8 +1148,8 @@ def gateway_review_cli(session_id) -> Optional[str]:
     global _gateway_cli, _gateway_check_unanswered
     if _gateway_cli is not None:
         return _gateway_cli or None
-    cli = _user_cli_path()
-    if cli is None and _WINDOWS:
+    cli = _gateway_check_cli()
+    if cli is None and _WINDOWS and not HAS_API_CREDENTIALS:
         # The native installer's fixed path, as on macOS and Linux. Not PATH:
         # this check starts the program with no user action.
         native = os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe")
@@ -1134,7 +1159,10 @@ def gateway_review_cli(session_id) -> Optional[str]:
     # No skip for CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, as on Bedrock and Vertex:
     # the gateway docs suggest setting it, and the review goes through the
     # gateway like the session's own requests.
-    if not os.path.isabs(cli):
+    if not os.path.isabs(cli) and HAS_API_CREDENTIALS:
+        debug_log("gateway check: skipped, a key or token is set, and then only a Claude Code in "
+                  "the usual install folders is asked (none on Windows or with SG_AGENTIC_CLI_PATH set)")
+    elif not os.path.isabs(cli):
         debug_log("gateway check: skipped, SG_AGENTIC_CLI_PATH is not a full path"
                   if "SG_AGENTIC_CLI_PATH" in os.environ
                   else "gateway check: skipped, no claude at ~/.local/bin/claude or the other "

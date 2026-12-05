@@ -11,7 +11,6 @@ from conftest import HOOKS_DIR
 SWITCHES = (
     "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
     "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 )
 
 
@@ -52,5 +51,10 @@ def test_the_inner_cli_keeps_the_token_on_a_provider(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-x")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "own-bearer")
     assert llm._agentic_spawn_env()["ANTHROPIC_AUTH_TOKEN"] == ""
-    monkeypatch.setenv("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "1")
+    monkeypatch.setenv("CLAUDE_CODE_USE_ANTHROPIC_AWS", "1")
     assert llm._agentic_spawn_env()["ANTHROPIC_AUTH_TOKEN"] == "own-bearer"
+
+
+def test_google_cloud_switch_is_not_a_provider(monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "1")
+    assert llm._is_3p_provider() is False
