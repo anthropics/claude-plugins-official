@@ -10,7 +10,6 @@
     "adlc": "agentforce-adlc",
     "airwallex": "airwallex-agentos",
     "convex-backend": "convex",
-    "convex": null,
     "vals": "valtown",
     "wordpress.com": "build-with-wordpress",
     "qodo-skills": "qodo",
@@ -1129,6 +1128,57 @@
       "homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/context7",
       "tags": [
         "community-managed"
+      ]
+    },
+    {
+      "name": "convex",
+      "displayName": "Convex",
+      "description": "Convex skills for backend development: app and schema design, sign-in, Stripe billing, AI agents, durable workflows, crons, environment variables, custom domains, data seeding, migrations, tests, bundle size and authorization audits. Contains skills only, with no hooks, subagents or MCP server. The skills use the Convex CLI (npx convex) and other npm packages.",
+      "author": {
+        "name": "Convex",
+        "url": "https://convex.dev"
+      },
+      "category": "database",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/get-convex/convex-backend-skill.git",
+        "path": "skills",
+        "ref": "main",
+        "sha": "ded042f989b3183e5fdc1e3fc59eca2fdba19d8a"
+      },
+      "strict": false,
+      "skills": [
+        "./agent",
+        "./auth",
+        "./billing",
+        "./bundle-size",
+        "./convex-authz",
+        "./crons",
+        "./design",
+        "./domains",
+        "./env",
+        "./migrate",
+        "./seed",
+        "./suggest",
+        "./test",
+        "./workflow"
+      ],
+      "homepage": "https://github.com/get-convex/convex-backend-skill",
+      "keywords": [
+        "convex",
+        "backend",
+        "database",
+        "realtime",
+        "reactive",
+        "websocket",
+        "auth",
+        "storage",
+        "scheduler",
+        "cron",
+        "agent",
+        "rag",
+        "mobile",
+        "typescript"
       ]
     },
     {
