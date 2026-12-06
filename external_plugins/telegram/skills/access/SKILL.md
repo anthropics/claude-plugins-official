@@ -53,7 +53,8 @@ Arguments passed: `$ARGUMENTS`
       "createdAt": <ms>, "expiresAt": <ms>
     }
   },
-  "mentionPatterns": ["@mybot"]
+  "mentionPatterns": ["@mybot"],
+  "permissionChatId": "<senderId>"
 }
 ```
 
@@ -69,7 +70,9 @@ Parse `$ARGUMENTS` (space-separated). If empty or unrecognized, show status.
 
 1. Read `<state-dir>/access.json` (handle missing file).
 2. Show: dmPolicy, allowFrom count and list, pending count with codes +
-   sender IDs + age, groups count.
+   sender IDs + age, groups count, and who receives permission prompts —
+   `permissionChatId` if set, the sole `allowFrom` entry if there is exactly
+   one, otherwise "nobody (set permissionChatId)".
 
 ### `pair <code>`
 
@@ -80,9 +83,12 @@ Parse `$ARGUMENTS` (space-separated). If empty or unrecognized, show status.
 4. Add `senderId` to `allowFrom` (dedupe).
 5. Delete `pending[<code>]`.
 6. Write the updated access.json.
-7. `mkdir -p <state-dir>/approved` then write
+7. `mkdir -p -m 700 <state-dir>/approved` then write
    `<state-dir>/approved/<senderId>` with `chatId` as the
    file contents. The channel server polls this dir and sends "you're in".
+   Mode `700` because the directory names who is allowed to talk to the
+   session; `mkdir -m` does not change one that already exists, so `chmod
+   700` it as well.
 8. Confirm: who was approved (senderId).
 
 ### `deny <code>`
@@ -99,6 +105,10 @@ Parse `$ARGUMENTS` (space-separated). If empty or unrecognized, show status.
 ### `remove <senderId>`
 
 1. Read, filter `allowFrom` to exclude `<senderId>`, write.
+2. If `permissionChatId` was that sender, delete it too — left behind it
+   names someone who is no longer allowed, and permission prompts stop
+   going to Telegram at all. Say so, and that `set permissionChatId <id>`
+   names a new one.
 
 ### `policy <mode>`
 
@@ -119,12 +129,22 @@ Parse `$ARGUMENTS` (space-separated). If empty or unrecognized, show status.
 ### `set <key> <value>`
 
 Delivery/UX config. Supported keys: `ackReaction`, `replyToMode`,
-`textChunkLimit`, `chunkMode`, `mentionPatterns`. Validate types:
+`textChunkLimit`, `chunkMode`, `mentionPatterns`, `pollerTakeoverSeconds`,
+`permissionChatId`.
+Validate types:
 - `ackReaction`: string (emoji) or `""` to disable
 - `replyToMode`: `off` | `first` | `all`
 - `textChunkLimit`: number
 - `chunkMode`: `length` | `newline`
 - `mentionPatterns`: JSON array of regex strings
+- `permissionChatId`: the id, matching an `allowFrom` entry, of the one person
+  who receives permission prompts. Write it as a quoted string to match the
+  rest of the file; a bare number is read the same way. Only needed when more
+  than one person is paired; without it such an install gets no prompts on
+  Telegram, and `server.log` says so.
+- `pollerTakeoverSeconds`: number of seconds a newly started session waits
+  before taking the Telegram polling slot from a session that already has it.
+  `0` means never take it. Default 120.
 
 Read, set the key, write, confirm.
 
