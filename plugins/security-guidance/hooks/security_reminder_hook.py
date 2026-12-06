@@ -2682,11 +2682,7 @@ def handle_commit_review_posttooluse(input_data):
             "files_reviewed": len(diff_files), "review_ms": review_ms,
         })
 
-    # Where both found the same key, say it once, without the key.
-    _key_files = {v["filePath"] for v in key_vulns}
-    shown = key_vulns + [
-        v for v in new_vulns
-        if not (v.get("filePath") in _key_files and key_scan.quotes_a_key(v.get("vulnerableCode")))]
+    shown = key_scan.merge(key_vulns, new_vulns)
     if not _elsewhere:
         _remember_findings(session_id, shown)
     _mark_keys_told(session_id, key_findings)

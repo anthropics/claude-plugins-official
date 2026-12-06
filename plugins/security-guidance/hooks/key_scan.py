@@ -29,7 +29,7 @@ _FORMATS = [(kind, re.compile(pattern)) for kind, pattern in (
     ("AWS access key", r"\b(AKIA[A-Z2-7]{16})\b"),
     ("GitHub token", r"\b(gh[opsur]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59})\b"),
     ("GitLab token", rf"\b(glpat-(?:{_B64URL}{{20}}|{_B64URL}{{27,300}}\.[0-9a-z]{{2}}\.[0-9a-z]{{9}}))(?![\w.-])"),
-    ("Slack token", r"\b(xox[bp]-\d{10,13}-\d{10,13}-[A-Za-z0-9-]{20,80}|xapp-\d-[A-Z0-9]+-\d+-[a-f0-9]{40,80})(?![\w-])"),
+    ("Slack token", r"\b(xox[bp]-\d{10,20}-\d{10,20}-[A-Za-z0-9-]{20,80}|xapp-\d-[A-Z0-9]+-\d+-[a-f0-9]{40,80})(?![\w-])"),
     ("Anthropic API key", rf"\b(sk-ant-[a-z]{{3,8}}\d\d-{_B64URL}{{80,120}})(?![\w-])"),
     ("OpenAI API key", rf"\b(sk-(?:(?:proj|svcacct|admin)-{_B64URL}{{20,100}}|[A-Za-z0-9]{{20}})T3BlbkFJ{_B64URL}{{20,100}})(?![\w-])"),
     ("Google API key", rf"\b(AIza{_B64URL}{{35}})(?![\w-])"),
@@ -79,9 +79,35 @@ def _is_placeholder(key):
     return bool(_PLACEHOLDER.search(key)) or len(set(key[-20:])) < 6
 
 
-def quotes_a_key(text):
-    text = str(text or "")
-    return bool(_KEY_START.search(text)) or any(pattern.search(text) for _, pattern in _FORMATS)
+_ABOUT_A_KEY = re.compile(
+    r"(?i)secret|credential|(?:hard-?coded|exposed|leaked|api|access|private|live)[ _-](?:\w+[ _-])?(?:key|token|password)")
+# To the end of the key, or of the text where that comes first.
+_PRIVATE_KEY = re.compile(
+    r"(?s)-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]{0,60}-----|\Z)")
+
+
+def without_keys(text):
+    """The text with `[key]` in place of each key."""
+    text = _PRIVATE_KEY.sub("[key]", str(text or ""))
+    for _, pattern in _FORMATS:
+        text = pattern.sub("[key]", text)
+    return text
+
+
+def merge(key_vulns, vulns):
+    """What to say of a commit where this scan and the model both found
+    something: a key once, without the key, and all else the model found."""
+    files = {v["filePath"] for v in key_vulns}
+    merged = list(key_vulns)
+    for v in vulns:
+        if v.get("filePath") in files:
+            code = without_keys(v.get("vulnerableCode"))
+            if code != str(v.get("vulnerableCode") or ""):
+                if _ABOUT_A_KEY.search(str(v.get("category") or "")):
+                    continue
+                v = {**v, "vulnerableCode": code}
+        merged.append(v)
+    return merged
 
 
 class KeyScan:

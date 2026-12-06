@@ -127,6 +127,16 @@ class TestFormats:
         token = "glpat" + "-" + rnd(ALNUM, 34) + ".01." + rnd("0123456789abcdefghij", 9)
         assert kinds(diff_of(".env", f"T={token}")) == ["GitLab token"]
 
+    @pytest.mark.parametrize("start", ["b", "p"])
+    @pytest.mark.parametrize("first, second", [(13, 13), (14, 13), (13, 14), (14, 14)])
+    def test_slack_ids_of_13_and_14_digits(self, start, first, second):
+        token = "-".join(["xox" + start, rnd("3456789", first), rnd("3456789", second, seed=8), rnd(ALNUM, 24)])
+        assert kinds(diff_of(".env", f"T={token}")) == ["Slack token"]
+
+    def test_slack_user_token_with_three_ids(self):
+        token = "-".join(["xox" + "p", *(rnd("3456789", 14, seed=i) for i in range(3)), rnd(HEX, 32)])
+        assert kinds(diff_of(".env", f"T={token}")) == ["Slack token"]
+
 
 class TestPrivateKeys:
     @pytest.mark.parametrize("kind, first, found", [
@@ -403,3 +413,24 @@ def test_private_key_quoted_by_the_model_is_not_repeated(env, gateway, workspace
         {**STUB_VULN, "filePath": "sa.json", "category": "Hardcoded Secrets", "vulnerableCode": line[:60]}]})
     rc, m, se, _ = commit(repo, env, {"sa.json": line})
     assert rc == 2 and m["keys_found"] == 1 and "Private key on line 1" in se and "BEGIN" not in se
+
+
+@pytest.mark.parametrize("kind", ["GitHub token", "Slack token"])
+def test_another_problem_in_the_key_s_line_is_still_told(env, gateway, workspace, kind):
+    _, repo = workspace
+    line = f'subprocess.call("curl -H \'Authorization: Bearer {KEYS[kind]}\' https://x/" + user, shell=True)'
+    gateway.reply = json.dumps({"hasVulnerabilities": True, "vulnerabilities": [
+        {**STUB_VULN, "filePath": "app.py", "category": "Command Injection", "vulnerableCode": line},
+        {**STUB_VULN, "filePath": "app.py", "category": "Hardcoded API Token", "vulnerableCode": line}]})
+    rc, m, se, _ = commit(repo, env, {"app.py": "import subprocess\n" + line + "\n"})
+    assert rc == 2 and m["keys_found"] == 1 and f"{kind} on line 2" in se
+    assert "Command Injection" in se and "Bearer [key]" in se and "Hardcoded API Token" not in se
+    assert KEYS[kind] not in se
+
+
+def test_without_keys():
+    for key in KEYS.values():
+        assert key_scan.without_keys(f"a = '{key}'; b = 1") == "a = '[key]'; b = 1"
+    assert key_scan.without_keys(f"k = \"{pem('RSA ')}\"; b = 1") == 'k = "[key]"; b = 1'
+    assert key_scan.without_keys("k = " + pem()[:60]) == "k = [key]"
+    assert key_scan.without_keys(None) == "" and key_scan.without_keys("x = 1") == "x = 1"
