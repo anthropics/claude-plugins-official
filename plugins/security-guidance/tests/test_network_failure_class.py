@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A call that got no HTTP response reports why, as `net_err`."""
 import asyncio
 import errno

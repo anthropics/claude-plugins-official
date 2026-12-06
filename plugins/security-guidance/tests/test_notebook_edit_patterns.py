@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """NotebookEdit cell sources go through the same pattern checks as file edits."""
 import json
 import subprocess

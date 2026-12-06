@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Project rules and guidance keep loading after the session moves to another
 folder of the project, and only then."""
 import json

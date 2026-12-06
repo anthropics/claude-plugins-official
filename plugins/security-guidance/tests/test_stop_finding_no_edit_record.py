@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A Stop finding in a file with no record of this session's edit tools
 writing it says so, because the review set comes from git and can hold another
 session's work. The note is left out when that record is known to be incomplete."""

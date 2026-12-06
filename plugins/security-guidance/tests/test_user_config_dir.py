@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """User-level claude-security-guidance.md and security-patterns files are
 found in the directory CLAUDE_CONFIG_DIR names, as well as in ~/.claude."""
 import json
