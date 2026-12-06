@@ -3596,7 +3596,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/Shopify/Shopify-AI-Toolkit.git",
-        "sha": "3c32168c6e4cb73f0b46243c82586176ca58bb48"
+        "sha": "ec86d6a6469a36460ef69a356dde1c1cf43d48b1"
       },
       "homepage": "https://shopify.dev"
     },
