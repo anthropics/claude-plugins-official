@@ -8,8 +8,8 @@ import shutil
 
 import pytest
 
-from conftest import (edit_payload, git, make_repo, metrics_of, run_hook, stop_payload, ups_payload,
-                      write_cli)
+from conftest import (STUB_VULN, edit_payload, git, make_repo, metrics_of, run_hook, stop_payload,
+                      ups_payload, write_cli)
 
 import gitutil
 
@@ -111,22 +111,49 @@ def _cat_file_shim(tmp_path, env, body):
     return {**env, "PATH": f"{d}{os.pathsep}{env['PATH']}"}
 
 
-def _edit_turn(repo, env, name, stop_env=None):
+def _edit_turn(repo, env, name, stop_env=None, tool=True):
     run_hook(ups_payload(repo), env)
     (repo / name).write_text("import os\nos.system(input())\n")
-    run_hook(edit_payload(repo, repo / name), env)
+    if tool:  # else as a shell command does
+        run_hook(edit_payload(repo, repo / name), env)
     return metrics_of(run_hook(stop_payload(repo), stop_env or env)[1])
 
 
-def test_edits_wait_for_the_next_review_when_git_gives_no_answer(tmp_path, hook_env, stub_api):
+@pytest.mark.parametrize("name", ["app.py", "new.py"])
+@pytest.mark.parametrize("tool", [True, False])
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_edits_wait_for_the_next_review_when_git_gives_no_answer(
+        tmp_path, hook_env, stub_api, name, tool, interrupted):
     repo = make_repo(tmp_path / "repo", {"app.py": "x = 1\n"})
     silent = _cat_file_shim(tmp_path, hook_env, "sys.exit(128)")
-    m = _edit_turn(repo, hook_env, "app.py", silent)
+    if interrupted:  # a turn whose Stop never ran, so that its baseline is kept
+        run_hook(ups_payload(repo), hook_env)
+        run_hook(edit_payload(repo, repo / "app.py"), hook_env)
+    m = _edit_turn(repo, hook_env, name, silent, tool)
     assert (m["skip_reason"], m["encrypted_unknown"]) == (7, 1) and "encrypted_skipped" not in m
     assert not stub_api.calls
     m = _edit_turn(repo, hook_env, "later.py")
     assert m["files_reviewed"] == 2 and "encrypted_unknown" not in m
-    assert all(n in "".join(stub_api.bodies) for n in ("app.py", "later.py"))
+    assert all(n in "".join(stub_api.bodies) for n in (name, "later.py"))
+
+
+@pytest.mark.parametrize("finding", [False, True])
+def test_one_file_waits_while_the_other_is_reviewed(tmp_path, hook_env, stub_api, finding):
+    repo = make_repo(tmp_path / "repo", {"app.py": "x = 1\n", "b.py": "x = 2\n"})
+    # Answers for app.py, and not for b.py.
+    half = _cat_file_shim(tmp_path, hook_env, (
+        "[(sys.stdout.buffer.write(b'0' * 40 + b' blob 3\\nabc\\n'), sys.stdout.flush()) "
+        "if b'app.py' in l else os._exit(1) for l in iter(sys.stdin.buffer.readline, b'')]"))
+    stub_api.vulns = [STUB_VULN] if finding else []
+    run_hook(ups_payload(repo), hook_env)
+    for name in ("app.py", "b.py"):
+        (repo / name).write_text("import os\nos.system(input())\n")
+    m = metrics_of(run_hook(stop_payload(repo), half)[1])
+    assert (m["files_reviewed"], m["encrypted_unknown"]) == (1, 1), m
+    stub_api.bodies.clear()
+    stub_api.vulns = []
+    _edit_turn(repo, hook_env, "later.py")
+    assert all(n in "".join(stub_api.bodies) for n in ("b.py", "later.py"))
 
 
 def test_they_wait_once_when_git_never_answers(tmp_path, hook_env, stub_api):
@@ -160,6 +187,17 @@ def test_second_request_for_the_rest(tmp_path, monkeypatch):
     monkeypatch.setattr(gitutil, "stored_encrypted", first_only)
     assert gitutil.plaintext_of_encrypted(str(repo), ["a.py", "b.py"]) == (set(), set())
     assert asked == [["a.py", "b.py"], ["b.py"]]
+
+
+def test_git_mv_to_another_folder_and_name(tmp_path, hook_env, stub_api):
+    repo = _repo(tmp_path, STARTS["git-crypt"])
+    run_hook(ups_payload(repo), hook_env)
+    (repo / "deploy").mkdir()
+    git(repo, "mv", "conf/settings.yaml", "deploy/values.yaml")
+    with open(repo / "deploy/values.yaml", "a") as f:
+        f.write("host: PLAINTEXT_43\n")
+    m = metrics_of(run_hook(stop_payload(repo), hook_env)[1])
+    assert m["encrypted_skipped"] == 1 and not stub_api.calls
 
 
 @pytest.mark.parametrize("stored, gone, new, left_out", [

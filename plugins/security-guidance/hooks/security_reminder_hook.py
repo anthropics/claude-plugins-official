@@ -3431,16 +3431,19 @@ def handle_stop_hook(input_data):
     if _encrypted:
         debug_log(f"Stop hook: leaving out {len(_encrypted)} files that HEAD holds encrypted")
         _TAIL_METRICS["encrypted_skipped"] = len(_encrypted)
+    # What may be encrypted in HEAD is not sent. The turn's edits go to the next
+    # Stop too, but once: git may never answer. A SubagentStop leaves the
+    # session's state alone.
+    _wait = not is_subagent and diffstate.wait_for_git_answer(session_id, _unknown)
     if _unknown:
-        # They may be encrypted in HEAD, so they are not sent. The turn's edits
-        # go to the next Stop too, but not where an earlier turn's are already
-        # in this review: git may never answer.
-        _again = not snap["baseline_kept"]
         debug_log(f"Stop hook: git did not say how HEAD holds {len(_unknown)} files; leaving them "
-                  "out" + (" until the next review" if _again else ""))
+                  "out" + (" until the next review" if _wait else ""))
         _TAIL_METRICS["encrypted_unknown"] = len(_unknown)
-        if _again and not is_subagent:
-            restore_unreviewed_stop_state(session_id, restore_paths, snap_baseline)
+    if _wait:
+        # Listed as touched, as above for files that a failed `git add -N` hid.
+        restore_unreviewed_stop_state(
+            session_id, [*touched_paths, *(os.path.join(repo_root, p) for p in sorted(_unknown))],
+            snap_baseline)
     if _encrypted or _unknown:
         diff_files = [f for f in diff_files if f[0] not in _encrypted and f[0] not in _unknown]
         if not diff_files:
@@ -3518,6 +3521,8 @@ def handle_stop_hook(input_data):
         new_sha = None if is_subagent else capture_git_baseline(cwd)
         new_base_fail = diffstate.last_baseline_fail
         new_untracked_baseline = _list_untracked(cwd) if new_sha else None
+        if _wait:  # the files that wait are to be in the next diff
+            new_sha = new_untracked_baseline = None
         # After a baseline from another checkout, the rest of it is replaced
         # too, below.
         new_head = (_git_rev_parse_head(cwd)

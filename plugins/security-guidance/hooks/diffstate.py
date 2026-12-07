@@ -441,6 +441,20 @@ def record_reviewed_diff(session_id, diff_hash):
     with_locked_state(session_id, _save)
 
 
+def wait_for_git_answer(session_id, unknown):
+    """Whether files that git gave no answer for are to wait for the next Stop
+    review: True once, then False until a Stop had an answer for every file."""
+    waited = bool(load_state(session_id).get("waited_for_git"))
+    if waited or unknown:
+        def _save(state):
+            if unknown and not waited:
+                state["waited_for_git"] = True
+            else:
+                state.pop("waited_for_git", None)
+        with_locked_state(session_id, _save)
+    return bool(unknown) and not waited
+
+
 def restore_unreviewed_stop_state(session_id, paths, baseline_sha):
     """Put consumed touched_paths back so the next Stop reviews them.
 

@@ -3093,10 +3093,11 @@ _ENCRYPTED_STARTS = (
 STORED_ENCRYPTED_TIMEOUT_S = 10
 
 
-def stored_encrypted(repo_root, paths):
+def stored_encrypted(repo_root, paths, where="HEAD:"):
     """What HEAD holds under each of `paths` (relative to the repository's
     root): {path: True where it is encrypted, False where it is not, None where
-    HEAD has no such file}. A path git gave no answer for is not in it.
+    HEAD has no such file}. A path git gave no answer for is not in it. With
+    `where` ":0:", what the index holds.
 
     Only the start of each file is kept."""
     # One name per line is all `cat-file --batch` takes in older versions.
@@ -3116,7 +3117,7 @@ def stored_encrypted(repo_root, paths):
     timer.start()
     try:
         for path in paths:
-            proc.stdin.write(b"HEAD:" + path.encode("utf-8", "surrogateescape") + b"\n")
+            proc.stdin.write(where.encode() + path.encode("utf-8", "surrogateescape") + b"\n")
             proc.stdin.flush()
             header = proc.stdout.readline()
             if not header.endswith(b"\n"):
@@ -3185,7 +3186,11 @@ def plaintext_of_encrypted(repo_root, paths):
     if unanswered:  # out of time, or git failed: once more for the rest
         stored.update(stored_encrypted(repo_root, unanswered))
     names, kinds = set(), set()
-    if None in stored.values():
+    new = [p for p, encrypted in stored.items() if encrypted is None]
+    if new:
+        # `git mv` keeps the encrypted content in the index.
+        stored.update((p, True) for p, encrypted in stored_encrypted(repo_root, new, ":0:").items()
+                      if encrypted)
         for path, encrypted in stored_encrypted(repo_root, _gone_files(repo_root)).items():
             if encrypted:
                 folder, name = os.path.split(path)
