@@ -137,13 +137,33 @@ def test_edits_wait_for_the_next_review_when_git_gives_no_answer(
     assert all(n in "".join(stub_api.bodies) for n in (name, "later.py"))
 
 
+HALF = (  # answers for app.py, and not for b.py
+    "[(sys.stdout.buffer.write(b'0' * 40 + b' blob 3\\nabc\\n'), sys.stdout.flush()) "
+    "if b'app.py' in l else os._exit(1) for l in iter(sys.stdin.buffer.readline, b'')]")
+
+
+@pytest.mark.parametrize("finding", [False, True])
+def test_subagent_review_without_every_answer_is_not_the_whole_review(
+        tmp_path, hook_env, stub_api, finding):
+    repo = make_repo(tmp_path / "repo", {"app.py": "x = 1\n", "b.py": "x = 2\n"})
+    half = _cat_file_shim(tmp_path, hook_env, HALF)
+    stub_api.vulns = [STUB_VULN] if finding else []
+    run_hook(ups_payload(repo), hook_env)
+    for name in ("app.py", "b.py"):
+        (repo / name).write_text("import os\nos.system(input())\n")
+        run_hook(edit_payload(repo, repo / name), hook_env)
+    m = metrics_of(run_hook(stop_payload(repo, "SubagentStop"), half)[1])
+    assert (m["files_reviewed"], m["encrypted_unknown"]) == (1, 1), m
+    stub_api.bodies.clear()
+    stub_api.vulns = []
+    assert metrics_of(run_hook(stop_payload(repo), hook_env)[1])["files_reviewed"] == 2
+    assert "b.py" in "".join(stub_api.bodies)
+
+
 @pytest.mark.parametrize("finding", [False, True])
 def test_one_file_waits_while_the_other_is_reviewed(tmp_path, hook_env, stub_api, finding):
     repo = make_repo(tmp_path / "repo", {"app.py": "x = 1\n", "b.py": "x = 2\n"})
-    # Answers for app.py, and not for b.py.
-    half = _cat_file_shim(tmp_path, hook_env, (
-        "[(sys.stdout.buffer.write(b'0' * 40 + b' blob 3\\nabc\\n'), sys.stdout.flush()) "
-        "if b'app.py' in l else os._exit(1) for l in iter(sys.stdin.buffer.readline, b'')]"))
+    half = _cat_file_shim(tmp_path, hook_env, HALF)
     stub_api.vulns = [STUB_VULN] if finding else []
     run_hook(ups_payload(repo), hook_env)
     for name in ("app.py", "b.py"):

@@ -3505,7 +3505,9 @@ def handle_stop_hook(input_data):
         # Listed as touched, as above for files that a failed `git add -N` hid.
         restore_unreviewed_stop_state(
             session_id, [*touched_paths, *(os.path.join(repo_root, p) for p in sorted(_unknown))],
-            snap_baseline)
+            snap_baseline, snap)
+    if _unknown and is_subagent:
+        diff_hash = None  # not all of it is reviewed here: the Stop does not skip it
     if _encrypted or _unknown:
         diff_files = [f for f in diff_files if f[0] not in _encrypted and f[0] not in _unknown]
         if not diff_files:
