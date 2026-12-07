@@ -1,0 +1,13 @@
+# Who has to approve a change to this plugin.
+# https://code.claude.com/docs/en/approvals-policy
+version: 1
+rules:
+  - purpose: "A change takes one person, who can be its author, when the code review passes. Otherwise it takes two."
+    paths: ["**"]
+    verdict: { claude: comments, seats: 2 }
+    override:
+      - { if: "claude/code_review = pass", verdict: { claude: approves, seats: 1 } }
+  - purpose: "A change to the approval rules takes two people."
+    paths: ["**/.claude/**"]
+    nested: inherit
+    verdict: { claude: comments, seats: 2 }
