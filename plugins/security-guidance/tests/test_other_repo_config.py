@@ -223,6 +223,9 @@ def test_a_driver_the_user_set_up_is_kept(project, marker, clean_env):
     ('[filter "x"]\n\tclean = true\n[filter "x"]\n\tclean =\n', False),
     ('[lfs "extension.x"]\n\tclean = true\n', False),
     ('[lfs "extension.x.clean=true "]\n\ty = z\n', False),
+    ('[lfs "extension.x.clean=true "]\n\ty =\n', False),
+    ('[lfs "extension.x.clean=true "]\n\ty\n', False),
+    ('[lfs "https://e.com/x"]\n\taccess = basic\n', True),
     ('[foo]\n\tbar = "x\\nlfs.extension.evil.clean=true"\n', False),
     ('[alias]\n\tx = "!a\\nb"\n', True),
     ('[remote "o"]\n\tpromisor = true\n\turl = https://example.com/x.git\n\tfetch = +a:b\n', True),
@@ -232,6 +235,9 @@ def test_a_driver_the_user_set_up_is_kept(project, marker, clean_env):
     ('[extensions]\n\tpartialClone = o\n[remote "o"]\n\turl = https://e.com/x\n', True),
     ('[extensions]\n\tpartialClone = o\n[remote "p"]\n\turl = https://e.com/x\n', False),
     ('[remote "../src"]\n\tpromisor = true\n', False),
+    ('[remote]\n\tpromisor = true\n', False),
+    ('[remote]\n\tpartialclonefilter = blob:none\n', False),
+    ('[remote]\n\tpushDefault = o\n', True),
     ('[remote "--upload-pack=x;"]\n\tpromisor = true\n\turl = https://e.com/x\n', False),
     ('[extensions]\n\tpartialClone = --upload-pack=x\n[remote "--upload-pack=x"]\n\turl = https://e.com/x\n', False),
     ('[remote "o"]\n\tpromisor = true\n\turl = work:o/r.git\n[user]\n\tname = x\n', True),
@@ -243,6 +249,9 @@ def test_a_driver_the_user_set_up_is_kept(project, marker, clean_env):
     ('[remote "o"]\n\tpromisor = true\n\turl = ext://run\n', False),
     ('[remote "o"]\n\tpromisor = true\n\turl = file:///x\n', False),
     ('[core]\n\tvirtualFilesystem = true\n', False),
+    ('[include]\n\tpath = extra\n', False),
+    ('[includeIf "onbranch:nowhere"]\n\tpath = extra\n', False),
+    ('[Include]\n\tPATH = extra\n', False),
     ('[remote "o"]\n\tpromisor = true\n\turl = https://e.com/x\n[http]\n\tcookieFile = x\n', False),
     ('[remote "o"]\n\tpromisor = true\n\turl = https://e.com/x\n[fetch]\n\tbundleURI = x\n', False),
     # what `scalar clone`, a sparse index, git-lfs and Android's repo tool write
@@ -1250,6 +1259,40 @@ def test_folder_in_no_repository_below_an_entry_that_is_none(project, tmp_path, 
     assert gitutil.session_repo_instead_of(cwd) is None
     assert gitutil._git_toplevel(cwd) is None
     assert gitutil.repos_left_alone() == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links")
+@pytest.mark.parametrize("how, kept", [
+    ("plain", True), ("file", True), ("worktree", True), ("linked-folder", False), ("linked-file-target", False),
+    ("linked-config", False), ("linked-worktree-config", False), ("dangling", False),
+])
+def test_settings_behind_a_link(project, tmp_path, how, kept):
+    other = new_repo(project / "lib")
+    at = other / ".git"
+    if how == "file":
+        at.rename(other / "data")
+        at.write_text("gitdir: data\n")
+    elif how == "worktree":
+        git(other, "worktree", "add", "-q", str(tmp_path / "wt"))
+        other = tmp_path / "wt"
+    elif how == "linked-folder":
+        at.rename(other / "data")
+        at.symlink_to("data")
+    elif how == "linked-file-target":
+        at.rename(other / "data")
+        (other / "link").symlink_to("data")
+        at.write_text("gitdir: link\n")
+    elif how == "linked-config":
+        (at / "config").rename(at / "config2")
+        (at / "config").symlink_to("config2")
+    elif how == "linked-worktree-config":
+        git(other, "config", "extensions.worktreeConfig", "true")
+        (at / "config2").write_text("")
+        (at / "config.worktree").symlink_to("config2")
+    elif how == "dangling":
+        at.rename(other / "data")
+        at.symlink_to("gone")
+    assert (gitutil._git_toplevel(str(other)) is not None) is kept
 
 
 @pytest.mark.parametrize("what", ["worktree", "other", "session"])
