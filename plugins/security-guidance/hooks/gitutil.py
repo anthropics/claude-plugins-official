@@ -107,6 +107,11 @@ GIT_CMD = [
     # A `git show` without a format takes format.pretty, whose %G? verifies
     # the signature too.
     "-c", "format.pretty=medium",
+    # See SAFE_GIT_CONFIG. Git before 2.31 does not read the variables that
+    # carry it.
+    "-c", "gc.auto=0",
+    "-c", "maintenance.auto=false",
+    "-c", "fetch.writeCommitGraph=false",
 ]
 
 # diff.ignoreSubmodules is a default that the repository's own settings for
@@ -122,6 +127,11 @@ SAFE_GIT_CONFIG = (
     ("log.showSignature", "false"),
     ("format.pretty", "medium"),
     ("safe.bareRepository", "explicit"),
+    # In a partial clone, a command that reads an object can start a fetch.
+    # A fetch ends with automatic maintenance, and may write a commit-graph.
+    ("gc.auto", "0"),
+    ("maintenance.auto", "false"),
+    ("fetch.writeCommitGraph", "false"),
 )
 
 # The hook's git runs in the background beside the session's own git. Without
