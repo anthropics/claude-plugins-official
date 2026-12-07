@@ -1381,7 +1381,8 @@ def _compute_push_sweep_base(prev_upstream, push_range, reviewed):
     base = push_range[i - 1] if i > 0 else prev_upstream
     return base, push_range[i:]
 
-def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents):
+def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents,
+                                 unread=None):
     """Choose the base when the range has merge commits.
 
     The reviewed prefix can end on a merged-in branch, and a diff from there
@@ -1391,7 +1392,8 @@ def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents):
 
     A merge on that line whose history in the range is all reviewed brought in
     nothing unreviewed. Such merges are returned as `settled`: only what each
-    one resolved itself still needs a look.
+    one resolved itself still needs a look. `unread` is a merge for which that
+    could not be read: it and what follows are left for the diff.
 
     Returns (base, settled). `push_range` must be in topological order, HEAD
     last.
@@ -1404,6 +1406,8 @@ def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents):
     settled = []
     covered = 0
     for sha in push_range:
+        if sha == unread:
+            break
         if sha not in reviewed:
             if len(parents.get(sha, ())) < 2 or sha not in first_parent_line:
                 break
@@ -1413,17 +1417,24 @@ def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents):
                 prev_upstream)
     return base, settled
 
+# For all merges of a push together. On a slow disk one git call per merge, each
+# with a limit of its own, could use up the hook's time before any review.
+MERGE_RESOLVED_TIMEOUT_S = 30
+
 def _merge_resolved_diff_files(repo_root, merges):
-    """{path: combined-diff hunks} of what `merges` resolved themselves, or
-    None if git failed."""
+    """({path: combined-diff hunks}, unread): what `merges` resolved
+    themselves, up to the first one for which git failed or the time ran out.
+    `unread` is that merge, None when all were read."""
     resolved = {}
+    deadline = time.monotonic() + MERGE_RESOLVED_TIMEOUT_S
     for sha in merges:
-        files = _git_merge_resolved_files(repo_root, sha)
+        left = deadline - time.monotonic()
+        files = _git_merge_resolved_files(repo_root, sha, left) if left > 0 else None
         if files is None:
-            return None
+            return resolved, sha
         for path, hunks in files:
             resolved[path] = resolved[path] + "\n" + hunks if path in resolved else hunks
-    return resolved
+    return resolved, None
 
 
 # Files renamed into review that one review takes, by priority, how much of
@@ -2880,10 +2891,16 @@ def handle_push_sweep_posttooluse(input_data):
     if any(len(p) > 1 for p in _parents.values()):
         base, _settled = _push_sweep_base_with_merges(
             prev_upstream, push_range, reviewed, _parents)
-    _resolved = _merge_resolved_diff_files(repo_root, _settled)
-    if _resolved is None:
-        # Could not read what a merge resolved: review the whole range instead.
-        base, _settled, _resolved = prev_upstream, [], {}
+    _resolved, _unread_merge = _merge_resolved_diff_files(repo_root, _settled)
+    if _unread_merge:
+        # Could not read what a merge resolved: review everything from there on.
+        # Not from a commit without `prev_upstream` in its history: the merge may
+        # have brought that in, and the diff would hold all of it. Then it is
+        # the whole range.
+        base, _settled = _push_sweep_base_with_merges(
+            prev_upstream, push_range, reviewed, _parents, _unread_merge)
+        if not _is_ancestor(repo_root, prev_upstream, base):
+            base, _settled, _resolved = prev_upstream, [], {}
     if _settled:
         _TAIL_METRICS["merges_settled"] = len(_settled)
     if base == prev_upstream:
