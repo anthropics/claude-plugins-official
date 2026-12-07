@@ -4,10 +4,12 @@
 """A file that HEAD holds encrypted stays out of the end-of-turn review while
 the work tree has it in plaintext."""
 import os
+import shutil
 
 import pytest
 
-from conftest import git, make_repo, metrics_of, run_hook, stop_payload, ups_payload
+from conftest import (edit_payload, git, make_repo, metrics_of, run_hook, stop_payload, ups_payload,
+                      write_cli)
 
 import gitutil
 
@@ -86,15 +88,94 @@ def test_names_and_sizes(tmp_path):
 def test_repository_without_commits(tmp_path, hook_env, stub_api):
     (tmp_path / "repo").mkdir()
     git(tmp_path / "repo", "init", "-q")
-    assert gitutil.plaintext_of_encrypted(str(tmp_path / "repo"), ["a.py"]) == set()
+    assert gitutil.plaintext_of_encrypted(str(tmp_path / "repo"), ["a.py"]) == (set(), set())
 
 
-def test_file_without_an_answer_is_left_out(tmp_path, monkeypatch):
+def test_file_without_an_answer_is_told_apart(tmp_path, monkeypatch):
     repo = make_repo(tmp_path / "repo", {"app.py": "x = 1\n"})
     monkeypatch.setattr(gitutil, "STORED_ENCRYPTED_TIMEOUT_S", 0)
     monkeypatch.setattr(gitutil, "GIT_CMD", ["sleep", "30"])
     if os.name != "nt":
-        assert gitutil.plaintext_of_encrypted(str(repo), ["app.py"]) == {"app.py"}
+        assert gitutil.plaintext_of_encrypted(str(repo), ["app.py"]) == (set(), {"app.py"})
+
+
+def _cat_file_shim(tmp_path, env, body):
+    """An environment whose git runs `body` in place of `cat-file`."""
+    d = tmp_path / "shim"
+    d.mkdir()
+    write_cli(d, "git", (
+        "import os, subprocess, sys\n"
+        "if 'cat-file' in sys.argv and '--batch' in sys.argv:\n"
+        f"    {body}\n"
+        f"sys.exit(subprocess.call([{shutil.which('git')!r}, *sys.argv[1:]]))\n"))
+    return {**env, "PATH": f"{d}{os.pathsep}{env['PATH']}"}
+
+
+def _edit_turn(repo, env, name, stop_env=None):
+    run_hook(ups_payload(repo), env)
+    (repo / name).write_text("import os\nos.system(input())\n")
+    run_hook(edit_payload(repo, repo / name), env)
+    return metrics_of(run_hook(stop_payload(repo), stop_env or env)[1])
+
+
+def test_edits_wait_for_the_next_review_when_git_gives_no_answer(tmp_path, hook_env, stub_api):
+    repo = make_repo(tmp_path / "repo", {"app.py": "x = 1\n"})
+    silent = _cat_file_shim(tmp_path, hook_env, "sys.exit(128)")
+    m = _edit_turn(repo, hook_env, "app.py", silent)
+    assert (m["skip_reason"], m["encrypted_unknown"]) == (7, 1) and "encrypted_skipped" not in m
+    assert not stub_api.calls
+    m = _edit_turn(repo, hook_env, "later.py")
+    assert m["files_reviewed"] == 2 and "encrypted_unknown" not in m
+    assert all(n in "".join(stub_api.bodies) for n in ("app.py", "later.py"))
+
+
+def test_they_wait_once_when_git_never_answers(tmp_path, hook_env, stub_api):
+    repo = make_repo(tmp_path / "repo", {"app.py": "x = 1\n"})
+    silent = _cat_file_shim(tmp_path, hook_env, "sys.exit(128)")
+    assert [_edit_turn(repo, hook_env, f"{n}.py", silent)["encrypted_unknown"]
+            for n in "abcd"] == [1, 2, 1, 2]
+    assert _edit_turn(repo, hook_env, "e.py")["files_reviewed"] == 1
+
+
+@pytest.mark.parametrize("cut", ["b'0' * 20", "b'0' * 40 + b' blob 500\\n'",
+                                 "b'0' * 40 + b' blob 500\\nabc'"])
+def test_answer_that_is_cut_off_counts_as_none(tmp_path, hook_env, stub_api, cut):
+    repo = _repo(tmp_path, STARTS["git-crypt"])
+    env = _cat_file_shim(
+        tmp_path, hook_env, f"sys.stdout.buffer.write({cut}); sys.stdout.flush(); sys.exit(1)")
+    run_hook(ups_payload(repo), hook_env)
+    (repo / "conf/settings.yaml").write_text(PLAIN + "host: PLAINTEXT_43\n")
+    m = metrics_of(run_hook(stop_payload(repo), env)[1])
+    assert m["encrypted_unknown"] == 1 and not stub_api.calls
+
+
+def test_second_request_for_the_rest(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "repo", {"a.py": "x = 1\n", "b.py": "x = 2\n"})
+    asked = []
+    real = gitutil.stored_encrypted
+
+    def first_only(root, paths):
+        asked.append(list(paths))
+        return real(root, paths[:1])
+    monkeypatch.setattr(gitutil, "stored_encrypted", first_only)
+    assert gitutil.plaintext_of_encrypted(str(repo), ["a.py", "b.py"]) == (set(), set())
+    assert asked == [["a.py", "b.py"], ["b.py"]]
+
+
+@pytest.mark.parametrize("stored, gone, new, left_out", [
+    ("openssl", "conf/settings.yaml", "conf/plain.yaml", True),
+    ("openssl", "conf/settings.yaml", "other/settings.json", True),
+    ("age", "conf/settings.yaml.age", "conf/settings.yaml", True),
+    # Nothing but a common ending.
+    ("openssl", "conf/settings.yaml", "deploy/values.yaml", False),
+    ("openssl", "lib/secrets.py", "app/views.py", False),
+    ("git-crypt", "secrets/api_key", "secrets/Dockerfile", False),
+    ("git-crypt", "api_key", "Makefile", False),
+])
+def test_new_file_while_an_encrypted_one_is_gone(tmp_path, stored, gone, new, left_out):
+    repo = _repo(tmp_path, STARTS[stored], gone)
+    (repo / gone).unlink()
+    assert gitutil.plaintext_of_encrypted(str(repo), [new]) == ({new} if left_out else set(), set())
 
 
 @pytest.mark.parametrize("new", ["conf/plain.yaml", "other/settings.py"])

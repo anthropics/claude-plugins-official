@@ -3119,7 +3119,7 @@ def stored_encrypted(repo_root, paths):
             proc.stdin.write(b"HEAD:" + path.encode("utf-8", "surrogateescape") + b"\n")
             proc.stdin.flush()
             header = proc.stdout.readline()
-            if not header:
+            if not header.endswith(b"\n"):
                 break  # ended, or stopped by the timer
             # "<id> <type> <size>", or "<name> missing" for a file not in HEAD.
             m = re.fullmatch(rb"[0-9a-f]{40,64} (\w+) (\d+)\n", header)
@@ -3127,8 +3127,11 @@ def stored_encrypted(repo_root, paths):
                 found[path] = None
                 continue
             left = int(m.group(2)) + 1  # and the line end after the content
-            start = proc.stdout.read(min(left, 64))
-            left -= len(start)
+            wanted = min(left, 64)
+            start = proc.stdout.read(wanted)
+            if len(start) < wanted:
+                break
+            left -= wanted
             while left:
                 chunk = proc.stdout.read(min(left, 1 << 16))
                 if not chunk:
@@ -3166,32 +3169,39 @@ def _gone_files(repo_root):
 
 
 def plaintext_of_encrypted(repo_root, paths):
-    """Which of `paths`, files with changes to review, can show in plaintext
-    what HEAD holds encrypted. The work tree can have such a file in plaintext:
-    decrypted for an edit, or after the git filter that encrypted it is gone,
-    when git shows the edit as any other. It is not for a review until the user
-    commits it in plaintext.
+    """(left out, unknown): which of `paths`, files with changes to review, can
+    show in plaintext what HEAD holds encrypted, and for which git gave no
+    answer. The work tree can have such a file in plaintext: decrypted for an
+    edit, or after the git filter that encrypted it is gone, when git shows the
+    edit as any other. It is not for a review until the user commits it in
+    plaintext.
 
-    Where an encrypted file is gone, a new file with its extension, or its name
-    without one, can be that file under another name, and counts too. So does a
-    file git gave no answer for."""
+    Where an encrypted file is gone, a new file can be that file under another
+    name: one with its name, whatever the extension, or one in its folder with
+    its extension. It is left out too."""
+    paths = [p for p in paths if "\n" not in p]
     stored = stored_encrypted(repo_root, paths)
-    stems, extensions = set(), set()
+    unanswered = [p for p in paths if p not in stored]
+    if unanswered:  # out of time, or git failed: once more for the rest
+        stored.update(stored_encrypted(repo_root, unanswered))
+    names, kinds = set(), set()
     if None in stored.values():
         for path, encrypted in stored_encrypted(repo_root, _gone_files(repo_root)).items():
             if encrypted:
-                stem, extension = os.path.splitext(os.path.basename(path))
-                stems.add(stem)
-                extensions.add(extension)
+                folder, name = os.path.split(path)
+                stem, extension = os.path.splitext(name)
+                names.add(stem)
+                if extension:
+                    kinds.add((folder, extension))
 
-    def left_out(path):
-        if path not in stored:
-            return "\n" not in path
-        if stored[path] is None:
-            stem, extension = os.path.splitext(os.path.basename(path))
-            return stem in stems or extension in extensions
-        return stored[path]
-    return {p for p in paths if left_out(p)}
+    def can_be_a_gone_one(path):
+        folder, name = os.path.split(path)
+        stem, extension = os.path.splitext(name)
+        # The whole name: settings.yaml from settings.yaml.age.
+        return stem in names or name in names or (folder, extension) in kinds
+    return ({p for p, encrypted in stored.items()
+             if encrypted or encrypted is None and can_be_a_gone_one(p)},
+            {p for p in paths if p not in stored})
 
 
 def filter_preexisting_from_diff(diff_files, cwd, baseline_sha):

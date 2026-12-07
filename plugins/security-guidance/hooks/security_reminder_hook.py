@@ -3438,11 +3438,22 @@ def handle_stop_hook(input_data):
         debug_log(f"Stop hook: pathological diff ({len(diff_files)} files > "
                   f"{10 * MAX_DIFF_FILES}), skipping")
         _skip(8, diff_files_count=len(diff_files))
-    _encrypted = gitutil.plaintext_of_encrypted(repo_root, [fp for fp, _ in diff_files])
+    _encrypted, _unknown = gitutil.plaintext_of_encrypted(repo_root, [fp for fp, _ in diff_files])
     if _encrypted:
         debug_log(f"Stop hook: leaving out {len(_encrypted)} files that HEAD holds encrypted")
         _TAIL_METRICS["encrypted_skipped"] = len(_encrypted)
-        diff_files = [f for f in diff_files if f[0] not in _encrypted]
+    if _unknown:
+        # They may be encrypted in HEAD, so they are not sent. The turn's edits
+        # go to the next Stop too, but not where an earlier turn's are already
+        # in this review: git may never answer.
+        _again = not snap["baseline_kept"]
+        debug_log(f"Stop hook: git did not say how HEAD holds {len(_unknown)} files; leaving them "
+                  "out" + (" until the next review" if _again else ""))
+        _TAIL_METRICS["encrypted_unknown"] = len(_unknown)
+        if _again and not is_subagent:
+            restore_unreviewed_stop_state(session_id, restore_paths, snap_baseline)
+    if _encrypted or _unknown:
+        diff_files = [f for f in diff_files if f[0] not in _encrypted and f[0] not in _unknown]
         if not diff_files:
             _skip(7, restore=left_out)
     if len(diff_files) > MAX_DIFF_FILES:
