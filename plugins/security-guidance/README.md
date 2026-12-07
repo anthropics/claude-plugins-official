@@ -15,6 +15,8 @@ On `git commit` the plugin also looks for live keys in the lines the commit adds
 
 Findings cover common web-vulnerability classes — injection, XSS, SSRF, hardcoded secrets, IDOR, auth bypass, unsafe deserialization, and path traversal among others.
 
+The two model reviews read source code in most languages, templates, scripts, build files, infrastructure as code, YAML, JSON and TOML, web server configuration (`nginx.conf`, `.htaccess`, `web.config` and the like) and dependency lists (`requirements.txt`, `go.mod`, `pom.xml`). They leave out plain text, documents, lock files, generated and vendored code, other `.conf`, `.ini` and `.xml` files, and files that hold secrets by convention: `.env*`, `.npmrc`, `.netrc`, `.pgpass`, `credentials`, SSH private keys and the like. A template is left out when the file it stands for is: `.env.j2`, `env.j2`, `wg0.conf.erb`. YAML, JSON and TOML files are read whatever their name, `secrets.yml` included.
+
 ## Install
 
 ```
