@@ -155,6 +155,29 @@ def test_diff_that_takes_too_long_does_not_cost_the_next_turn(repo, tmp_path, ho
     assert reviewed(stub_api, "big.py", "later.py") == ["later.py"]
 
 
+def test_diff_that_keeps_failing_costs_one_more_turn_at_most(repo, hook_env, failing, stub_api):
+    bad = failing("diff")
+    for name in ("a.py", "b.py"):
+        assert turn(repo, hook_env, [name], bad)["git_fail"] == 2
+    # Both were given up, so the third turn starts from its own baseline.
+    assert turn(repo, hook_env, ["c.py"])["files_reviewed"] == 1
+    assert reviewed(stub_api, "a.py", "b.py", "c.py") == ["c.py"]
+
+
+@pytest.mark.skipif(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs a file this user cannot read")
+@pytest.mark.parametrize("closed", ["new.py", "app.py"])
+def test_file_that_cannot_be_read_does_not_stop_the_review(repo, hook_env, stub_api, closed):
+    run_hook(ups_payload(repo), hook_env)
+    (repo / closed).write_text(VULN_PY)
+    (repo / closed).chmod(0)
+    (repo / "other.py").write_text(VULN_PY)
+    run_hook(edit_payload(repo, repo / "other.py"), hook_env)
+    m = metrics_of(run_hook(stop_payload(repo), hook_env)[1])
+    assert m.get("files_reviewed") == 1, m
+    assert reviewed(stub_api, "other.py")
+
+
 def test_a_review_in_between_starts_the_count_again(repo, hook_env, failing, stub_api):
     bad = failing("status")
     for i in range(2):

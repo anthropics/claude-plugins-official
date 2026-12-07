@@ -2473,6 +2473,19 @@ def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
             err.close()
 
 
+def unreadable_files(cwd, paths):
+    """Those of `paths` that are files this process cannot open for reading."""
+    closed = set()
+    for path in paths or ():
+        full = os.path.join(cwd, path)
+        if os.path.isfile(full) and not os.path.islink(full):
+            try:
+                open(full, "rb").close()
+            except OSError:
+                closed.add(path)
+    return closed
+
+
 def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_paths=None):
     """
     Get the git diff between the baseline SHA and the current working tree,
