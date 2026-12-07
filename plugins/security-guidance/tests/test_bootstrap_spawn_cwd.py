@@ -5,7 +5,8 @@
 
 `python -c` and `python -m` put the working directory first on the import
 path, and hooks run in the user's repository, so every interpreter the
-bootstrap starts runs from a directory the plugin owns.
+bootstrap starts runs from the root folder, on Windows from a directory the
+plugin owns.
 """
 import ast
 import os
@@ -37,6 +38,7 @@ def test_every_spawn_sets_a_plugin_owned_cwd():
         assert ast.unparse(cwd[0].value) == "_spawn_cwd()", call.lineno
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the root folder elsewhere")
 def test_spawn_cwd_is_the_state_dir(tmp_path, monkeypatch):
     state = tmp_path / "state"
     monkeypatch.setenv("SECURITY_WARNINGS_STATE_DIR", str(state))
@@ -45,10 +47,10 @@ def test_spawn_cwd_is_the_state_dir(tmp_path, monkeypatch):
 
 
 def test_relative_state_dir_is_made_absolute(tmp_path, monkeypatch):
-    # Children run in the state dir, so a relative one would be resolved twice.
+    # Children run in another folder, where a relative one would be resolved anew.
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SECURITY_WARNINGS_STATE_DIR", "rel")
-    assert ensure_agent_sdk._spawn_cwd() == str(tmp_path / "rel")
+    assert ensure_agent_sdk._resolve_state_dir() == str(tmp_path / "rel")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinked interpreter")
