@@ -164,6 +164,19 @@ def test_diff_that_keeps_failing_costs_one_more_turn_at_most(repo, hook_env, fai
     assert reviewed(stub_api, "a.py", "b.py", "c.py") == ["c.py"]
 
 
+def test_failures_on_the_commits_and_the_diff_together_end_too(repo, hook_env, failing, stub_api):
+    bad = failing("merge-base", "diff")
+    for i in range(4):
+        commit_file(repo, f"c{i}.py", VULN_PY)
+        run_hook(ups_payload(repo), hook_env)
+        commit_file(repo, f"d{i}.py", VULN_PY)
+        (repo / "app.py").write_text(VULN_PY + f"# {i}\n")
+        for name in (f"d{i}.py", "app.py"):
+            run_hook(edit_payload(repo, repo / name), hook_env)
+        assert metrics_of(run_hook(stop_payload(repo), bad)[1])["skip_reason"] == GIT_FAILED
+    assert turn(repo, hook_env, ["last.py"])["files_reviewed"] == 1
+
+
 @pytest.mark.skipif(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
                     reason="needs a file this user cannot read")
 @pytest.mark.parametrize("closed", ["new.py", "app.py"])

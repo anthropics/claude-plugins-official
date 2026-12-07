@@ -3359,13 +3359,18 @@ def handle_stop_hook(input_data):
 
     v2_metrics = {**res_metrics, **v2_metrics}
 
+    _kept = []
+
     def _keep_for_next_stop(limit=MAX_GIT_FAILURES):
         """git failed: this turn's edited files go to the next Stop review, in
         at most `limit` turns in a row. A failure that lasts would
         otherwise keep one old baseline for ever. A SubagentStop leaves the
         session's state alone."""
-        if is_subagent or not restore_paths:
+        # The first failure of a Stop decides: counted twice, the number of turns
+        # could start again while the old baseline stays.
+        if is_subagent or not restore_paths or _kept:
             return
+        _kept.append(True)
         if snap["git_failures"] >= limit:
             debug_log(f"Stop hook: git failed in {snap['git_failures'] + 1} turns in a row; "
                       "their edits are not kept any longer")
