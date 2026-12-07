@@ -544,7 +544,10 @@ function chunk(text: string, limit: number, mode: 'length' | 'newline'): string[
     // A cut between the halves of a surrogate pair leaves a lone surrogate,
     // which Telegram refuses — and the send loop is awaited, so that one
     // chunk takes the whole reply with it.
-    const piece = cutToUnits(rest, cut)
+    // cutToUnits backs off a unit to avoid splitting a surrogate pair, which
+    // yields nothing at all when the limit cannot hold one whole character.
+    // Emit the pair and overrun by a unit rather than loop forever.
+    const piece = cutToUnits(rest, cut) || rest.slice(0, cut + 1)
     out.push(piece)
     rest = rest.slice(piece.length).replace(/^\n+/, '')
   }
@@ -1385,6 +1388,8 @@ const ENVELOPE_KEYS = new Set([
 // or every join wakes a session for a turn — and in a DM under the pairing
 // policy, a service message from a stranger would mint a pairing code.
 const SERVICE_KEYS = new Set([
+  'video_chat_scheduled', 'video_chat_started', 'video_chat_ended',
+  'video_chat_participants_invited', 'web_app_data',
   'new_chat_members', 'left_chat_member', 'chat_owner_left', 'chat_owner_changed',
   'new_chat_title', 'new_chat_photo', 'delete_chat_photo', 'group_chat_created',
   'supergroup_chat_created', 'channel_chat_created', 'message_auto_delete_timer_changed',
@@ -2150,6 +2155,66 @@ function electionTick(): void {
 // returned, and polling stopped permanently while the process stayed alive
 // (MCP stdin keeps it running). Outbound tools kept working but the bot was
 // deaf to inbound messages until a full restart.
+// The bot belongs to whoever runs it, and its command menu is theirs to set.
+//
+// Telegram resolves a private chat's menu in order: the chat's own scope,
+// then all_private_chats, then default. @BotFather writes the *default*
+// scope, and this plugin writes all_private_chats — which outranks it. So
+// publishing ours on every start did not merely overwrite a menu, it
+// shadowed one that is still there, and went on shadowing it: editing
+// server.ts was the only recourse and a plugin update undid that too.
+//
+// Stand aside instead. Ours goes up only on a bot whose menu is empty or is
+// already ours, and where the owner has set a default menu of their own, any
+// of ours is taken down so theirs becomes the one Telegram reaches for.
+// Setting commands in @BotFather is then how you opt out, which needs no
+// config key and no file.
+const OWN_COMMANDS = [
+  { command: 'start', description: 'Welcome and setup guide' },
+  { command: 'help', description: 'What this bot can do' },
+  { command: 'status', description: 'Check your pairing status' },
+]
+const PRIVATE_SCOPE = { type: 'all_private_chats' } as const
+
+function isOurMenu(commands: { command: string }[]): boolean {
+  return (
+    commands.length === OWN_COMMANDS.length &&
+    commands.every((cmd, i) => cmd.command === OWN_COMMANDS[i]!.command)
+  )
+}
+
+async function publishCommands(): Promise<void> {
+  try {
+    const [mine, theirs] = await Promise.all([
+      bot.api.getMyCommands({ scope: PRIVATE_SCOPE }),
+      bot.api.getMyCommands(),
+    ])
+
+    if (mine.length > 0 && !isOurMenu(mine)) {
+      logDebug(`leaving the command menu alone: ${mine.map(c => `/${c.command}`).join(' ')} was set elsewhere`)
+      return
+    }
+    if (theirs.length > 0) {
+      // Their menu is in the scope this one hides. Ours is what is in the way.
+      if (mine.length > 0) {
+        await bot.api.deleteMyCommands({ scope: PRIVATE_SCOPE })
+        logLine(
+          `telegram channel: stepped out of the command menu so the one set in @BotFather (${theirs
+            .map(c => `/${c.command}`)
+            .join(' ')}) is the one shown\n`,
+        )
+      } else {
+        logDebug(`leaving the command menu to @BotFather: ${theirs.map(c => `/${c.command}`).join(' ')}`)
+      }
+      return
+    }
+    await bot.api.setMyCommands(OWN_COMMANDS, { scope: PRIVATE_SCOPE })
+  } catch (err) {
+    // A menu that could not be published costs discoverability, nothing else.
+    logDebug(`could not publish the command menu: ${err}`)
+  }
+}
+
 async function runPoller(): Promise<void> {
   let failures = 0
   for (;;) {
@@ -2159,14 +2224,7 @@ async function runPoller(): Promise<void> {
         onStart: info => {
           botUsername = info.username
           logLine(`telegram channel: polling as @${info.username}\n`)
-          void bot.api.setMyCommands(
-            [
-              { command: 'start', description: 'Welcome and setup guide' },
-              { command: 'help', description: 'What this bot can do' },
-              { command: 'status', description: 'Check your pairing status' },
-            ],
-            { scope: { type: 'all_private_chats' } },
-          ).catch(() => {})
+          void publishCommands()
         },
       })
       return // bot.stop() was called — clean exit from the loop

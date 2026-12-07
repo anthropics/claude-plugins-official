@@ -115,9 +115,15 @@ function modifiedAt(path: string): number {
 // An import that resolves says the tree is usable, not that it is the tree
 // this version of the plugin asked for. A lockfile written after the last
 // install is the one case where a working tree is still the wrong one.
+//
+// Measured against the stamp this file writes, not against node_modules: an
+// install that changes nothing leaves the directory's mtime alone, so that
+// comparison would stay true after the repair and send every later start
+// through another install and another relaunch, for good.
 function lockfileIsNewerThanInstall(): boolean {
-  const installed = modifiedAt(join(ROOT, 'node_modules'))
-  return installed > 0 && modifiedAt(join(ROOT, 'bun.lock')) > installed
+  const installed = modifiedAt(STAMP)
+  if (installed === 0) return false // Never repaired here; the import decides.
+  return modifiedAt(join(ROOT, 'bun.lock')) > installed
 }
 
 function runInstall(args: string[]): void {

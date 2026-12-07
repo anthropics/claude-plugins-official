@@ -117,6 +117,10 @@ echo "${TELEGRAM_STATE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/channels/telegra
 Two things the log will not show:
 
 - **Bot commands.** `/start`, `/help` and `/status` are answered only in private chats and are discarded in groups before the gate runs, so they produce no line.
+
+  The plugin publishes those three to the bot's command menu, but only on a bot whose menu is empty or already its own. Telegram picks a private chat's menu in the order *this chat* → *all private chats* → *default*; @BotFather writes the **default** one and the plugin writes **all private chats**, which outranks it. So publishing on every start did not just replace your menu, it hid one that was still there.
+
+  **Setting commands in @BotFather is how you keep yours** — no config key, no file. If the plugin already occupies the higher-priority scope from an earlier version, it takes its own back down so yours is the one shown, and says so in `server.log`. Clear your commands everywhere and its three come back on the next start.
 - **Messages Telegram never delivered.** If a group message leaves no trace even with the flag on, Telegram filtered it server-side — see **Privacy mode** above, which is the usual reason.
 
 When several sessions have the plugin loaded they share this file, and only the one holding the polling slot writes the inbound lines. That is the log to read, whichever session you are in.
