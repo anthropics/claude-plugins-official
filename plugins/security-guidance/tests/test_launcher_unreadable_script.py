@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """sg-python.sh never hands the hook script to an interpreter that cannot see it.
 
 On Windows, python/python3/py can be packaged launcher aliases whose

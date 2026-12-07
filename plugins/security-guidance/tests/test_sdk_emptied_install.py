@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """An SDK install whose package directory lost its files is rebuilt.
 
 `import claude_agent_sdk` succeeds on an empty directory (Python imports it

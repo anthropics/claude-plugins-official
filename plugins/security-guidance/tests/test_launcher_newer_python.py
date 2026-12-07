@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """sg-python.sh finds Python releases newer than its versioned list.
 
 The versioned names it prefers stop at python3.13. A machine whose `python3`

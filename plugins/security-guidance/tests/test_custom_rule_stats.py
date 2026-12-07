@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Counts about custom rules on the Stop row. They change no rule's outcome."""
 import json
 import os

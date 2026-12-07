@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Project guidance and pattern files are read only as real files in the
 project, and the guidance block ends where the plugin ends it."""
 import os

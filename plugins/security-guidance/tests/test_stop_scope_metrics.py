@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Stop rows carry one count-only number, `review_scope`, saying how the
 reviewed files relate to what the session's edit tools wrote and whether the
 turn-start snapshot was a real one."""

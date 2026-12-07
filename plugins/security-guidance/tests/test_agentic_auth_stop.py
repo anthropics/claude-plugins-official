@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The agentic reviewer stops as soon as its credentials are refused, instead
 of waiting for the inner CLI to give up, and leaves every other run alone."""
 import os
