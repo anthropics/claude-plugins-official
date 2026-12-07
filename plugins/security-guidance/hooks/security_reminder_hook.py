@@ -3359,15 +3359,15 @@ def handle_stop_hook(input_data):
 
     v2_metrics = {**res_metrics, **v2_metrics}
 
-    def _keep_for_next_stop():
+    def _keep_for_next_stop(limit=MAX_GIT_FAILURES):
         """git failed: this turn's edited files go to the next Stop review, in
-        at most MAX_GIT_FAILURES turns in a row. A failure that lasts would
+        at most `limit` turns in a row. A failure that lasts would
         otherwise keep one old baseline for ever. A SubagentStop leaves the
         session's state alone."""
         if is_subagent or not restore_paths:
             return
-        if snap["git_failures"] >= MAX_GIT_FAILURES:
-            debug_log(f"Stop hook: git failed in {MAX_GIT_FAILURES + 1} turns in a row; "
+        if snap["git_failures"] >= limit:
+            debug_log(f"Stop hook: git failed in {snap['git_failures'] + 1} turns in a row; "
                       "their edits are not kept any longer")
             diffstate.save_git_failures(session_id, 0)
             return
@@ -3378,10 +3378,13 @@ def handle_stop_hook(input_data):
         """what: 1 git status, or finding the repository; 2 the diff; 3 the
         commits of this turn."""
         debug_log(f"Stop hook: git failed ({what}), no review; see the lines above")
-        # A diff that took too long would be no shorter with the next turn's
-        # edits in it, and would cost those their review as well.
-        if not (what == 2 and gitutil._diff_read["timeouts"]):
+        # What the diff failed on can be in the next turn's diff too, and would
+        # cost that turn its review. So it is kept once, and not at all when it
+        # took too long: it would be no shorter.
+        if what != 2:
             _keep_for_next_stop()
+        elif not gitutil._diff_read["timeouts"]:
+            _keep_for_next_stop(limit=1)
         _skip(13, git_fail=what)
 
     # Skipped as "nothing to review", this turn's edits would be lost.
@@ -3443,6 +3446,16 @@ def handle_stop_hook(input_data):
         debug_log(f"Stop hook: diff against {content_base[:12]} failed — falling back to {diff_base}")
         diff_output = get_git_diff(repo_root, diff_base, full_context=False,
                                    paths=review_paths, untracked_paths=untracked)
+    if (diff_output is None and not gitutil._diff_read["timeouts"]
+            and "gave_up" not in gitutil._path_list_too_long):
+        # One file that cannot be read fails the whole diff, in every turn.
+        _closed = gitutil.unreadable_files(repo_root, review_paths)
+        if _closed:
+            debug_log(f"Stop hook: diff failed; trying without {len(_closed)} files that cannot be read")
+            _rest = [p for p in review_paths if p not in _closed]
+            _new = untracked and [p for p in untracked if os.path.join(repo_root, p) not in _closed]
+            diff_output = get_git_diff(repo_root, content_base, full_context=False, paths=_rest,
+                                       untracked_paths=_new) if _rest else ""
     # Only when it happened: a failed `git add -N` (first, so a row at CC's key
     # cap keeps it), MiB of git diff output read, reviewable files whose diff
     # was cut while reading it, diffs that hit the timeout.
