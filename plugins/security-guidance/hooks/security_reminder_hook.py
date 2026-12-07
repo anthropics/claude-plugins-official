@@ -1457,10 +1457,12 @@ def _with_renamed_in(repo_root, diff_files, renamed, cap):
     origin = {}
     for name, revs, rev in renamed:
         origin.setdefault(name, (revs, rev))
-    if not origin or len(diff_files) > cap:
+    # Files of the later kinds do not use up the places.
+    taken = len(diff_files) - gitutil.count_later_kinds(diff_files)
+    if not origin or taken > cap:
         return diff_files, False
     there = dict(diff_files)
-    room = cap - len(diff_files)
+    room = cap - taken
     by_revs = {}
     for name, _ in _prioritize_diff_files([(n, "") for n in origin], MAX_RENAMED_IN)[0]:
         if there.get(name, "").startswith("@@@"):
@@ -2366,6 +2368,7 @@ def handle_commit_review_posttooluse(input_data):
         sys.exit(0)
 
     diff_files, _ = _with_renamed_in(repo_root, diff_files, renamed, MAX_DIFF_FILES)
+    diff_files, _left_out = gitutil.within_file_limit(diff_files, max_files)
 
     # Empty amend delta = message-only amend (or whitespace-only that the
     # diff already collapses). No code to review; skip cleanly. skip_reason=35.
@@ -2416,7 +2419,7 @@ def handle_commit_review_posttooluse(input_data):
     if _dropped:
         debug_log(f"Commit review: prioritized to {len(diff_files)} files "
                   f"(dropped {_dropped} lower-risk)")
-        _base = {**_base, "diff_files_dropped": _dropped}
+        _base = {**_base, "diff_files_dropped": _dropped + _left_out}
 
     # Rolling-hour rate limit on LLM spend, so only burn a slot once we know
     # we'll actually call analyze_code_security — skip 28/30/31/33 above are
@@ -2941,6 +2944,7 @@ def handle_push_sweep_posttooluse(input_data):
         [(name, ("diff", base, head or "HEAD"), head or "HEAD")
          for name in renamed_into_review(diff_text)],
         MAX_PUSH_SWEEP_FILES)
+    diff_files, _left_out = gitutil.within_file_limit(diff_files, max_files)
     if not diff_files and _unread:
         # As for a failed diff above: there was something to review.
         emit_metrics({**_base, "pushed": len(push_range),
@@ -2971,7 +2975,7 @@ def handle_push_sweep_posttooluse(input_data):
         sys.exit(0)
     diff_files, _dropped = _prioritize_diff_files(diff_files, MAX_PUSH_SWEEP_FILES)
     if _dropped:
-        _base = {**_base, "diff_files_dropped": _dropped}
+        _base = {**_base, "diff_files_dropped": _dropped + _left_out}
 
     if _take_over:
         _base["commit_no_verdict"] = True
@@ -3441,14 +3445,14 @@ def handle_stop_hook(input_data):
     # uncommitted edits; the old hard-skip at >30 files dropped the 31-300
     # bucket entirely, which is where cross-file source→sink vulns hide.
     # _cap_files_for_prompt already bounds bytes downstream.
-    _stop_dropped = 0
+    diff_files, _left_out = gitutil.within_file_limit(diff_files, 10 * MAX_DIFF_FILES)
     if len(diff_files) > 10 * MAX_DIFF_FILES:
         debug_log(f"Stop hook: pathological diff ({len(diff_files)} files > "
                   f"{10 * MAX_DIFF_FILES}), skipping")
         _skip(8, diff_files_count=len(diff_files))
-    if len(diff_files) > MAX_DIFF_FILES:
-        diff_files, _stop_dropped = _prioritize_diff_files(
-            diff_files, MAX_DIFF_FILES)
+    diff_files, _stop_dropped = _prioritize_diff_files(diff_files, MAX_DIFF_FILES)
+    if _stop_dropped:
+        _stop_dropped += _left_out
         debug_log(f"Stop hook: prioritized to {len(diff_files)} files "
                   f"(dropped {_stop_dropped} lower-risk)")
 

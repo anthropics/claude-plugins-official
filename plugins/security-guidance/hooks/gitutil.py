@@ -2261,9 +2261,11 @@ class _ReviewDiffKeeper(_DiffKeeper):
     `file_chars` characters of a file's diff at most and give up on a diff of
     more than `max_files` files. A file keeps that many characters, and an
     empty `+` line for each added line after them: _prioritize_diff_files
-    counts those. A file parse_diff_into_files drops keeps the lines before
-    its content, which say where it came from. Past `max_files` only what the
-    parser needs to list each file is kept, for the ones already read too.
+    counts those. Files that within_file_limit leaves out keep no content once
+    there are more than `max_files`, and do not count towards giving up. A file
+    parse_diff_into_files drops keeps the lines before its content, which say
+    where it came from. Past `max_files` only what the parser needs to list
+    each file is kept, for the ones already read too.
     What comes before the first file (`git show` prints the commit there) is
     not kept."""
 
@@ -2272,9 +2274,11 @@ class _ReviewDiffKeeper(_DiffKeeper):
         self._max_files = max_files
         self._file_chars = file_chars
         self._files = set()   # with a hunk, so far
+        self._later = set()   # those of a kind within_file_limit leaves out first
         self._heads = []      # each section, cut down to list its file
         self._section = []
         self._path = None
+        self._full = False    # whether its content is kept
         # What the section still takes, and the added lines after that.
         self._chars_left = self._bytes_left = 0
         self._more_added = 0
@@ -2285,7 +2289,12 @@ class _ReviewDiffKeeper(_DiffKeeper):
         self._head_bytes = 0
 
     def _over(self):
-        return len(self._files) > self._max_files
+        return len(self._files) - len(self._later) > self._max_files
+
+    def _takes(self, path):
+        if self._over():
+            return False
+        return len(self._files) <= self._max_files or not _is_later_kind(path)
 
     def _begin(self, header):
         self._end_section()
@@ -2294,7 +2303,8 @@ class _ReviewDiffKeeper(_DiffKeeper):
         path = paths and (paths[1] or paths[0])
         self._path = path if path and _section_is_reviewable(path, paths[0]) else None
         self._head_bytes = self._chars_left = 3 * len(header) + 512
-        if self._path and not self._over():
+        self._full = bool(self._path) and self._takes(self._path)
+        if self._full:
             # More than the review takes, so it still says the file was cut.
             self._chars_left += self._file_chars + 1
         # Text that is not UTF-8 can be all continuation bytes.
@@ -2313,7 +2323,7 @@ class _ReviewDiffKeeper(_DiffKeeper):
             self._chars_left -= len(piece.translate(None, _UTF8_CONTINUATION))
             self._after_nl = piece.endswith(b"\n")
             start += len(piece)
-        if start < end and self._path and not self._over():
+        if start < end and self._full:
             self._more_added += (buf.count(b"\n+", start, end)
                                  + (self._after_nl and buf.startswith(b"+", start)))
             self._after_nl = buf.endswith(b"\n", start, end)
@@ -2333,6 +2343,8 @@ class _ReviewDiffKeeper(_DiffKeeper):
             if at >= 0:
                 head = head[:head.index(b"\n")] + b"\n@@\n"
                 self._files.add(self._path)
+                if _is_later_kind(self._path):
+                    self._later.add(self._path)
         else:
             at = head.find(b"\n--- ")
             head = head[:at + 1] if at >= 0 else head
@@ -2343,7 +2355,7 @@ class _ReviewDiffKeeper(_DiffKeeper):
         if self._over():
             self.parts = self._heads
         else:
-            self.parts.append(data + b"+\n" * more_added if self._path else head)
+            self.parts.append(data + b"+\n" * more_added if self._full else head)
 
 
 def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
@@ -2495,8 +2507,24 @@ _TEMPLATE_EXTENSIONS = frozenset((
     '.mustache', '.liquid', '.ftl',
 ))
 
-# Those used for any kind of file. `wg0.conf.j2` is no more code than `wg0.conf`.
-_ANY_FILE_TEMPLATES = ('.tmpl', '.tpl', '.gotmpl', '.j2', '.jinja', '.jinja2')
+# `home.page.tmpl`, `welcome.text.erb`, `show.pdf.erb`: an ending that says what
+# the page is for. Other endings the review does not know stay out, because
+# `wg0.conf.j2` is no more code than `wg0.conf`.
+_PAGE_PART_EXTENSIONS = frozenset((
+    '.page', '.layout', '.partial', '.component', '.fragment', '.email', '.mail', '.text', '.turbo_stream',
+    '.xhtml', '.mjml', '.pdf', '.svg', '.rss', '.atom',
+))
+# A Shopify page's other version is `templates/product.<any name>.liquid`.
+_LIQUID_PAGE_RE = re.compile(r'(?:^|/)(?:templates|sections|snippets|layout)/(?:customers/)?[\w-]+\.[\w-]+\.liquid')
+
+# Templates with an ending of their own for the whole file: pages, and pages
+# that often hold server code.
+_VIEW_EXTENSIONS = frozenset((
+    '.haml', '.slim', '.tag', '.ascx', '.cshtml', '.vbhtml', '.razor', '.twig', '.pug', '.heex', '.leex', '.gohtml',
+))
+# They declare what other files do.
+_INTERFACE_EXTENSIONS = frozenset(('.graphql', '.gql', '.proto'))
+_SERVER_PAGE_EXTENSIONS = frozenset(('.jsp', '.jspx', '.aspx', '.ashx', '.phtml', '.astro'))
 
 # Kinds of files the review took up after the ones below; counted on their
 # own, to show how much of the reviews they are.
@@ -2505,31 +2533,51 @@ _LATER_EXTENSIONS = frozenset((
     '.cc', '.cxx', '.hh', '.hxx', '.m', '.mm', '.kts', '.pyw', '.pyx',
     '.dart', '.ex', '.exs', '.erl', '.pl', '.pm', '.lua', '.r', '.jl', '.zig',
     '.fs', '.fsx', '.vb', '.clj', '.cljs', '.sol', '.vy',
-    # templates, where output is escaped or not
-    '.haml', '.slim', '.jsp', '.jspx', '.tag', '.aspx', '.ascx', '.ashx', '.cshtml', '.vbhtml',
-    '.razor', '.phtml', '.twig', '.pug', '.heex', '.leex', '.gohtml', '.astro',
     # scripts, builds, infrastructure, interfaces
     '.bat', '.cmd', '.psm1', '.mk', '.cmake', '.bzl', '.bazel', '.nix', '.bicep',
-    '.graphql', '.gql', '.proto',
-)) | _TEMPLATE_EXTENSIONS
+)) | _INTERFACE_EXTENSIONS | _TEMPLATE_EXTENSIONS | _VIEW_EXTENSIONS | _SERVER_PAGE_EXTENSIONS
 # Server configuration and dependency lists. Other `.conf`, `.ini`, `.txt` and
 # `.xml` files stay out: they are mostly data, and some hold passwords.
 _LATER_BASENAMES = frozenset((
     'nginx.conf', 'httpd.conf', 'apache2.conf', '.htaccess', 'haproxy.cfg', 'web.config',
     'androidmanifest.xml', 'pom.xml', 'go.mod', 'cmakelists.txt',
 ))
-_REQUIREMENTS_RE = re.compile(r'(?:[\w.-]*[._-])?(?:requirements|constraints)(?:[._-][\w.-]*)?\.(?:txt|in)')
+# pip's, by the names in use: `product-requirements.txt` is a text.
+_PIP_LIST = (r'(?:base|common|core|main|min|all|full|app|web|api|dev|develop|development|local|debug|docs?|tests?|testing|ci'
+             r'|lint|qa|build|tools?|typing|extras?|optional|runtime|prod|production|stag(?:e|ing)|deploy|pip|python|gpu|cpu)')
+_REQUIREMENTS_RE = re.compile(
+    rf'(?:.*/)?(?:(?:(?:{_PIP_LIST}|constraints)[._-])*(?:requirements|constraints)(?:[._-][\w.-]*)?'
+    r'|(?:requirements|constraints)/[\w.-]+)\.(?:txt|in)')
 
 
 def _is_later_kind(file_path):
-    base = os.path.basename(file_path.replace("\\", "/")).lower()
+    path = file_path.replace("\\", "/").lower()
+    base = os.path.basename(path)
+    if base.split(".", 1)[0] in SOURCE_CODE_BASENAMES:
+        return False   # `Dockerfile.j2` was always read
     return (os.path.splitext(base)[1] in _LATER_EXTENSIONS
             or base in _LATER_BASENAMES
-            or bool(_REQUIREMENTS_RE.fullmatch(base)))
+            or bool(_REQUIREMENTS_RE.fullmatch(path)))
 
 
 def count_later_kinds(diff_files):
     return sum(1 for file_path, _ in diff_files if _is_later_kind(file_path))
+
+
+def within_file_limit(diff_files, max_files):
+    """A review gives up on more than `max_files` files. Files of the later
+    kinds get the room the others leave, so that they never make it give up on
+    a change it would review without them. Returns the files and how many are
+    left out."""
+    room = max(0, max_files - len(diff_files) + count_later_kinds(diff_files))
+    kept = []
+    for f in diff_files:
+        if _is_later_kind(f[0]):
+            if not room:
+                continue
+            room -= 1
+        kept.append(f)
+    return kept, len(diff_files) - len(kept)
 
 
 # Source file extensions worth reviewing for security
@@ -2568,6 +2616,9 @@ NON_SOURCE_EXTENSIONLESS_BASENAMES = {
     'owners', 'copyright',
 }
 
+# Those that are documents as templates too. `todo.hbs` is a page.
+_DOCUMENT_NAME_RE = re.compile(r'(?:licen[cs]e|copying|authors|contributors|changelog|readme|codeowners|copyright)(?:[_-].*)?')
+
 # Directory components and file suffixes that are never worth reviewing even
 # when the extension is in SOURCE_CODE_EXTENSIONS — vendored deps, build
 # output, generated code, minified bundles, lockfiles, protobuf stubs.
@@ -2581,6 +2632,8 @@ SKIP_PATH_PATTERNS = (
 SKIP_FILE_SUFFIXES = (
     '.min.js', '.min.css', '.d.ts', '.d.mts', '.d.cts',
     '.lock', '_pb2.py', '.pb.go', '.pb.cc', '.g.dart', '.freezed.dart',
+    '.pb.dart', '.pbenum.dart', '.pbjson.dart', '.pbgrpc.dart', '.pbserver.dart',
+    '.pbobjc.m', '.pbrpc.m', '.pb.ex',
 )
 
 # Files that hold secrets by naming convention are never sent for review. The
@@ -2637,8 +2690,43 @@ def _without_template_ending(name):
     return name
 
 
-def _is_secret_shaped(file_path):
-    base = _without_template_ending(os.path.basename(file_path.replace("\\", "/")).lower())
+# A template that is written to a secret file mostly has no dot: `env.j2`,
+# `pgpass.j2`, `ldap_password.j2`. `forgot_password.tmpl` is a page.
+_SECRET_TEMPLATE_RE = re.compile(
+    r"(?:[\w-]*[_-])?(?:secrets?|credentials?|creds|passwords|passwd|htpasswd|pgpass|netrc|npmrc|pypirc"
+    r"|(?:dot)?env(?:rc|[_-]?(?:file|vars?))?|environment|api[_-]?keys?|kubeconfig|s3cfg|vault[_-]?token"
+    r"|(?:private|secret|access|signing|encryption|host|ssh|ssl|tls|rsa|ecdsa|ed25519)[_-]?key)"
+    r"|(?!.*(?:forgot|lost|reset|recover|change|update|edit|new|set|create|confirm|enter|your|user|login|show|_form)[_-])"
+    r"[\w-]*[a-z0-9][_-]pass(?:word)?"
+    r"|git-credentials|dockercfg")
+
+
+def _is_secret_template(name, full):
+    """Whether `name`, which the template `full` stands for, is a secret file's."""
+    stem, ext = os.path.splitext(name)
+    ext = ext.partition('+')[0]
+    if name == 'claude.json' or name == 'password' and full.endswith('.j2'):
+        return True
+    return (ext not in SOURCE_CODE_EXTENSIONS and ext not in _PAGE_PART_EXTENSIONS
+            and bool(_SECRET_TEMPLATE_RE.fullmatch(stem)))
+
+
+def _is_readable_template(path):
+    """Whether the review reads a template, by the file it stands for."""
+    name = _without_template_ending(os.path.basename(path))
+    target = _chezmoi_target(name)[0]
+    stem, inner = os.path.splitext(target)
+    inner, _, variant = inner.partition('+')   # `show.html+phone.erb`
+    if not inner and not target.startswith('.'):
+        return not _DOCUMENT_NAME_RE.fullmatch(name)
+    return (_is_reviewable_source(target)
+            or inner in _PAGE_PART_EXTENSIONS
+            or bool(variant) and inner in SOURCE_CODE_EXTENSIONS
+            or bool(_LIQUID_PAGE_RE.search(path)))
+
+
+def _chezmoi_target(base):
+    """The name chezmoi writes a source file to, and whether it is encrypted."""
     target = base
     encrypted = False
     stripped = True
@@ -2652,11 +2740,19 @@ def _is_secret_shaped(file_path):
                 break
     if target.startswith('dot_'):
         target = '.' + target[4:]
+    return target, encrypted
+
+
+def _is_secret_shaped(file_path, dotless=True):
+    """`dotless`: also a template such as `env.j2`."""
+    full = os.path.basename(file_path.replace("\\", "/")).lower()
+    base = _without_template_ending(full)
+    target, encrypted = _chezmoi_target(base)
     ext = os.path.splitext(target)[1]
     if encrypted and ext in _ENCRYPTED_DATA_EXTENSIONS:
         return True
     for name in {base, target}:
-        if name.startswith('.env'):
+        if name.startswith('.env') or dotless and base != full and _is_secret_template(name, full):
             return True
         if name in _SSH_PRIVATE_KEY_BASENAMES or name in _CREDENTIAL_BASENAMES:
             return True
@@ -2686,7 +2782,7 @@ _NOT_SECRET_NAME_PARTS = frozenset((
 
 
 def _is_secret_named(file_path):
-    base = os.path.basename(file_path.replace("\\", "/")).lower()
+    base = _without_template_ending(os.path.basename(file_path.replace("\\", "/")).lower())
     parts = base.lstrip('.').split('.')
     if len(parts) < 2 or '.' + parts[-1] not in _SECRET_NAMED_DATA_EXTENSIONS:
         return False
@@ -2732,11 +2828,25 @@ _LOW_PRIORITY_PATH_TOKENS = (
 )
 
 
+def _is_view(low):
+    """Whether a lowercase path is a page, or declares an interface.
+    `deploy.sh.j2` is a script."""
+    ext = os.path.splitext(low)[1]
+    if ext not in _TEMPLATE_EXTENSIONS:
+        return ext in _VIEW_EXTENSIONS or ext in _INTERFACE_EXTENSIONS
+    name = _without_template_ending(os.path.basename(low))
+    inner = os.path.splitext(name)[1].partition('+')[0]
+    return name.split('.', 1)[0] not in SOURCE_CODE_BASENAMES and not _is_later_kind(name) and (
+        inner in ('', '.html', '.htm') or inner not in SOURCE_CODE_EXTENSIONS)
+
+
 def _prioritize_diff_files(diff_files, cap):
     """When `diff_files` exceeds `cap`, return the top-`cap` by security
     relevance plus the count dropped. Otherwise return (diff_files, 0).
 
-    Score = (risk_tokens_in_path, not_low_priority, added_lines). The
+    Score = (risk_tokens_in_path, not_low_priority, not_a_view, added_lines).
+    The path of a view does not count as risk: a framework's `views/` folder
+    must not take the places of models and services. The
     added-lines proxy is `content.count('\\n+')` which counts diff additions
     cheaply without re-parsing hunks. This is a heuristic, not a guarantee —
     the goal is to review the likely-dangerous subset of an over-cap diff
@@ -2745,7 +2855,8 @@ def _prioritize_diff_files(diff_files, cap):
     in them concentrate in a handful of api/client/route files.
     """
     if len(diff_files) <= cap:
-        return diff_files, 0
+        # The prompt is filled in this order, up to a limit in bytes.
+        return sorted(diff_files, key=lambda f: _is_view(f[0].lower())), 0
 
     def _score(item):
         fp, content = item
@@ -2755,7 +2866,10 @@ def _prioritize_diff_files(diff_files, cap):
         # `migrations/001.py` not `/migrations/001.py`). Same trick as
         # _is_reviewable_source.
         low_slashed = "/" + low
-        risk = sum(1 for t in _SECURITY_RISK_PATH_TOKENS if t in low)
+        view = _is_view(low)
+        server_page = low.endswith(tuple(_SERVER_PAGE_EXTENSIONS))
+        risk = 0 if view else sum(1 for t in _SECURITY_RISK_PATH_TOKENS
+                                  if t in low and not (server_page and t == "view"))
         low_prio = (
             fp.endswith(_LOW_PRIORITY_SUFFIXES)
             or any(t in low_slashed for t in _LOW_PRIORITY_PATH_TOKENS)
@@ -2764,7 +2878,7 @@ def _prioritize_diff_files(diff_files, cap):
         # any literal '+' at line start in context, but it's a consistent
         # ordinal across files in the same diff which is all we need.
         added = content.count("\n+")
-        return (risk, not low_prio, added)
+        return (risk, not low_prio, not view, added)
 
     ranked = sorted(diff_files, key=_score, reverse=True)
     return ranked[:cap], len(diff_files) - cap
@@ -2783,10 +2897,8 @@ def _is_reviewable_source(file_path):
     if file_path.endswith(SKIP_FILE_SUFFIXES):
         return False
     ext = os.path.splitext(file_path)[1].lower()
-    if ext in _ANY_FILE_TEMPLATES:
-        name = _without_template_ending(os.path.basename(norm).lower())
-        if '.' in name:
-            return _is_reviewable_source(name)
+    if ext in _TEMPLATE_EXTENSIONS:
+        return _is_readable_template(norm.lower())
     if ext in SOURCE_CODE_EXTENSIONS:
         return True
     if _is_later_kind(file_path):
@@ -2898,7 +3010,13 @@ def _section_is_reviewable(file_path, old_path):
     """Whether a diff section is sent for review: a source file, and not one
     renamed away from a secret-shaped name, which still carries the secret's
     content."""
-    return _is_reviewable_source(file_path) and not _skip_secret_shaped(old_path)
+    if not _is_reviewable_source(file_path):
+        return False
+    # `api_keys.hbs` can as well be a page that became `ApiKeys.vue`.
+    if (os.path.splitext(file_path)[1].lower() in _CODE_EXTENSIONS
+            and not _is_secret_shaped(old_path, dotless=False)):
+        return True
+    return not _skip_secret_shaped(old_path)
 
 
 def _rename_of(lines):
@@ -3008,15 +3126,17 @@ def _is_secret_stem(file_path):
 def _is_secret_text(file_path):
     """Whether a name says the file holds secrets, if it is not a code name."""
     path = "/" + file_path.replace("\\", "/").lower()
+    # `passwords/edit.html.erb` is a page, `keys/wg0.conf.j2` is not.
+    ext = os.path.splitext(_without_template_ending(path))[1] or os.path.splitext(path)[1]
     return (_is_secret_shaped(file_path)
-            or os.path.splitext(path)[1] not in _CODE_EXTENSIONS - _TEMPLATE_EXTENSIONS
+            or ext not in _CODE_EXTENSIONS
             and os.path.basename(path) not in SOURCE_CODE_BASENAMES
             and (_is_secret_stem(path) or bool(_SECRET_TEXT_RE.search(path))))
 
 
 def _is_text_turned_code(old_path, new_path):
     ext = os.path.splitext(new_path)[1].lower()
-    return (os.path.splitext(old_path)[1].lower() in _TEXT_EXTENSIONS
+    return (os.path.splitext(_without_template_ending(old_path.lower()))[1] in _TEXT_EXTENSIONS
             and not _is_secret_text(old_path) and not _is_secret_stem(new_path)
             and (ext in _CODE_EXTENSIONS
                  or os.path.basename(new_path).lower() in SOURCE_CODE_BASENAMES
