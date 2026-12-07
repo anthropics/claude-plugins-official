@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A blank ANTHROPIC_BASE_URL means the default endpoint, as it does for the
 Anthropic SDK and Claude Code, for every call the plugin makes."""
 import io

@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """sg-python.sh does not start the python/python3 that App Installer provides.
 
 On Windows without a packaged Python, `python3` under ...\\Microsoft\\WindowsApps

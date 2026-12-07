@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A tracked file renamed away from a secret-shaped name stays out of the
 Stop review, however the rename reached git."""
 import errno

@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A user's diff prefix settings must not hide files from the reviews."""
 import os
 import subprocess

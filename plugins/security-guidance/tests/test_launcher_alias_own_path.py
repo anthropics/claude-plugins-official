@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """sg-python.sh stops starting a packaged Windows alias on every hook.
 
 When the name that answers is an alias under ...\\Microsoft\\WindowsApps and

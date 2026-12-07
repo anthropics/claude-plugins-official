@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The hooks run no git in a repository other than the session's own whose config
 names commands for git to run. The session's repository, its subfolders and its
 linked worktrees are not affected, and neither are other repositories without

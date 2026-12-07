@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The code sg-python.sh gives to `python -c` survives a batch file.
 
 pyenv-win's `python3` is a shell script that ends in a .bat file, so cmd.exe

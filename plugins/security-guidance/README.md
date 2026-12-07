@@ -1,3 +1,8 @@
+<!--
+Copyright 2026 Anthropic, PBC
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # security-guidance
 
 Security review for Claude-generated code. Three layers:

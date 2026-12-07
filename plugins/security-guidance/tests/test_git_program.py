@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """On Windows the hooks name git by its full path, found on PATH, so a git.exe
 in the project is not the one that starts."""
 import json

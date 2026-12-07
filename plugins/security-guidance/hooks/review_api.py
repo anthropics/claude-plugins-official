@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Public review API for the security-guidance agentic commit reviewer.
 
 This module is the importable surface for callers that want to run the

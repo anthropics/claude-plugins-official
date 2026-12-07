@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The Stop review counts the data files it sends whose name says they hold
 secrets. Measurement only: the files are reviewed as before."""
 import pytest

@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A command that both commits and pushes can send out other commits too.
 
 The commit review sees only the commit the command made, and no later push
