@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The agentic reviewer reports, as counts only, how its Read/Grep/Glob calls
 went, whether the directory it ran in was still there, and how many turns and
 how much model time the review took."""

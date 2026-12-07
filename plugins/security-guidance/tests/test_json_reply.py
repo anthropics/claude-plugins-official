@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A verdict that a gateway's model puts in a code fence is read (#6928), as the
 whole reply only: in a longer text an object may be quoted from the code."""
 import io

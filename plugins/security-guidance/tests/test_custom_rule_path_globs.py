@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Custom rule globs can be relative to the project, and `**/` can match no folder."""
 import json
 import sys

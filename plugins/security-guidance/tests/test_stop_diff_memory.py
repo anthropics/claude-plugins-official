@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The Stop review reads `git diff` output without holding all of it: files it
 would drop come back as a header line, and one file's diff is cut at a cap."""
 import random
