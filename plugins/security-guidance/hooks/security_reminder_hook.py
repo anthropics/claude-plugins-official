@@ -3125,6 +3125,24 @@ def _diff_read_metrics():
                                           ("diff_timeout", read["timeouts"])) if value}
 
 
+# In how many turns in a row a failing git keeps the edits for the next review.
+MAX_GIT_FAILURES = 3
+
+
+def _in_checkout(root, paths):
+    """True when one of `paths` is in the checkout `root`, where the prompt hook
+    took its baseline. Starts no git: it is asked after git found no repository."""
+    for path in paths if root and isinstance(root, str) else ():
+        folder = path if os.path.isdir(path) else os.path.dirname(path)
+        try:
+            top = gitutil._folder_with_git_entry(folder) if folder else None
+            if top and diffstate._same_dir(top, root):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def _stop_diff_truncated():
     """Bytes of reviewable diff the Stop review did not send: cut while
     reading git's output, plus what the prompt caps dropped after that.
@@ -3340,6 +3358,48 @@ def handle_stop_hook(input_data):
         _TAIL_METRICS["bl_origin"] = baseline_origin_metric(origin, snap["baseline_kept"])
 
     v2_metrics = {**res_metrics, **v2_metrics}
+
+    def _keep_for_next_stop():
+        """git failed: this turn's edited files go to the next Stop review, in
+        at most MAX_GIT_FAILURES turns in a row. A failure that lasts would
+        otherwise keep one old baseline for ever. A SubagentStop leaves the
+        session's state alone."""
+        if is_subagent or not restore_paths:
+            return
+        if snap["git_failures"] >= MAX_GIT_FAILURES:
+            debug_log(f"Stop hook: git failed in {MAX_GIT_FAILURES + 1} turns in a row; "
+                      "their edits are not kept any longer")
+            diffstate.save_git_failures(session_id, 0)
+            return
+        restore_unreviewed_stop_state(session_id, restore_paths, snap_baseline, snap)
+        diffstate.save_git_failures(session_id, snap["git_failures"] + 1)
+
+    def _git_failed(what):
+        """what: 1 git status, or finding the repository; 2 the diff; 3 the
+        commits of this turn."""
+        debug_log(f"Stop hook: git failed ({what}), no review; see the lines above")
+        # A diff that took too long would be no shorter with the next turn's
+        # edits in it, and would cost those their review as well.
+        if not (what == 2 and gitutil._diff_read["timeouts"]):
+            _keep_for_next_stop()
+        _skip(13, git_fail=what)
+
+    # Skipped as "nothing to review", this turn's edits would be lost.
+    if (v2_metrics.get("dirty_now_count") == -1 if repo_cwd else
+            snap_baseline and _in_checkout(snap["baseline_root"], [cwd, *touched_paths])):
+        _git_failed(1)
+    commits_unread = v2_metrics.get("commits_unread", False)
+    if commits_unread and not review_paths:
+        _git_failed(3)
+    if commits_unread:
+        # The uncommitted edits are known and reviewed now. The baseline stays,
+        # so that the next Stop reads the commits again.
+        debug_log("Stop hook: git failed on this turn's commits; reviewing the uncommitted edits")
+        _keep_for_next_stop()
+    elif snap["git_failures"] and not is_subagent and v2_metrics.get("dirty_now_count", -1) >= 0:
+        # A diff that fails below still counts on from the number in `snap`.
+        diffstate.save_git_failures(session_id, 0)
+
     # Count-only view of how the review set relates to what the session's
     # edit tools wrote. Only when a repo was read; never fails the review.
     def _note_scope(files):
@@ -3413,6 +3473,8 @@ def handle_stop_hook(input_data):
         if "none_reviewable" in gitutil._path_list_too_long:
             debug_log("Stop hook: no source code files among the changed paths")
             _skip(7)
+        if diff_output is None and not gitutil._head_is_unborn(repo_root):
+            _git_failed(2)
         debug_log("Stop hook: no changes since baseline")
         _skip(6, restore=left_out)
 
@@ -3518,7 +3580,7 @@ def handle_stop_hook(input_data):
             for v in vulns
         ]
         # Update baseline so next stop hook iteration only sees new changes
-        new_sha = None if is_subagent else capture_git_baseline(cwd)
+        new_sha = None if is_subagent or commits_unread else capture_git_baseline(cwd)
         new_base_fail = diffstate.last_baseline_fail
         new_untracked_baseline = _list_untracked(cwd) if new_sha else None
         if _wait:  # the files that wait are to be in the next diff
