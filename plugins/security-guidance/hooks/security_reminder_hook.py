@@ -2897,8 +2897,13 @@ def handle_push_sweep_posttooluse(input_data):
     _resolved, _unread_merge = _merge_resolved_diff_files(repo_root, _settled)
     if _unread_merge:
         # Could not read what a merge resolved: review everything from there on.
+        # Not from a commit without `prev_upstream` in its history: the merge may
+        # have brought that in, and the diff would hold all of it. Then it is
+        # the whole range.
         base, _settled = _push_sweep_base_with_merges(
             prev_upstream, push_range, reviewed, _parents, _unread_merge)
+        if not _is_ancestor(repo_root, prev_upstream, base):
+            base, _settled, _resolved = prev_upstream, [], {}
     if _settled:
         _TAIL_METRICS["merges_settled"] = len(_settled)
     if base == prev_upstream:
