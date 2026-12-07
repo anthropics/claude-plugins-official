@@ -877,9 +877,8 @@ def _store_baseline_fail(state, fail):
         state.pop("baseline_fail", None)
 
 
-# The prompt or Claude's tools (holdsTools in hooks.json) wait for this hook, so
-# one this slow is worth a metrics row. Faster prompts send none: the row would
-# be one more event per prompt for every user.
+# The prompt waits for this hook, so one this slow is worth a metrics row. Faster
+# prompts send none: the row would be one more event per prompt for every user.
 SLOW_PROMPT_MS = 1000
 
 
