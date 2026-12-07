@@ -435,12 +435,6 @@ def findings_without_edit_record(session_id, at_stop_start, repo_root, cwd,
     return names, count
 
 
-def record_reviewed_diff(session_id, diff_hash):
-    def _save(state):
-        state["reviewed_diff_hash"] = diff_hash
-    with_locked_state(session_id, _save)
-
-
 def wait_for_git_answer(session_id, unknown):
     """Whether files that git gave no answer for are to wait for the next Stop
     review: True once, then False until a Stop had an answer for every file."""
@@ -453,6 +447,12 @@ def wait_for_git_answer(session_id, unknown):
                 state.pop("waited_for_git", None)
         with_locked_state(session_id, _save)
     return bool(unknown) and not waited
+
+
+def record_reviewed_diff(session_id, diff_hash):
+    def _save(state):
+        state["reviewed_diff_hash"] = diff_hash
+    with_locked_state(session_id, _save)
 
 
 def restore_unreviewed_stop_state(session_id, paths, baseline_sha):
