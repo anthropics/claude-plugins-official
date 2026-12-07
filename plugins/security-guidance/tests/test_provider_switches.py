@@ -11,7 +11,6 @@ from conftest import HOOKS_DIR
 SWITCHES = (
     "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
     "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 )
 
 
@@ -48,9 +47,32 @@ def test_switch_that_is_off(monkeypatch, value):
     assert llm._is_3p_provider() is False
 
 
+# Every character JavaScript's trim() takes off.
+JS_WHITESPACE = [chr(c) for c in (9, 10, 11, 12, 13, 32, 0xa0, 0x1680, *range(0x2000, 0x200b),
+                                  0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff)]
+
+
+@pytest.mark.parametrize("switch", (*SWITCHES, "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"))
+def test_switch_is_read_as_claude_code_reads_it(monkeypatch, switch):
+    for space in JS_WHITESPACE:
+        for value in (space + "1", "True" + space, space + " yes " + space):
+            monkeypatch.setenv(switch, value)
+            assert llm._provider_switch_on(switch), ascii(value)
+            assert llm._is_3p_provider() is (switch in SWITCHES), ascii(value)
+    for other in ("\x1c", "\x1d", "\x1e", "\x1f", "\x85", "\u200b", "\u180e"):
+        monkeypatch.setenv(switch, "1" + other)
+        assert not llm._provider_switch_on(switch), ascii(other)
+        assert llm._is_3p_provider() is False, ascii(other)
+
+
 def test_the_inner_cli_keeps_the_token_on_a_provider(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-x")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "own-bearer")
     assert llm._agentic_spawn_env()["ANTHROPIC_AUTH_TOKEN"] == ""
-    monkeypatch.setenv("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "1")
+    monkeypatch.setenv("CLAUDE_CODE_USE_ANTHROPIC_AWS", "1")
     assert llm._agentic_spawn_env()["ANTHROPIC_AUTH_TOKEN"] == "own-bearer"
+
+
+def test_google_cloud_switch_is_not_a_provider(monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "1")
+    assert llm._is_3p_provider() is False
