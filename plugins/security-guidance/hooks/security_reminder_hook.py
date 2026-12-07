@@ -574,7 +574,9 @@ def _no_credentials_notice(file_path, session_id):
     except OSError:
         return None
     withheld_by = _credential_withholding_env_vars()
-    if llm.AUTH_TOKEN_HELD_BACK:
+    if llm.ON_GOOGLE_CLOUD:
+        why = "It does not run on Claude Platform on Google Cloud"
+    elif llm.AUTH_TOKEN_HELD_BACK:
         why = ("ANTHROPIC_AUTH_TOKEN is not a claude.ai token and "
                "ANTHROPIC_BASE_URL is not set, so it was not sent anywhere")
     elif withheld_by:
