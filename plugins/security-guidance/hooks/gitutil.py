@@ -356,7 +356,8 @@ _path_list_too_long = set()
 # review row is near CC's key cap. kind: 1 git could not write the empty blob
 # to the object store and the retry failed too, 2 any other git error, 3
 # timeout, 4 the retry with a private object directory worked, 5 there was no
-# index copy without nested repositories to add them to. A git that speaks another language reports a failed retry as 2. But for 4 the new
+# index copy without nested repositories to add them to, 6 git did not say where
+# the index is. A git that speaks another language reports a failed retry as 2. But for 4 the new
 # files are not in the diff, so a turn that only added files looks like a turn
 # with no changes. `left_out` says so for the last get_git_diff alone: the code
 # stays set through a fallback diff that worked.
@@ -761,6 +762,22 @@ def _add_new_files(cwd, paths, env, tmp_index):
         _note_add_failure(4, paths)
 
 
+def _has_index_file(cwd):
+    """Whether the checkout `cwd` is in has an index, as far as can be seen
+    without git."""
+    try:
+        top = _folder_with_git_entry(cwd)
+        if not top:
+            return False
+        git_dir = os.path.join(top, ".git")
+        if os.path.isfile(git_dir):  # a linked worktree or a submodule
+            with _open_file(git_dir) as f:
+                git_dir = os.path.join(top, os.fsdecode(f.read(8192)).partition("gitdir:")[2].strip())
+        return os.path.isfile(os.path.join(git_dir, "index"))
+    except (OSError, ValueError):
+        return False
+
+
 @contextlib.contextmanager
 def _temp_index(cwd, untracked_paths=None):
     """Yield an env dict pointing GIT_INDEX_FILE at a throwaway copy of the
@@ -782,6 +799,11 @@ def _temp_index(cwd, untracked_paths=None):
     `<index>.lock` and `<index>.stash.<pid>` next to the index it is given and
     cannot remove them itself when a subprocess timeout kills it."""
     real_index, top = _find_git_index_and_top(cwd)
+    if not real_index and _has_index_file(cwd):
+        real_index, top = _find_git_index_and_top(cwd)  # git failed: once more
+        if not real_index and untracked_paths:
+            debug_log("git did not say where the index is; going on without new files")
+            _note_add_failure(6, untracked_paths)
     if not real_index:
         yield None
         return
@@ -2100,6 +2122,33 @@ def _git_status_porcelain(cwd):
 def _is_ancestor(cwd, maybe_ancestor, descendant):
     """True if `maybe_ancestor` is reachable from `descendant` (i.e. HEAD
     moved forward via commit/merge, not sideways via checkout)."""
+    return _ancestry(cwd, maybe_ancestor, descendant) is True
+
+
+def _has_commit(cwd, rev):
+    """Whether git finds the commit, without downloading it. Raises as
+    subprocess.run does."""
+    return subprocess.run(
+        [*GIT_CMD, "rev-list", "--missing=allow-any", "--no-walk", "--max-count=1", f"{rev}^{{commit}}"],
+        cwd=cwd, capture_output=True, timeout=5, env=no_download_env(),
+    ).returncode == 0
+
+
+def _head_is_unborn(cwd):
+    """True when git says that HEAD names no commit yet, as in a new repository
+    or on an orphan branch. False also when git fails."""
+    try:
+        return subprocess.run(
+            [*GIT_CMD, "rev-parse", "--verify", "-q", "HEAD"],
+            cwd=cwd, capture_output=True, timeout=5,
+        ).returncode == 1
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return False
+
+
+def _ancestry(cwd, maybe_ancestor, descendant):
+    """As _is_ancestor, but None when git failed and the answer is not known. A
+    commit that this repository does not have is no ancestor."""
     if not (is_revision(maybe_ancestor) and is_revision(descendant)):
         return False
     try:
@@ -2110,9 +2159,12 @@ def _is_ancestor(cwd, maybe_ancestor, descendant):
             [*GIT_CMD, "merge-base", "--is-ancestor", maybe_ancestor, descendant],
             cwd=cwd, capture_output=True, timeout=5,
         )
-        return result.returncode == 0
+        if result.returncode in (0, 1):
+            return result.returncode == 0
+        # git answers about the one and not about the other: it has no such commit.
+        return False if _has_commit(cwd, descendant) and not _has_commit(cwd, maybe_ancestor) else None
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        return False
+        return None
 
 
 _DEFAULT_FILE_DIFF_BYTES = 4 * 1024 * 1024
@@ -2472,6 +2524,19 @@ def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
     finally:
         if err is not None:
             err.close()
+
+
+def unreadable_files(cwd, paths):
+    """Those of `paths` that are files this process cannot open for reading."""
+    closed = set()
+    for path in paths or ():
+        full = os.path.join(cwd, path)
+        if os.path.isfile(full) and not os.path.islink(full):
+            try:
+                open(full, "rb").close()
+            except OSError:
+                closed.add(path)
+    return closed
 
 
 def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_paths=None):

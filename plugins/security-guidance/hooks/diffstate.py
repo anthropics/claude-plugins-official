@@ -22,7 +22,7 @@ import session_state
 from gitutil import (
     GIT_CMD,
     _git_dir, _git_toplevel, _stay_out, _git_status_porcelain,
-    _git_rev_parse_head, _is_ancestor, _git_name_only, _temp_index,
+    _git_rev_parse_head, _ancestry, _head_is_unborn, _git_name_only, _temp_index,
     _secret_rename_origins, index_entry_count,
 )
 from session_state import load_state, with_locked_state
@@ -266,6 +266,8 @@ def consume_stop_state(session_id, clear=True, prompt_id=None):
             "fire_count_expired": expired and state.get("stop_hook_fire_count", 0) > 0,
             "previous_findings": [] if findings_expired else list(state.get("previous_findings", [])),
             "reviewed_diff_hash": state.get("reviewed_diff_hash"),
+            # How many Stops in a row kept their paths because git failed.
+            "git_failures": state["git_failures"] if isinstance(state.get("git_failures"), int) else 0,
             # State lost or overwritten since the last Stop (session_state).
             "state_resets": state.get("state_resets", 0),
             "state_overwrites": state.get("state_overwrites", 0),
@@ -303,7 +305,7 @@ def consume_stop_state(session_id, clear=True, prompt_id=None):
         "baseline_kept": 0, "turn_started": None,
         "fire_count": 0, "fire_count_expired": False, "previous_findings": [],
         "reviewed_diff_hash": None, "state_resets": 0, "state_overwrites": 0,
-        "baseline_fail": 0, "turn_touched": [], "custom_rules": {},
+        "baseline_fail": 0, "turn_touched": [], "custom_rules": {}, "git_failures": 0,
     }
 
 
@@ -441,7 +443,7 @@ def record_reviewed_diff(session_id, diff_hash):
     with_locked_state(session_id, _save)
 
 
-def restore_unreviewed_stop_state(session_id, paths, baseline_sha):
+def restore_unreviewed_stop_state(session_id, paths, baseline_sha, baseline=None):
     """Put consumed touched_paths back so the next Stop reviews them.
 
     consume_stop_state cleared touched_paths on disk; if Stop then exits
@@ -450,6 +452,10 @@ def restore_unreviewed_stop_state(session_id, paths, baseline_sha):
     guard, and re-baseline past the unreviewed edits. Restoring keeps the
     guard armed. Prepend+dedupe so any concurrent next-turn PostToolUse
     appends survive.
+
+    baseline: what consume_stop_state gave. With it, the baseline of a prompt
+    that came in the meantime in the same checkout gives way to this earlier
+    one: that one already holds the edits.
     """
     if not paths:
         return
@@ -462,7 +468,31 @@ def restore_unreviewed_stop_state(session_id, paths, baseline_sha):
         state["touched_paths"] = merged
         if baseline_sha and not state.get("baseline_sha"):
             state["baseline_sha"] = baseline_sha
+        elif baseline and baseline_sha:
+            # Also the one put aside for a turn that has a second message. A
+            # later prompt with no edits to tracked files has the same SHA, and
+            # lists the new files.
+            for held in (state, state.get("turn_baseline")):
+                if (isinstance(held, dict) and held.get("baseline_root") == baseline["baseline_root"]
+                        and any(held.get(key) != baseline[key] for key in ("baseline_sha", "prompt_at"))):
+                    for key in BASELINE_KEYS:
+                        if baseline[key]:
+                            held[key] = baseline[key]
+                        else:
+                            held.pop(key, None)
+                    # Even when empty: without it every untracked file looks new.
+                    held["untracked_at_baseline"] = baseline["untracked_at_baseline"]
+                    held["baseline_kept"] = KEPT_UNREVIEWED
     with_locked_state(session_id, _restore)
+
+
+def save_git_failures(session_id, n):
+    def _save(state):
+        if n:
+            state["git_failures"] = n
+        else:
+            state.pop("git_failures", None)
+    with_locked_state(session_id, _save)
 
 
 # state["baseline_kept"]: why a prompt left an earlier turn's baseline in
@@ -1551,6 +1581,9 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
 
     Also returns the untracked subset of review_set so get_git_diff can do
     a targeted `add -N -- <files>` instead of a whole-tree scan.
+
+    metrics["commits_unread"] is there when git failed on the commits of this
+    turn: the files they changed are then missing from the review set.
     """
     repo = _git_toplevel(cwd) or cwd
     if not isinstance(untracked_at_baseline, dict):
@@ -1595,9 +1628,16 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
 
     diff_base = "HEAD"
     current_head = _git_rev_parse_head(repo)
-    if (head_at_capture and current_head and head_at_capture != current_head
-            and _is_ancestor(repo, head_at_capture, current_head)):
-        dirty_now |= _git_name_only(repo, f"{head_at_capture}..HEAD") or set()
+    if not head_at_capture or head_at_capture == current_head:
+        moved_on = False
+    elif current_head:
+        moved_on = _ancestry(repo, head_at_capture, current_head)
+    else:
+        moved_on = False if _head_is_unborn(repo) else None
+    committed = _git_name_only(repo, f"{head_at_capture}..HEAD") if moved_on else None
+    commits_unread = moved_on is None or (moved_on and committed is None)
+    if moved_on:
+        dirty_now |= committed or set()
         diff_base = head_at_capture
 
     # changed_since: tracked files vs the turn baseline (no `add -N` — the
@@ -1630,6 +1670,8 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
         "review_set_count": len(review_set),
     }
     # Only emit when nonzero to stay under the 10-key telemetry cap.
+    if commits_unread:
+        metrics["commits_unread"] = True
     if preexisting_unchanged:
         metrics["preexisting_untracked_excluded"] = len(preexisting_unchanged)
     if secret_origins:
