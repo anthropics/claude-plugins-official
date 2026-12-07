@@ -3,8 +3,11 @@
 
 """When git fails at the end of a turn, the turn's edited files are kept for the
 next Stop review. They used to count as no changes, and were never reviewed."""
+import json
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,7 +16,7 @@ import diffstate
 import gitutil
 from session_state import with_locked_state
 from conftest import (
-    STUB_VULN, VULN_PY, commit_file, edit_payload, git, make_repo, metrics_of, run_hook, stop_payload, ups_payload,
+    HOOK_SCRIPT, STUB_VULN, VULN_PY, commit_file, edit_payload, git, make_repo, metrics_of, run_hook, stop_payload, ups_payload,
     write_cli,
 )
 
@@ -122,6 +125,34 @@ def test_they_are_kept_three_turns_in_a_row(repo, hook_env, failing, stub_api):
     for i in range(3):
         turn(repo, hook_env, [f"g{i}.py"], bad)
     assert turn(repo, hook_env)["files_reviewed"] == 3
+
+
+def test_diff_that_takes_too_long_does_not_cost_the_next_turn(repo, tmp_path, hook_env, stub_api):
+    d = tmp_path / "slow"
+    d.mkdir()
+    write_cli(d, "git", (
+        "import subprocess, sys, time\n"
+        "if 'diff' in sys.argv:\n"
+        "    time.sleep(2)\n"
+        f"sys.exit(subprocess.call([{shutil.which('git')!r}, *sys.argv[1:]]))\n"))
+    hook = tmp_path / "hook.py"  # the Stop hook with half a second for the diff
+    hook.write_text(
+        "import runpy, sys\n"
+        f"sys.path.insert(0, {str(HOOK_SCRIPT.parent)!r})\n"
+        "import gitutil\n"
+        "real = gitutil._run_diff_bounded\n"
+        "gitutil._run_diff_bounded = lambda cmd, timeout, *a, **k: real(cmd, 0.5, *a, **k)\n"
+        f"runpy.run_path({str(HOOK_SCRIPT)!r}, run_name='__main__')\n", encoding="utf-8")
+    run_hook(ups_payload(repo), hook_env)
+    (repo / "big.py").write_text(VULN_PY)
+    run_hook(edit_payload(repo, repo / "big.py"), hook_env)
+    r = subprocess.run([sys.executable, str(hook)], input=json.dumps(stop_payload(repo)),
+                       capture_output=True, text=True, timeout=120,
+                       env={**hook_env, "PATH": f"{d}{os.pathsep}{hook_env['PATH']}"})
+    m = metrics_of(r.stdout)
+    assert (m["skip_reason"], m["git_fail"]) == (GIT_FAILED, 2), m
+    assert turn(repo, hook_env, ["later.py"])["files_reviewed"] == 1
+    assert reviewed(stub_api, "big.py", "later.py") == ["later.py"]
 
 
 def test_a_review_in_between_starts_the_count_again(repo, hook_env, failing, stub_api):

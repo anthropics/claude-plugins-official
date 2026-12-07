@@ -3378,7 +3378,10 @@ def handle_stop_hook(input_data):
         """what: 1 git status, or finding the repository; 2 the diff; 3 the
         commits of this turn."""
         debug_log(f"Stop hook: git failed ({what}), no review; see the lines above")
-        _keep_for_next_stop()
+        # A diff that took too long would be no shorter with the next turn's
+        # edits in it, and would cost those their review as well.
+        if not (what == 2 and gitutil._diff_read["timeouts"]):
+            _keep_for_next_stop()
         _skip(13, git_fail=what)
 
     # Skipped as "nothing to review", this turn's edits would be lost.
