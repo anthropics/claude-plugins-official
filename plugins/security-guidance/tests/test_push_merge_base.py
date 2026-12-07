@@ -108,6 +108,22 @@ def test_unreadable_merge_is_not_settled(tmp_path, monkeypatch):
     assert hook._merge_resolved_diff_files(str(tmp_path), ["x"]) is None
 
 
+def test_merges_share_one_time_limit(tmp_path, monkeypatch):
+    clock = [0.0]
+    limits = []
+
+    def slow(repo, sha, timeout):
+        limits.append(timeout)
+        clock[0] += 12
+        return [(sha + ".py", "@@@ hunk")]
+    monkeypatch.setattr(hook.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(hook, "_git_merge_resolved_files", slow)
+    assert len(hook._merge_resolved_diff_files(str(tmp_path), list("ab"))) == 2
+    limits.clear()
+    assert hook._merge_resolved_diff_files(str(tmp_path), list("abcdefgh")) is None
+    assert limits == [30, 18, 6]
+
+
 def test_edit_after_a_merge_keeps_both_diffs(tmp_path, hook_env, stub_api):
     repo, remote = _forward_repo(tmp_path)
     git(repo, "switch", "-q", "main")
