@@ -32,8 +32,7 @@
         "source": "git-subdir",
         "url": "https://github.com/42Crunch-AI/claude-plugins.git",
         "path": "plugins/api-security-testing",
-        "ref": "v1.5.5",
-        "sha": "faf5305385de8afed9468904e8639be737aff39e"
+        "ref": "v1.5.5"
       },
       "homepage": "https://42crunch.com"
     },
@@ -48,8 +47,7 @@
         "source": "git-subdir",
         "url": "https://github.com/adobe/skills.git",
         "path": "plugins/creative-cloud/adobe-for-creativity",
-        "ref": "main",
-        "sha": "0f487c9b1b98d8e62dfc80ee4d28b29f5471261f"
+        "ref": "main"
       },
       "homepage": "https://github.com/adobe/skills/tree/main/plugins/creative-cloud/adobe-for-creativity"
     },
@@ -72,8 +70,7 @@
         "source": "git-subdir",
         "url": "https://github.com/forcedotcom/sf-skills.git",
         "path": "plugins/builder/agentforce-adlc",
-        "ref": "main",
-        "sha": "4bbae5c421e51b40e4169afa72c4496372a602a7"
+        "ref": "main"
       },
       "homepage": "https://github.com/forcedotcom/sf-skills/tree/main/plugins/builder/agentforce-adlc"
     },
@@ -82,8 +79,7 @@
       "description": "Set up endorctl and use Endor Labs to scan, prioritize, and fix security risks across your software supply chain",
       "source": {
         "source": "url",
-        "url": "https://github.com/endorlabs/ai-plugins.git",
-        "sha": "2de00883bd2be8b8578b46ab09baf2c8731376de"
+        "url": "https://github.com/endorlabs/ai-plugins.git"
       },
       "homepage": "https://www.endorlabs.com"
     },
@@ -92,8 +88,7 @@
       "description": "Aikido Security scanning for Claude Code — SAST, secrets, and IaC vulnerability detection powered by the Aikido MCP server.",
       "source": {
         "source": "url",
-        "url": "https://github.com/AikidoSec/aikido-claude-plugin.git",
-        "sha": "e72df7749ff54736bc1a6b57acff0c7799c9bda7"
+        "url": "https://github.com/AikidoSec/aikido-claude-plugin.git"
       },
       "homepage": "https://github.com/AikidoSec/aikido-claude-plugin"
     },
@@ -108,8 +103,7 @@
         "source": "git-subdir",
         "url": "https://github.com/Airtable/skills.git",
         "path": "plugins/airtable",
-        "ref": "main",
-        "sha": "812ee67f1fd3d76fb45ff8df40afaa0448602ba8"
+        "ref": "main"
       },
       "homepage": "https://www.airtable.com"
     },
@@ -125,8 +119,7 @@
         "source": "git-subdir",
         "url": "https://github.com/airwallex/airwallex-marketplace.git",
         "path": "plugins/airwallex-agentos",
-        "ref": "master",
-        "sha": "877551077786664d1cbeb32013443291c66e69e6"
+        "ref": "master"
       },
       "homepage": "https://www.airwallex.com/docs"
     },
@@ -139,8 +132,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/aiven/aiven-ai-plugins.git",
-        "sha": "634f41d6852957cb9280e9245f2ea6f74645b4f1"
+        "url": "https://github.com/aiven/aiven-ai-plugins.git"
       },
       "homepage": "https://aiven.io"
     },
@@ -153,8 +145,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/alloydb.git",
-        "sha": "f9b3280bdcfe8910451f00b2a40eb32685766cd1"
+        "url": "https://github.com/gemini-cli-extensions/alloydb.git"
       },
       "homepage": "https://cloud.google.com/alloydb"
     },
@@ -167,8 +158,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/alloydb-omni.git",
-        "sha": "37101e3f9aaf0bd4d0acaeee540a0da2fd773d00"
+        "url": "https://github.com/gemini-cli-extensions/alloydb-omni.git"
       },
       "homepage": "https://github.com/gemini-cli-extensions/alloydb-omni"
     },
@@ -183,8 +173,7 @@
         "source": "git-subdir",
         "url": "https://github.com/AltimateAI/altimate-claude-plugin.git",
         "path": "plugins/altimate-code",
-        "ref": "main",
-        "sha": "b7c8f68b3dfd303ab3ccf2f43934098811dfe2aa"
+        "ref": "main"
       },
       "homepage": "https://www.altimate.ai"
     },
@@ -196,8 +185,7 @@
         "source": "git-subdir",
         "url": "https://github.com/awslabs/agent-plugins.git",
         "path": "plugins/amazon-location-service",
-        "ref": "main",
-        "sha": "097fe8ad56d8a1d5e2c81d7880adf145553cf244"
+        "ref": "main"
       },
       "homepage": "https://github.com/awslabs/agent-plugins"
     },
@@ -212,8 +200,7 @@
         "source": "git-subdir",
         "url": "https://github.com/amd/skills.git",
         "path": "skills",
-        "ref": "main",
-        "sha": "d4417422312c82d4761d3255b69bfcd411147cf3"
+        "ref": "main"
       },
       "skills": [
         "./local-ai-use",
@@ -230,8 +217,7 @@
         "source": "git-subdir",
         "url": "https://github.com/amplitude/mcp-marketplace.git",
         "path": "plugins/amplitude",
-        "ref": "main",
-        "sha": "c4bcb5feff54cf3332290ee0071a2def2b1f149d"
+        "ref": "main"
       },
       "description": "Use Amplitude as an expert analyst — instrument Amplitude, discover product opportunities, analyze charts, create dashboards, manage experiments, and understand users and accounts.",
       "category": "monitoring",
@@ -246,8 +232,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/apolloio/apollo-mcp-plugin.git",
-        "sha": "bd0513c961f02105492fcff0d7d29c9cccf1ed23"
+        "url": "https://github.com/apolloio/apollo-mcp-plugin.git"
       },
       "homepage": "https://www.apollo.io/"
     },
@@ -260,8 +245,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/apollographql/skills.git",
-        "sha": "c288eb80629dd2309eed81f23d693f66a452d043"
+        "url": "https://github.com/apollographql/skills.git"
       },
       "homepage": "https://www.apollographql.com"
     },
@@ -274,8 +258,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/appwrite/claude-plugin.git",
-        "sha": "ab3c90b37c95b7068f0c064dc562cf21958e8e19"
+        "url": "https://github.com/appwrite/claude-plugin.git"
       },
       "homepage": "https://appwrite.io"
     },
@@ -292,8 +275,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/astronomer/agents.git",
-        "sha": "35b9610bb2710c37ca11326c4cbf7818b6725fec"
+        "url": "https://github.com/astronomer/agents.git"
       },
       "homepage": "https://github.com/astronomer/agents"
     },
@@ -302,8 +284,7 @@
       "description": "Atlan data catalog plugin for Claude Code. Search, explore, govern, and manage your data assets through natural language. Powered by the Atlan MCP server with semantic search, lineage traversal, glossary management, data quality rules, and more.",
       "source": {
         "source": "url",
-        "url": "https://github.com/atlanhq/agent-toolkit.git",
-        "sha": "17b7ae3b4852a24a9271a55eb339dea0b38f1f60"
+        "url": "https://github.com/atlanhq/agent-toolkit.git"
       },
       "homepage": "https://docs.atlan.com/"
     },
@@ -313,8 +294,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/atlassian/atlassian-mcp-server.git",
-        "sha": "b74220d41142fae52b4f680c805b2ab81050991a"
+        "url": "https://github.com/atlassian/atlassian-mcp-server.git"
       },
       "homepage": "https://github.com/atlassian/atlassian-mcp-server"
     },
@@ -327,8 +307,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/atlassian-labs/twg-plugins.git",
-        "sha": "b3336ef63d45e2636ff411a922ed602244e0f3db"
+        "url": "https://github.com/atlassian-labs/twg-plugins.git"
       },
       "homepage": "https://developer.atlassian.com/cloud/twg-cli/"
     },
@@ -339,8 +318,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/BrainBlend-AI/atomic-agents.git",
-        "path": "claude-plugin/atomic-agents",
-        "sha": "33d2ec94f42d4a65393a336e35edf21ee5700303"
+        "path": "claude-plugin/atomic-agents"
       },
       "homepage": "https://github.com/BrainBlend-AI/atomic-agents",
       "tags": [
@@ -359,8 +337,7 @@
         "source": "git-subdir",
         "url": "https://github.com/auth0/agent-skills.git",
         "path": "plugins/auth0",
-        "ref": "main",
-        "sha": "7b3821d533430eef35fd7406a87b7b8d02302bdf"
+        "ref": "main"
       },
       "homepage": "https://auth0.com"
     },
@@ -375,8 +352,7 @@
         "source": "git-subdir",
         "url": "https://github.com/aws/agent-toolkit-for-aws.git",
         "path": "plugins/aws-agents",
-        "ref": "main",
-        "sha": "0d6167ad2e6dfb858098c4162fe74d04c975532f"
+        "ref": "main"
       },
       "homepage": "https://github.com/aws/agent-toolkit-for-aws"
     },
@@ -391,8 +367,7 @@
         "source": "git-subdir",
         "url": "https://github.com/aws/agent-toolkit-for-aws.git",
         "path": "plugins/aws-agents-for-devsecops",
-        "ref": "main",
-        "sha": "7bde20faede49dd5764c02b54f5e306849f7e3ca"
+        "ref": "main"
       },
       "homepage": "https://github.com/aws/agent-toolkit-for-aws"
     },
@@ -404,8 +379,7 @@
         "source": "git-subdir",
         "url": "https://github.com/awslabs/agent-plugins.git",
         "path": "plugins/aws-amplify",
-        "ref": "main",
-        "sha": "097fe8ad56d8a1d5e2c81d7880adf145553cf244"
+        "ref": "main"
       },
       "homepage": "https://github.com/awslabs/agent-plugins"
     },
@@ -420,8 +394,7 @@
         "source": "git-subdir",
         "url": "https://github.com/aws/agent-toolkit-for-aws.git",
         "path": "plugins/aws-core",
-        "ref": "main",
-        "sha": "34b3eccfd8b619ea0cb4ba04a9be9dfefebd94e7"
+        "ref": "main"
       },
       "homepage": "https://github.com/aws/agent-toolkit-for-aws"
     },
@@ -436,8 +409,7 @@
         "source": "git-subdir",
         "url": "https://github.com/aws/agent-toolkit-for-aws.git",
         "path": "plugins/aws-data-analytics",
-        "ref": "main",
-        "sha": "0d6167ad2e6dfb858098c4162fe74d04c975532f"
+        "ref": "main"
       },
       "homepage": "https://github.com/aws/agent-toolkit-for-aws"
     },
@@ -449,8 +421,7 @@
         "source": "git-subdir",
         "url": "https://github.com/awslabs/agent-plugins.git",
         "path": "plugins/aws-serverless",
-        "ref": "main",
-        "sha": "097fe8ad56d8a1d5e2c81d7880adf145553cf244"
+        "ref": "main"
       },
       "homepage": "https://github.com/awslabs/agent-plugins"
     },
@@ -465,8 +436,7 @@
         "source": "git-subdir",
         "url": "https://github.com/aws/agent-toolkit-for-aws.git",
         "path": "plugins/aws-startup-advisor",
-        "ref": "main",
-        "sha": "ac9c3f9e6636f5eb0dcc9611eaae248b0db47fc6"
+        "ref": "main"
       },
       "homepage": "https://github.com/aws/agent-toolkit-for-aws"
     },
@@ -481,8 +451,7 @@
         "source": "git-subdir",
         "url": "https://github.com/awslabs/agent-plugins.git",
         "path": "plugins/aws-transform",
-        "ref": "main",
-        "sha": "097fe8ad56d8a1d5e2c81d7880adf145553cf244"
+        "ref": "main"
       },
       "homepage": "https://github.com/awslabs/agent-plugins"
     },
@@ -492,8 +461,7 @@
       "category": "deployment",
       "source": {
         "source": "url",
-        "url": "https://github.com/microsoft/azure-skills.git",
-        "sha": "5b4f0c0778079a2f568581107f23349ce9a0a9b2"
+        "url": "https://github.com/microsoft/azure-skills.git"
       },
       "homepage": "https://github.com/microsoft/azure-skills"
     },
@@ -501,8 +469,7 @@
       "name": "azure-cosmos-db-assistant",
       "source": {
         "source": "url",
-        "url": "https://github.com/AzureCosmosDB/cosmosdb-claude-code-plugin.git",
-        "sha": "f1e0498579a9251e5f3179b92d25d6ce3409bae5"
+        "url": "https://github.com/AzureCosmosDB/cosmosdb-claude-code-plugin.git"
       },
       "description": "Expert assistant for Azure Cosmos DB — data modeling, query optimization, performance tuning, and best practices.",
       "category": "database",
@@ -517,8 +484,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/microsoft/azure-sql-database-container.git",
-        "sha": "c1e8167e4c1d5979d7fc4a6ea11a6ce885a9398b"
+        "url": "https://github.com/microsoft/azure-sql-database-container.git"
       },
       "homepage": "https://github.com/microsoft/azure-sql-database-container"
     },
@@ -528,8 +494,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/base44/skills.git",
-        "sha": "8548a482f606751c55dcdb1365398fbec2fcb64d"
+        "url": "https://github.com/base44/skills.git"
       },
       "homepage": "https://docs.base44.com"
     },
@@ -544,8 +509,7 @@
         "source": "git-subdir",
         "url": "https://github.com/Bigdata-com/bigdata-plugins-marketplace.git",
         "path": "plugins/bigdata-com",
-        "ref": "main",
-        "sha": "43777fbdb9298ea8f5cbc001d18144e95346df93"
+        "ref": "main"
       },
       "homepage": "https://docs.bigdata.com"
     },
@@ -558,8 +522,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/GoogleCloudPlatform/bigquery-data-analytics-plugin.git",
-        "sha": "93e87e9c8145a4c728d44c2959d4eba596f81e92"
+        "url": "https://github.com/GoogleCloudPlatform/bigquery-data-analytics-plugin.git"
       },
       "homepage": "https://github.com/GoogleCloudPlatform/bigquery-data-analytics-plugin"
     },
@@ -574,8 +537,7 @@
         "source": "git-subdir",
         "url": "https://github.com/boltz-bio/boltz-api-skills.git",
         "path": "plugins/boltz",
-        "ref": "main",
-        "sha": "beafb3c16236347ab10fb54f78a5da49cbf7c7bb"
+        "ref": "main"
       },
       "homepage": "https://boltz.bio"
     },
@@ -588,8 +550,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/blackrock/advisor-center-agent-skills.git",
-        "sha": "736344f85fd43d5038f35170abd034f8fd0e1684"
+        "url": "https://github.com/blackrock/advisor-center-agent-skills.git"
       },
       "homepage": "https://github.com/blackrock/advisor-center-agent-skills"
     },
@@ -599,8 +560,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/box/skills.git",
-        "sha": "84320fd8984b95cab430335cd341d8314c14bbcb"
+        "url": "https://github.com/box/skills.git"
       },
       "skills": [
         "./skills/box",
@@ -616,8 +576,7 @@
       "description": "Web scraping, Google search, structured data extraction, and MCP server integration powered by Bright Data. Includes 7 skills: scrape any webpage as markdown (with bot detection/CAPTCHA bypass), search Google with structured JSON results, extract data from 40+ websites (Amazon, LinkedIn, Instagram, TikTok, YouTube, and more), orchestrate Bright Data's 60+ MCP tools, built-in best practices for Web Unlocker, SERP API, Web Scraper API, and Browser API, Python SDK best practices for the brightda...",
       "source": {
         "source": "url",
-        "url": "https://github.com/brightdata/skills.git",
-        "sha": "37503c1ba31056370323a9d5ba88dd003a280008"
+        "url": "https://github.com/brightdata/skills.git"
       },
       "homepage": "https://docs.brightdata.com"
     },
@@ -632,8 +591,7 @@
         "source": "git-subdir",
         "url": "https://github.com/browser-use/plugins.git",
         "path": "browser-use",
-        "ref": "main",
-        "sha": "4749bcbfe456e5384b98281a8a66119352197f59"
+        "ref": "main"
       },
       "homepage": "https://browser-use.com"
     },
@@ -646,8 +604,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/buildkite/skills.git",
-        "sha": "d29b846ecbb64817642fd3bd62c3cf53c703423e"
+        "url": "https://github.com/buildkite/skills.git"
       },
       "homepage": "https://buildkite.com"
     },
@@ -662,8 +619,7 @@
         "source": "git-subdir",
         "url": "https://github.com/canva-sdks/canva-skills.git",
         "path": "plugins/canva",
-        "ref": "main",
-        "sha": "bfcbc681560f6031e9949ea52f81e20beb87e39e"
+        "ref": "main"
       },
       "homepage": "https://www.canva.com"
     },
@@ -676,8 +632,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/carboneio/carbone-skill.git",
-        "sha": "25207b3f52b97872312eab997ee5c62cc5c9542d"
+        "url": "https://github.com/carboneio/carbone-skill.git"
       },
       "homepage": "https://carbone.io"
     },
@@ -692,8 +647,7 @@
         "source": "git-subdir",
         "url": "https://github.com/carta/plugins.git",
         "path": "plugins/carta-cap-table",
-        "ref": "main",
-        "sha": "ea7fe1d4db0f0f273799ec4b40070c3c6b00fdcc"
+        "ref": "main"
       },
       "homepage": "https://carta.com"
     },
@@ -708,8 +662,7 @@
         "source": "git-subdir",
         "url": "https://github.com/carta/plugins.git",
         "path": "plugins/carta-crm",
-        "ref": "main",
-        "sha": "ea7fe1d4db0f0f273799ec4b40070c3c6b00fdcc"
+        "ref": "main"
       },
       "homepage": "https://carta.com"
     },
@@ -724,8 +677,7 @@
         "source": "git-subdir",
         "url": "https://github.com/carta/plugins.git",
         "path": "plugins/carta-investors",
-        "ref": "main",
-        "sha": "ea7fe1d4db0f0f273799ec4b40070c3c6b00fdcc"
+        "ref": "main"
       },
       "homepage": "https://carta.com"
     },
@@ -738,8 +690,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/catalystbyzoho/claude-plugin.git",
-        "sha": "9670b79d72fe4923cc845ca0414d009ef3684ccb"
+        "url": "https://github.com/catalystbyzoho/claude-plugin.git"
       },
       "homepage": "https://catalyst.zoho.com/"
     },
@@ -754,8 +705,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/cap-js/mcp-server.git",
-        "sha": "52ca3304342db99c27a3f2a0cd765af42980b955"
+        "url": "https://github.com/cap-js/mcp-server.git"
       },
       "homepage": "https://cap.cloud.sap/"
     },
@@ -776,8 +726,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/ChromeDevTools/chrome-devtools-mcp.git",
-        "sha": "a878bcad39584337e055778353246820deafa7c0"
+        "url": "https://github.com/ChromeDevTools/chrome-devtools-mcp.git"
       },
       "homepage": "https://github.com/ChromeDevTools/chrome-devtools-mcp"
     },
@@ -790,8 +739,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/chronograph-pe/chronograph-gp-claude-plugin.git",
-        "sha": "35cb3d12cf4e24823c0efca4abe6f13c2fd0e5f5"
+        "url": "https://github.com/chronograph-pe/chronograph-gp-claude-plugin.git"
       },
       "homepage": "https://www.chronograph.pe/"
     },
@@ -804,8 +752,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/chronograph-pe/chronograph-lp-claude-plugin.git",
-        "sha": "322b2d3fbd4db0a2eeed117e3b3c31522408ae6f"
+        "url": "https://github.com/chronograph-pe/chronograph-lp-claude-plugin.git"
       },
       "homepage": "https://www.chronograph.pe/"
     },
@@ -820,8 +767,7 @@
         "source": "git-subdir",
         "url": "https://github.com/circlefin/skills.git",
         "path": "plugins/circle",
-        "ref": "master",
-        "sha": "58ab8648bb1ae9d037a3bf5197ad3bb01262f5b1"
+        "ref": "master"
       },
       "homepage": "https://www.circle.com"
     },
@@ -831,8 +777,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/circlebackai/claude-code-plugin.git",
-        "sha": "a610634c95ab310accf20a0cabdf0fa7ab784fa3"
+        "url": "https://github.com/circlebackai/claude-code-plugin.git"
       },
       "homepage": "https://github.com/circlebackai/claude-code-plugin.git"
     },
@@ -845,8 +790,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/ckeditor/skills.git",
-        "sha": "261766a0d70fe88c34d34336acbd293c69048a62"
+        "url": "https://github.com/ckeditor/skills.git"
       },
       "homepage": "https://ckeditor.com"
     },
@@ -925,8 +869,7 @@
         "source": "git-subdir",
         "url": "https://github.com/clay-run/agent-plugins.git",
         "path": "clay",
-        "ref": "main",
-        "sha": "769514a3a23683fcc7cbbf32067538d17e465381"
+        "ref": "main"
       },
       "homepage": "https://github.com/clay-run/agent-plugins/tree/main/clay"
     },
@@ -939,8 +882,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/ClickHouse/clickhouse-claude-code-plugin.git",
-        "sha": "652664c8924c5a9454d9a7a5f6191944b4adfb11"
+        "url": "https://github.com/ClickHouse/clickhouse-claude-code-plugin.git"
       },
       "homepage": "https://github.com/ClickHouse/clickhouse-claude-code-plugin"
     },
@@ -953,8 +895,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/ClickHouse/agent-skills.git",
-        "sha": "356a8c1b9a7392adb389a132f5ad3fec38532a03"
+        "url": "https://github.com/ClickHouse/agent-skills.git"
       },
       "homepage": "https://clickhouse.com"
     },
@@ -967,8 +908,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/cloud-sql-mysql.git",
-        "sha": "51aa269094a89b5eca705792705a3b507486b2d7"
+        "url": "https://github.com/gemini-cli-extensions/cloud-sql-mysql.git"
       },
       "homepage": "https://github.com/gemini-cli-extensions/cloud-sql-mysql"
     },
@@ -981,8 +921,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/cloud-sql-postgresql.git",
-        "sha": "1d758bb34795a37a29f543e78910eb7414927ac8"
+        "url": "https://github.com/gemini-cli-extensions/cloud-sql-postgresql.git"
       },
       "homepage": "https://cloud.google.com/sql"
     },
@@ -995,8 +934,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/cloud-sql-sqlserver.git",
-        "sha": "7efeaaf026b3ad8cabb973eded693428dae81179"
+        "url": "https://github.com/gemini-cli-extensions/cloud-sql-sqlserver.git"
       },
       "homepage": "https://github.com/gemini-cli-extensions/cloud-sql-sqlserver"
     },
@@ -1004,8 +942,7 @@
       "name": "cloudflare",
       "source": {
         "source": "url",
-        "url": "https://github.com/cloudflare/skills.git",
-        "sha": "cbf893b954222276bf1af57e5f23379231e0efb9"
+        "url": "https://github.com/cloudflare/skills.git"
       },
       "description": "Skills for the Cloudflare developer platform: Workers, Durable Objects, Agents SDK, MCP servers, Wrangler CLI, and web performance.",
       "category": "deployment",
@@ -1016,8 +953,7 @@
       "description": "Use Cloudinary directly in Claude. Manage assets, apply transformations, optimize media, and more through natural conversation.",
       "source": {
         "source": "url",
-        "url": "https://github.com/cloudinary-devs/cloudinary-plugin.git",
-        "sha": "86be53409e3fb1c465cd5ff4d1dc937a2860f45c"
+        "url": "https://github.com/cloudinary-devs/cloudinary-plugin.git"
       },
       "homepage": "https://cloudinary.com/documentation"
     },
@@ -1030,8 +966,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/cockroachdb/claude-plugin.git",
-        "sha": "6c96c6394a61f366e8ec1b7cec2281e97507cbff"
+        "url": "https://github.com/cockroachdb/claude-plugin.git"
       },
       "homepage": "https://github.com/cockroachdb/claude-plugin"
     },
@@ -1074,8 +1009,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/coderabbitai/skills.git",
-        "sha": "45bd1ae2c471cd861b8b6903f7dcab7c57aa0e59"
+        "url": "https://github.com/coderabbitai/skills.git"
       },
       "homepage": "https://github.com/coderabbitai/skills"
     },
@@ -1088,8 +1022,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/CodSpeedHQ/codspeed.git",
-        "sha": "59cfc90540bb3717d8acf4ad03f7b5531c8e1a3d"
+        "url": "https://github.com/CodSpeedHQ/codspeed.git"
       },
       "homepage": "https://codspeed.io"
     },
@@ -1113,8 +1046,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/spotify/confidence-ai-plugins.git",
-        "sha": "f416826fde819978ab90f1d7ae27513667aa5d0f"
+        "url": "https://github.com/spotify/confidence-ai-plugins.git"
       },
       "homepage": "https://confidence.spotify.com"
     },
@@ -1140,8 +1072,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/crowdsecurity/crowdsec-skill.git",
-        "sha": "9bca8a76de2cbf5e6b70a8b2cfeadeffe53512da"
+        "url": "https://github.com/crowdsecurity/crowdsec-skill.git"
       },
       "homepage": "https://www.crowdsec.net"
     },
@@ -1154,8 +1085,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/CrowdStrike/foundry-skills.git",
-        "sha": "90082f829c6c2c4192b1459a01488863a1e82d1e"
+        "url": "https://github.com/CrowdStrike/foundry-skills.git"
       },
       "homepage": "https://github.com/CrowdStrike/foundry-skills"
     },
@@ -1168,8 +1098,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/CrowdStrike/fusion-skills.git",
-        "sha": "d4e2abf93b1f0900fcc67fe040e98d086fa1fb0c"
+        "url": "https://github.com/CrowdStrike/fusion-skills.git"
       },
       "homepage": "https://github.com/CrowdStrike/fusion-skills"
     },
@@ -1214,8 +1143,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/dash0hq/dash0-agent-plugin.git",
-        "sha": "72a84179e6c64871ad5b6fceb09e00f502de415a"
+        "url": "https://github.com/dash0hq/dash0-agent-plugin.git"
       },
       "homepage": "https://dash0.com/"
     },
@@ -1225,8 +1153,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/astronomer/agents.git",
-        "sha": "35b9610bb2710c37ca11326c4cbf7818b6725fec"
+        "url": "https://github.com/astronomer/agents.git"
       },
       "homepage": "https://github.com/astronomer/agents"
     },
@@ -1239,8 +1166,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/GoogleCloudPlatform/data-agent-kit-plugin.git",
-        "sha": "83c53b5f129cdeecabe149ff4ba82645d3e51745"
+        "url": "https://github.com/GoogleCloudPlatform/data-agent-kit-plugin.git"
       },
       "homepage": "https://cloud.google.com/products/data-agent-kit"
     },
@@ -1249,8 +1175,7 @@
       "description": "Data engineering plugin - warehouse exploration, pipeline authoring, Airflow integration",
       "source": {
         "source": "url",
-        "url": "https://github.com/astronomer/agents.git",
-        "sha": "35b9610bb2710c37ca11326c4cbf7818b6725fec"
+        "url": "https://github.com/astronomer/agents.git"
       },
       "homepage": "https://github.com/astronomer/agents"
     },
@@ -1262,8 +1187,7 @@
         "source": "git-subdir",
         "url": "https://github.com/awslabs/agent-plugins.git",
         "path": "plugins/databases-on-aws",
-        "ref": "main",
-        "sha": "fbefb3764e67558fe10ac834dd85db49734aa9b6"
+        "ref": "main"
       },
       "homepage": "https://github.com/awslabs/agent-plugins"
     },
@@ -1278,8 +1202,7 @@
         "source": "git-subdir",
         "url": "https://github.com/databricks/databricks-agent-skills.git",
         "path": "plugins/databricks/claude",
-        "ref": "main",
-        "sha": "c1964266c7aa6063d89036691d0594420ffa0129"
+        "ref": "main"
       },
       "homepage": "https://developers.databricks.com/"
     },
@@ -1292,8 +1215,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/datadog-labs/claude-code-plugin.git",
-        "sha": "a1603119c813f528b2d925a0ccadd73bf930550b"
+        "url": "https://github.com/datadog-labs/claude-code-plugin.git"
       },
       "homepage": "https://www.datadoghq.com/"
     },
@@ -1306,8 +1228,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/datahub-project/datahub-skills.git",
-        "sha": "a27f8e7bb514591a3ccecd7598e4056989c0db9b"
+        "url": "https://github.com/datahub-project/datahub-skills.git"
       },
       "homepage": "https://datahub.com"
     },
@@ -1320,8 +1241,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/dataproc.git",
-        "sha": "18534a9bfe0d03801643d5b7d28c0cec08bb7ba5"
+        "url": "https://github.com/gemini-cli-extensions/dataproc.git"
       },
       "homepage": "https://github.com/gemini-cli-extensions/dataproc"
     },
@@ -1334,8 +1254,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/datarobot-oss/datarobot-agent-skills.git",
-        "sha": "53a4dacc6b55f4fe3ab4840829ebf2d1ea1477dc"
+        "url": "https://github.com/datarobot-oss/datarobot-agent-skills.git"
       },
       "homepage": "https://datarobot.com"
     },
@@ -1347,8 +1266,7 @@
         "source": "git-subdir",
         "url": "https://github.com/microsoft/Dataverse-skills.git",
         "path": ".github/plugins/dataverse",
-        "ref": "main",
-        "sha": "669e71519886d4602753c34bff3db787d616d761"
+        "ref": "main"
       },
       "homepage": "https://github.com/microsoft/Dataverse-skills"
     },
@@ -1362,8 +1280,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/confident-ai/deepeval.git",
-        "sha": "da9b2c969f8a15e8aa4ef67c372157ce060cd63e"
+        "url": "https://github.com/confident-ai/deepeval.git"
       },
       "homepage": "https://github.com/confident-ai/deepeval"
     },
@@ -1375,8 +1292,7 @@
         "source": "git-subdir",
         "url": "https://github.com/awslabs/agent-plugins.git",
         "path": "plugins/deploy-on-aws",
-        "ref": "main",
-        "sha": "fbefb3764e67558fe10ac834dd85db49734aa9b6"
+        "ref": "main"
       },
       "homepage": "https://github.com/awslabs/agent-plugins"
     },
@@ -1391,8 +1307,7 @@
         "source": "git-subdir",
         "url": "https://github.com/wonderwhy-er/DesktopCommanderMCP.git",
         "path": "plugins/claude",
-        "ref": "main",
-        "sha": "75048278f4866f0d8bde26f6f9aa3b8d39dca870"
+        "ref": "main"
       },
       "homepage": "https://desktopcommander.app"
     },
@@ -1411,8 +1326,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/dominodatalab/domino-claude-plugin.git",
-        "sha": "7949e3ac470cf2f3b1c97a790c571032c844a5a3"
+        "url": "https://github.com/dominodatalab/domino-claude-plugin.git"
       },
       "homepage": "https://www.domino.ai"
     },
@@ -1427,8 +1341,7 @@
         "source": "git-subdir",
         "url": "https://github.com/dropbox/dropbox-ai-plugins.git",
         "path": "claude",
-        "ref": "main",
-        "sha": "078f0ca36df40f054829b58731a5f86a561d9668"
+        "ref": "main"
       },
       "homepage": "https://www.dropbox.com"
     },
@@ -1441,8 +1354,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/duckdb/duckdb-skills.git",
-        "sha": "7feda8e01e22bc0886c86123f3884947e36d8c69"
+        "url": "https://github.com/duckdb/duckdb-skills.git"
       },
       "homepage": "https://duckdb.org"
     },
@@ -1455,8 +1367,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/DuendeSoftware/duende-skills.git",
-        "sha": "fb32edc51982bf1c600e21ba91df32c903098a9c"
+        "url": "https://github.com/DuendeSoftware/duende-skills.git"
       },
       "homepage": "https://duendesoftware.com"
     },
@@ -1469,8 +1380,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/exa-labs/exa-mcp-server.git",
-        "sha": "15ffb50519e719dc791cdc750ce5ed1934c0a1ed"
+        "url": "https://github.com/exa-labs/exa-mcp-server.git"
       },
       "homepage": "https://exa.ai/docs/reference/exa-mcp"
     },
@@ -1493,8 +1403,7 @@
         "source": "git-subdir",
         "url": "https://github.com/expo/skills.git",
         "path": "plugins/expo",
-        "ref": "main",
-        "sha": "d4f484024fec15196bfd3c272e953e3f983972cf"
+        "ref": "main"
       },
       "homepage": "https://github.com/expo/skills/blob/main/plugins/expo/README.md"
     },
@@ -1509,8 +1418,7 @@
       "description": "Fastly development tools and platform skills",
       "source": {
         "source": "url",
-        "url": "https://github.com/fastly/fastly-agent-toolkit.git",
-        "sha": "6db70eaf54ba885d56091861224987d6cf06c429"
+        "url": "https://github.com/fastly/fastly-agent-toolkit.git"
       },
       "homepage": "https://github.com/fastly/fastly-agent-toolkit/blob/main/README.md"
     },
@@ -1530,8 +1438,7 @@
       "description": "Build high-quality datasets and computer vision models. Visualize datasets, analyze models, find duplicates, run inference, evaluate predictions, and develop custom plugins.",
       "source": {
         "source": "url",
-        "url": "https://github.com/voxel51/fiftyone-skills.git",
-        "sha": "8b87befcce6cfb86e73b4ccc1f692a0a2b6a4218"
+        "url": "https://github.com/voxel51/fiftyone-skills.git"
       },
       "homepage": "https://docs.voxel51.com/"
     },
@@ -1541,8 +1448,7 @@
       "category": "design",
       "source": {
         "source": "url",
-        "url": "https://github.com/figma/mcp-server-guide.git",
-        "sha": "43a06ff1738935ad5c3d9b0437b5373aaf45cdc3"
+        "url": "https://github.com/figma/mcp-server-guide.git"
       },
       "homepage": "https://github.com/figma/mcp-server-guide"
     },
@@ -1559,8 +1465,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/firecrawl/firecrawl-claude-plugin.git",
-        "sha": "3e1fb0c319d71b067906b8b602208dded3932cdb"
+        "url": "https://github.com/firecrawl/firecrawl-claude-plugin.git"
       },
       "homepage": "https://github.com/firecrawl/firecrawl-claude-plugin.git"
     },
@@ -1573,8 +1478,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/firestore-native.git",
-        "sha": "6e6a841c2173b1fa1f95a9743f589bdbaa275caf"
+        "url": "https://github.com/gemini-cli-extensions/firestore-native.git"
       },
       "homepage": "https://github.com/gemini-cli-extensions/firestore-native"
     },
@@ -1587,8 +1491,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/atlassian/forge-skills.git",
-        "sha": "4f04ae02879435f23808a4798da28f75d3ab74c3"
+        "url": "https://github.com/atlassian/forge-skills.git"
       },
       "homepage": "https://developer.atlassian.com/platform/forge/"
     },
@@ -1612,8 +1515,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/fullstorydev/fullstory-skills.git",
-        "sha": "ca872d97f5c35dc41ee2eecfc6e392a5895ac171"
+        "url": "https://github.com/fullstorydev/fullstory-skills.git"
       },
       "homepage": "https://www.fullstory.com"
     },
@@ -1627,8 +1529,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/GC-AI-Inc/gc-ai-claude-plugin.git",
-        "sha": "efda779972c7b7162e79234e164bc2f359a8a518"
+        "url": "https://github.com/GC-AI-Inc/gc-ai-claude-plugin.git"
       },
       "homepage": "https://docs.gc.ai/api-reference/mcp/overview"
     },
@@ -1648,8 +1549,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/gitkraken/claude-plugin.git",
-        "sha": "f7a53b2cd138c22eccb977b9d93494ea6d423d12"
+        "url": "https://github.com/gitkraken/claude-plugin.git"
       },
       "homepage": "https://www.gitkraken.com"
     },
@@ -1669,8 +1569,7 @@
       "category": "deployment",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/google-cloud-storage.git",
-        "sha": "c7e3eeefa14ac0492a024458061d662e8b04c891"
+        "url": "https://github.com/gemini-cli-extensions/google-cloud-storage.git"
       },
       "homepage": "https://cloud.google.com/storage"
     },
@@ -1703,8 +1602,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/GovTribe/claude-plugin.git",
-        "sha": "41cb943db7f96e33f0255f46c882742cb92cb909"
+        "url": "https://github.com/GovTribe/claude-plugin.git"
       },
       "homepage": "https://govtribe.com"
     },
@@ -1719,8 +1617,7 @@
         "source": "git-subdir",
         "url": "https://github.com/grafana/ai-marketplace.git",
         "path": "plugins/grafana-assistant",
-        "ref": "main",
-        "sha": "12be5634a492f73c189d466c5449d09b853ad7a4"
+        "ref": "main"
       },
       "homepage": "https://grafana.com"
     },
@@ -1735,8 +1632,7 @@
         "source": "git-subdir",
         "url": "https://github.com/grafana/ai-marketplace.git",
         "path": "plugins/grafana-cloud-mcp",
-        "ref": "main",
-        "sha": "6c28ba1961d502d82301cbd64d2322e6e960477c"
+        "ref": "main"
       },
       "homepage": "https://grafana.com"
     },
@@ -1751,8 +1647,7 @@
         "source": "git-subdir",
         "url": "https://github.com/grafana/ai-marketplace.git",
         "path": "plugins/grafana-mcp",
-        "ref": "main",
-        "sha": "6c28ba1961d502d82301cbd64d2322e6e960477c"
+        "ref": "main"
       },
       "homepage": "https://grafana.com"
     },
@@ -1768,8 +1663,7 @@
         "source": "git-subdir",
         "url": "https://github.com/greptileai/skills.git",
         "path": "plugins/greptile",
-        "ref": "greptile--v1.3.1",
-        "sha": "4a13eb124ab175d018869fe7cc4d203e374571dc"
+        "ref": "greptile--v1.3.1"
       },
       "homepage": "https://www.greptile.com/docs/mcp-v2/overview"
     },
@@ -1782,8 +1676,7 @@
       "category": "testing",
       "source": {
         "source": "url",
-        "url": "https://github.com/growthbook/skills.git",
-        "sha": "7a84f338fe217b20641cdc5c01b5b37f0b950527"
+        "url": "https://github.com/growthbook/skills.git"
       },
       "homepage": "https://growthbook.io"
     },
@@ -1798,8 +1691,7 @@
         "source": "git-subdir",
         "url": "https://github.com/honeycombio/agent-skill.git",
         "path": "honeycomb",
-        "ref": "main",
-        "sha": "6bb09279fc3fb69abf113228be939dbb929e34f1"
+        "ref": "main"
       },
       "homepage": "https://www.honeycomb.io"
     },
@@ -1824,8 +1716,7 @@
       "category": "deployment",
       "source": {
         "source": "url",
-        "url": "https://github.com/hostinger/claude-plugin.git",
-        "sha": "569880c60681a7068b3ca8ca84e2fe7ab6cfa7ff"
+        "url": "https://github.com/hostinger/claude-plugin.git"
       },
       "homepage": "https://www.hostinger.com"
     },
@@ -1835,8 +1726,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/huggingface/skills.git",
-        "sha": "c3ff942be3e07116b475253f0a8fc4f54682c1a8"
+        "url": "https://github.com/huggingface/skills.git"
       },
       "homepage": "https://github.com/huggingface/skills.git"
     },
@@ -1849,8 +1739,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/hunter-io/claude-plugin.git",
-        "sha": "44f0f5689d2d5cc2de2470550225a16447cb9a80"
+        "url": "https://github.com/hunter-io/claude-plugin.git"
       },
       "homepage": "https://hunter.io"
     },
@@ -1863,8 +1752,7 @@
       "category": "design",
       "source": {
         "source": "url",
-        "url": "https://github.com/heygen-com/hyperframes.git",
-        "sha": "8d2b6e7bdc1c2c26d1abf64ef075c00a1bb230a2"
+        "url": "https://github.com/heygen-com/hyperframes.git"
       },
       "homepage": "https://hyperframes.heygen.com"
     },
@@ -1880,8 +1768,7 @@
         "source": "git-subdir",
         "url": "https://github.com/taosdata/agent-skills.git",
         "path": "plugins/idmp-plugin",
-        "ref": "main",
-        "sha": "bf5197716bacc38908cf8025e594d15be9e00b8c"
+        "ref": "main"
       },
       "homepage": "https://github.com/taosdata/agent-skills"
     },
@@ -1902,8 +1789,7 @@
         "source": "git-subdir",
         "url": "https://github.com/incident-io/skills.git",
         "path": "plugins/incident-io",
-        "ref": "main",
-        "sha": "00f7d1dc80892deb1656f1cf577dd073a4a2de10"
+        "ref": "main"
       },
       "homepage": "https://incident.io"
     },
@@ -1918,8 +1804,7 @@
         "source": "git-subdir",
         "url": "https://github.com/forcedotcom/informatica-claude-plugins.git",
         "path": "informatica-for-claude-platform",
-        "ref": "main",
-        "sha": "554d02e0f7f2adafeaeeedbde04435b7bd310a47"
+        "ref": "main"
       },
       "homepage": "https://github.com/forcedotcom/informatica-claude-plugins/tree/main/informatica-for-claude-platform"
     },
@@ -1929,8 +1814,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/intercom/claude-plugin-external.git",
-        "sha": "62773a7d4b8aac31545d6888fe6479be3bc53804"
+        "url": "https://github.com/intercom/claude-plugin-external.git"
       },
       "homepage": "https://github.com/intercom/claude-plugin-external"
     },
@@ -1943,8 +1827,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/intuit/quickbooks-claude-plugin.git",
-        "sha": "c8daa17a64d4d0fdeabdf0516524f72549b6ad19"
+        "url": "https://github.com/intuit/quickbooks-claude-plugin.git"
       },
       "homepage": "https://github.com/intuit/quickbooks-claude-plugin"
     },
@@ -1979,8 +1862,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/jfrog/claude-plugin.git",
-        "sha": "9b1f8f6c883522a87502e5155abd593a8befe3c5"
+        "url": "https://github.com/jfrog/claude-plugin.git"
       },
       "homepage": "https://jfrog.com"
     },
@@ -1993,8 +1875,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/knowledge-catalog.git",
-        "sha": "630397520359ca4594d9133c147c6e25f8b52125"
+        "url": "https://github.com/gemini-cli-extensions/knowledge-catalog.git"
       },
       "homepage": "https://github.com/gemini-cli-extensions/knowledge-catalog"
     },
@@ -2032,8 +1913,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/langfuse/claude-observability-plugin.git",
-        "sha": "b5211009698fdfe79c6bbe90d6901ad255ea65d3"
+        "url": "https://github.com/langfuse/claude-observability-plugin.git"
       },
       "homepage": "https://langfuse.com/integrations/other/claude-code"
     },
@@ -2053,8 +1933,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/Leadfeeder/leadfeeder-mcp-plugin.git",
-        "sha": "cddf27f0771393b01a9a91335b8972e44f48cf45"
+        "url": "https://github.com/Leadfeeder/leadfeeder-mcp-plugin.git"
       },
       "homepage": "https://www.leadfeeder.com"
     },
@@ -2069,8 +1948,7 @@
         "source": "git-subdir",
         "url": "https://github.com/coursera/skills.git",
         "path": "skills",
-        "ref": "main",
-        "sha": "ac28fd6ebf8584e3ee196159bd6d4514fa07de0f"
+        "ref": "main"
       },
       "strict": false,
       "skills": [
@@ -2097,8 +1975,7 @@
         "source": "git-subdir",
         "url": "https://github.com/legalzoom/claude-plugins.git",
         "path": "plugins/legalzoom",
-        "ref": "main",
-        "sha": "f9fd8a0ca6e1421bc1aacb113a109663a7a6f6d8"
+        "ref": "main"
       },
       "homepage": "https://www.legalzoom.com/"
     },
@@ -2120,8 +1997,7 @@
         "source": "git-subdir",
         "url": "https://github.com/linq-lab/linq-alpha-plugin.git",
         "path": "plugins/linq-alpha",
-        "ref": "main",
-        "sha": "bfb594b7ccca28dfdcbdb0a64673dfe2e819fd87"
+        "ref": "main"
       },
       "homepage": "https://www.linqalpha.com"
     },
@@ -2136,8 +2012,7 @@
         "source": "git-subdir",
         "url": "https://github.com/Shopify/liquid-skills.git",
         "path": "plugins/liquid-lsp",
-        "ref": "main",
-        "sha": "ae3e4cc3f454923e388bbd841fd931f0c7bf5be4"
+        "ref": "main"
       },
       "homepage": "https://github.com/Shopify/liquid-skills/tree/main/plugins/liquid-lsp"
     },
@@ -2152,8 +2027,7 @@
         "source": "git-subdir",
         "url": "https://github.com/Shopify/liquid-skills.git",
         "path": "plugins/liquid-skills",
-        "ref": "main",
-        "sha": "ae3e4cc3f454923e388bbd841fd931f0c7bf5be4"
+        "ref": "main"
       },
       "homepage": "https://github.com/Shopify/liquid-skills/tree/main/plugins/liquid-skills"
     },
@@ -2168,8 +2042,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pydantic/skills.git",
         "path": "plugins/logfire",
-        "ref": "main",
-        "sha": "238d97102650c1caa51f35027aee13c469c59542"
+        "ref": "main"
       },
       "homepage": "https://github.com/pydantic/skills/tree/main/plugins/logfire"
     },
@@ -2184,8 +2057,7 @@
         "source": "git-subdir",
         "url": "https://github.com/LogRocket/logrocket-claude-plugin.git",
         "path": "plugins/logrocket",
-        "ref": "main",
-        "sha": "2e44dbb47faf9bb54e3405a8ae2714e7c5ce9791"
+        "ref": "main"
       },
       "homepage": "https://logrocket.com"
     },
@@ -2198,8 +2070,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/looker.git",
-        "sha": "13ed738a97a13efae7a408439dea3d43cff6f224"
+        "url": "https://github.com/gemini-cli-extensions/looker.git"
       },
       "homepage": "https://github.com/gemini-cli-extensions/looker"
     },
@@ -2212,8 +2083,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/lovablelabs/mcp.git",
-        "sha": "0336e6db8026b0f02cb89d1451cc48ea3f469791"
+        "url": "https://github.com/lovablelabs/mcp.git"
       },
       "homepage": "https://lovable.dev"
     },
@@ -2246,8 +2116,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/ory/lumen.git",
-        "sha": "f60f9ecee41723b42f3758e9a9409141881ac7d5"
+        "url": "https://github.com/ory/lumen.git"
       },
       "homepage": "https://www.ory.sh"
     },
@@ -2260,8 +2129,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/lusha-oss/lusha-mcp-plugin.git",
-        "sha": "4bcf5c743d5799d7c02727dd991585208f7a47b1"
+        "url": "https://github.com/lusha-oss/lusha-mcp-plugin.git"
       },
       "homepage": "https://www.lusha.com"
     },
@@ -2274,8 +2142,7 @@
       "category": "location",
       "source": {
         "source": "url",
-        "url": "https://github.com/mapbox/mapbox-agent-skills.git",
-        "sha": "f71cd72b8d8937b06db440538bd65559eb792c49"
+        "url": "https://github.com/mapbox/mapbox-agent-skills.git"
       },
       "homepage": "https://www.mapbox.com"
     },
@@ -2310,8 +2177,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/mattpocock/skills.git",
-        "sha": "49dd158d1076134a641b33efb035946536778336"
+        "url": "https://github.com/mattpocock/skills.git"
       },
       "homepage": "https://github.com/mattpocock/skills"
     },
@@ -2326,8 +2192,7 @@
         "source": "git-subdir",
         "url": "https://github.com/modelcontextprotocol/ext-apps.git",
         "path": "plugins/mcp-apps",
-        "ref": "main",
-        "sha": "6d9bdc7babf275b759225aa722cbf5510c4c6021"
+        "ref": "main"
       },
       "homepage": "https://modelcontextprotocol.io"
     },
@@ -2364,8 +2229,7 @@
         "source": "git-subdir",
         "url": "https://github.com/mercadopago/mercadopago-claude-marketplace.git",
         "path": "plugins/mercadopago",
-        "ref": "main",
-        "sha": "755d33740af23351b4ca7043c51077ce67ebf4d1"
+        "ref": "main"
       },
       "homepage": "https://github.com/mercadopago/mercadopago-claude-marketplace/tree/main/plugins/mercadopago"
     },
@@ -2378,8 +2242,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/mergifyio/mergify-cli.git",
-        "sha": "6307ed10e8628c6fefe408e398ea48af16c94cfd"
+        "url": "https://github.com/mergifyio/mergify-cli.git"
       },
       "homepage": "https://mergify.com"
     },
@@ -2389,8 +2252,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/MicrosoftDocs/mcp.git",
-        "sha": "f0a9478a954c9b3a7c6525a5183466902ca60731"
+        "url": "https://github.com/MicrosoftDocs/mcp.git"
       },
       "homepage": "https://github.com/microsoftdocs/mcp"
     },
@@ -2405,8 +2267,7 @@
         "source": "git-subdir",
         "url": "https://github.com/awslabs/startups.git",
         "path": "migrate/plugins/migration-to-aws",
-        "ref": "main",
-        "sha": "ec681ba5d49b039dbf1ef9d87d3304205b824f3d"
+        "ref": "main"
       },
       "homepage": "https://github.com/awslabs/startups"
     },
@@ -2416,8 +2277,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/mintlify/mintlify-claude-plugin.git",
-        "sha": "c1c1700d405dc375c2d90a1d4f8b283e6422b7ec"
+        "url": "https://github.com/mintlify/mintlify-claude-plugin.git"
       },
       "homepage": "https://www.mintlify.com/"
     },
@@ -2432,8 +2292,7 @@
         "source": "git-subdir",
         "url": "https://github.com/miroapp/miro-ai.git",
         "path": "claude-plugins/miro",
-        "ref": "main",
-        "sha": "b6408e1bdfe0c842f209d40b52e92caf118a4d39"
+        "ref": "main"
       },
       "homepage": "https://miro.com"
     },
@@ -2446,8 +2305,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/GoogleChrome/modern-web-guidance.git",
-        "sha": "9eb7c2884b645e85d6da1731fcaa96f5146f01a6"
+        "url": "https://github.com/GoogleChrome/modern-web-guidance.git"
       },
       "homepage": "https://goo.gle/modern-web-guidance"
     },
@@ -2460,8 +2318,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/mlflow/skills.git",
-        "sha": "51a42ea2b07fadb45fb34c7cecf0c87edbe05686"
+        "url": "https://github.com/mlflow/skills.git"
       },
       "homepage": "https://mlflow.org/"
     },
@@ -2476,8 +2333,7 @@
         "source": "git-subdir",
         "url": "https://github.com/mondaycom/mcp.git",
         "path": "plugins/monday-crm",
-        "ref": "master",
-        "sha": "1261f96cd447d814107ef3496341502c9486d53d"
+        "ref": "master"
       },
       "homepage": "https://monday.com"
     },
@@ -2489,8 +2345,7 @@
         "source": "git-subdir",
         "url": "https://github.com/mongodb/agent-skills.git",
         "path": "plugins/mongodb",
-        "ref": "main",
-        "sha": "c370a63b27075008a92134686b24af3817edeb00"
+        "ref": "main"
       },
       "homepage": "https://www.mongodb.com/docs/mcp-server/overview/"
     },
@@ -2505,8 +2360,7 @@
         "source": "git-subdir",
         "url": "https://github.com/mongodb/agent-skills.git",
         "path": "plugins/mongodb-atlas",
-        "ref": "main",
-        "sha": "c370a63b27075008a92134686b24af3817edeb00"
+        "ref": "main"
       },
       "homepage": "https://www.mongodb.com/docs/mcp-server/get-started/"
     },
@@ -2518,8 +2372,7 @@
         "source": "git-subdir",
         "url": "https://github.com/neondatabase/agent-skills.git",
         "path": "plugins/neon-postgres",
-        "ref": "main",
-        "sha": "a41ede6bd5f3d90b7dfd963283675d386558bee7"
+        "ref": "main"
       },
       "homepage": "https://github.com/neondatabase/agent-skills/tree/main/plugins/neon-postgres"
     },
@@ -2529,8 +2382,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/netlify/context-and-tools.git",
-        "sha": "dc9ebf1b994420a4791e9d5d7cd68f62e07a0a41"
+        "url": "https://github.com/netlify/context-and-tools.git"
       },
       "homepage": "https://github.com/netlify/context-and-tools"
     },
@@ -2545,8 +2397,7 @@
         "source": "git-subdir",
         "url": "https://github.com/oracle/netsuite-suitecloud-sdk.git",
         "path": "anthropic/netsuite-ai-companion",
-        "ref": "ai-plugins-dist",
-        "sha": "23793a10a9bb557c684c5cb8a97f926eb3463f12"
+        "ref": "ai-plugins-dist"
       },
       "homepage": "https://github.com/oracle/netsuite-suitecloud-sdk/tree/ai-plugins-dist/anthropic/netsuite-ai-companion"
     },
@@ -2561,8 +2412,7 @@
         "source": "git-subdir",
         "url": "https://github.com/oracle/netsuite-suitecloud-sdk.git",
         "path": "anthropic/netsuite-finance-analyst",
-        "ref": "ai-plugins-dist",
-        "sha": "23793a10a9bb557c684c5cb8a97f926eb3463f12"
+        "ref": "ai-plugins-dist"
       },
       "homepage": "https://github.com/oracle/netsuite-suitecloud-sdk/tree/ai-plugins-dist/anthropic/netsuite-finance-analyst"
     },
@@ -2577,8 +2427,7 @@
         "source": "git-subdir",
         "url": "https://github.com/oracle/netsuite-suitecloud-sdk.git",
         "path": "anthropic/netsuite-suitecloud",
-        "ref": "ai-plugins-dist",
-        "sha": "23793a10a9bb557c684c5cb8a97f926eb3463f12"
+        "ref": "ai-plugins-dist"
       },
       "homepage": "https://github.com/oracle/netsuite-suitecloud-sdk/tree/ai-plugins-dist/anthropic/netsuite-suitecloud"
     },
@@ -2592,8 +2441,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/newrelic/claude-code-plugin.git",
-        "sha": "f8e5f8b62139072a22153ec92de1c0cc1af2f56a"
+        "url": "https://github.com/newrelic/claude-code-plugin.git"
       },
       "homepage": "https://newrelic.com"
     },
@@ -2602,8 +2450,7 @@
       "description": "Skills for working with NightVision, a DAST and API Discovery platform that finds exploitable vulnerabilities in web applications and REST APIs",
       "source": {
         "source": "url",
-        "url": "https://github.com/nvsecurity/nightvision-skills.git",
-        "sha": "957db6bb934839275c0f643042101bbb675ddbf7"
+        "url": "https://github.com/nvsecurity/nightvision-skills.git"
       },
       "homepage": "https://github.com/nvsecurity/nightvision-skills"
     },
@@ -2612,8 +2459,7 @@
       "description": "Nimble web data toolkit — search, extract, map, crawl the web and work with structured data agents",
       "source": {
         "source": "url",
-        "url": "https://github.com/Nimbleway/agent-skills.git",
-        "sha": "fdb077c7220ae19bddfc2a35cf6eb70cbf4577ef"
+        "url": "https://github.com/Nimbleway/agent-skills.git"
       },
       "homepage": "https://docs.nimbleway.com/integrations/agent-skills/plugin-installation"
     },
@@ -2628,8 +2474,7 @@
         "source": "git-subdir",
         "url": "https://github.com/Noibu/ai-plugin.git",
         "path": "src",
-        "ref": "main",
-        "sha": "9fa2eddc3a86937b7956dedfaab32fac6cabf868"
+        "ref": "main"
       },
       "homepage": "https://help.noibu.com/articles/3918362002-overview-of-the-noibu-plugin-for-claude"
     },
@@ -2639,8 +2484,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/makenotion/claude-code-notion-plugin.git",
-        "sha": "9847f2aa1a15f25df35ed1fb7b4557dbb60cd651"
+        "url": "https://github.com/makenotion/claude-code-notion-plugin.git"
       },
       "homepage": "https://github.com/makenotion/claude-code-notion-plugin"
     },
@@ -2655,8 +2499,7 @@
         "source": "git-subdir",
         "url": "https://github.com/NVIDIA/skills.git",
         "path": "plugins/nvidia-skills",
-        "ref": "main",
-        "sha": "029363a2023c0b24b1a75ddbeac11cd286d74afb"
+        "ref": "main"
       },
       "homepage": "https://build.nvidia.com/skills/"
     },
@@ -2671,8 +2514,7 @@
         "source": "git-subdir",
         "url": "https://github.com/oracle-samples/oracle-aidp-samples.git",
         "path": "ai/claude-code-plugins/oracle-ai-data-platform-workbench-databricks-migrator",
-        "ref": "main",
-        "sha": "a7225cbdd935ad47ed9a17ee8f1533e324f42623"
+        "ref": "main"
       },
       "homepage": "https://docs.oracle.com/en/cloud/paas/ai-data-platform/index.html"
     },
@@ -2687,8 +2529,7 @@
         "source": "git-subdir",
         "url": "https://github.com/oracle-samples/oracle-aidp-samples.git",
         "path": "ai/claude-code-plugins/oracle-ai-data-platform-workbench-engineer-agent",
-        "ref": "main",
-        "sha": "a7225cbdd935ad47ed9a17ee8f1533e324f42623"
+        "ref": "main"
       },
       "homepage": "https://docs.oracle.com/en/cloud/paas/ai-data-platform/index.html"
     },
@@ -2703,8 +2544,7 @@
         "source": "git-subdir",
         "url": "https://github.com/oracle-samples/oracle-aidp-samples.git",
         "path": "ai/claude-code-plugins/oracle-ai-data-platform-workbench-spark-connectors",
-        "ref": "main",
-        "sha": "a7225cbdd935ad47ed9a17ee8f1533e324f42623"
+        "ref": "main"
       },
       "homepage": "https://docs.oracle.com/en/cloud/paas/ai-data-platform/index.html"
     },
@@ -2717,8 +2557,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/oracledb.git",
-        "sha": "8d24bdc3185c1bc8e0d81bb9fb2618e6e124c060"
+        "url": "https://github.com/gemini-cli-extensions/oracledb.git"
       },
       "homepage": "https://github.com/gemini-cli-extensions/oracledb"
     },
@@ -2733,8 +2572,7 @@
         "source": "git-subdir",
         "url": "https://github.com/growthxai/output.git",
         "path": "coding_assistants/claude/plugins/outputai",
-        "ref": "main",
-        "sha": "2032ff617a62840ae786f0721ebb2941c5e2bd00"
+        "ref": "main"
       },
       "homepage": "https://output.ai"
     },
@@ -2744,8 +2582,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/PagerDuty/claude-code-plugins.git",
-        "sha": "761cba75bd50fd561405c3b173ecf36084432089"
+        "url": "https://github.com/PagerDuty/claude-code-plugins.git"
       },
       "homepage": "https://github.com/PagerDuty/claude-code-plugins"
     },
@@ -2758,8 +2595,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/paypal/AI-Toolkit.git",
-        "sha": "5dce83d8243f87eb37ac7cbd6711bc090fe042f8"
+        "url": "https://github.com/paypal/AI-Toolkit.git"
       },
       "homepage": "https://developer.paypal.com/"
     },
@@ -2774,8 +2610,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pendo-io/claude-pendo-plugin.git",
         "path": "plugins/pendo-analytics",
-        "ref": "main",
-        "sha": "a0f85260c61b93c4511f59545612323a41c3f845"
+        "ref": "main"
       },
       "homepage": "https://github.com/pendo-io/claude-pendo-plugin/tree/main/plugins/pendo-analytics"
     },
@@ -2790,8 +2625,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pendo-io/claude-pendo-plugin.git",
         "path": "plugins/pendo-guides",
-        "ref": "main",
-        "sha": "340d503c23eed487be83693aa4c1837df4a7dcd4"
+        "ref": "main"
       },
       "homepage": "https://github.com/pendo-io/claude-pendo-plugin/tree/main/plugins/pendo-guides"
     },
@@ -2806,8 +2640,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pendo-io/claude-pendo-plugin.git",
         "path": "plugins/pendo-orchestrate",
-        "ref": "main",
-        "sha": "a0f85260c61b93c4511f59545612323a41c3f845"
+        "ref": "main"
       },
       "homepage": "https://github.com/pendo-io/claude-pendo-plugin/tree/main/plugins/pendo-orchestrate"
     },
@@ -2843,8 +2676,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/gopigment/ai-plugins.git",
-        "sha": "8a2c2d734f945c8450521c55dafd7f83f033fe53"
+        "url": "https://github.com/gopigment/ai-plugins.git"
       },
       "homepage": "https://www.pigment.com"
     },
@@ -2854,8 +2686,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/pinecone-io/pinecone-claude-code-plugin.git",
-        "sha": "c383d38b5cc3c5ec219f2e68026e47ffbf46524a"
+        "url": "https://github.com/pinecone-io/pinecone-claude-code-plugin.git"
       },
       "homepage": "https://github.com/pinecone-io/pinecone-claude-code-plugin"
     },
@@ -2868,8 +2699,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/pixeltable/pixeltable-skill.git",
-        "sha": "c471dbb262b6bc135e903fefd36c6f354101c6b8"
+        "url": "https://github.com/pixeltable/pixeltable-skill.git"
       },
       "homepage": "https://docs.pixeltable.com"
     },
@@ -2879,8 +2709,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/planetscale/claude-plugin.git",
-        "sha": "95c80f9f391be9b1b6172bf82d4191e1ec11b637"
+        "url": "https://github.com/planetscale/claude-plugin.git"
       },
       "homepage": "https://planetscale.com/"
     },
@@ -2919,8 +2748,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/PostHog/ai-plugin.git",
-        "sha": "e0fbf5e742fb4242c4ea509b395b2e343642f0b7"
+        "url": "https://github.com/PostHog/ai-plugin.git"
       },
       "homepage": "https://posthog.com/docs/model-context-protocol"
     },
@@ -2929,8 +2757,7 @@
       "description": "Social media automation CLI for scheduling posts, managing integrations, uploading media, and tracking analytics across 28+ platforms including X, LinkedIn, Reddit, YouTube, TikTok, Instagram, and more",
       "source": {
         "source": "url",
-        "url": "https://github.com/gitroomhq/postiz-agent.git",
-        "sha": "86e02524377cc60a6cd6ef67fd10a3caeade8d2c"
+        "url": "https://github.com/gitroomhq/postiz-agent.git"
       },
       "homepage": "https://postiz.com/agent"
     },
@@ -2940,8 +2767,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/postmanlabs/postman-plugin.git",
-        "sha": "d1f1cb9d0fba1c7442469fa68e14846ec966daf0"
+        "url": "https://github.com/postmanlabs/postman-plugin.git"
       },
       "homepage": "https://github.com/postmanlabs/postman-plugin"
     },
@@ -2967,8 +2793,7 @@
         "source": "git-subdir",
         "url": "https://github.com/preset-io/agent-skills.git",
         "path": "plugins/preset-cli-skills",
-        "ref": "master",
-        "sha": "838f0a408dc1a50adc94175b387550c81371554e"
+        "ref": "master"
       },
       "homepage": "https://www.preset.io"
     },
@@ -2977,8 +2802,7 @@
       "description": "Prisma MCP integration for Postgres database management, schema migrations, SQL queries, and connection string management. Provision Prisma Postgres databases, run migrations, and interact with your data directly.",
       "source": {
         "source": "url",
-        "url": "https://github.com/prisma/claude-plugin.git",
-        "sha": "82edd74d81892bcccf7294cbbf76752d76391da5"
+        "url": "https://github.com/prisma/claude-plugin.git"
       },
       "homepage": "https://prisma.io"
     },
@@ -3001,8 +2825,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pydantic/skills.git",
         "path": "plugins/ai",
-        "ref": "main",
-        "sha": "238d97102650c1caa51f35027aee13c469c59542"
+        "ref": "main"
       },
       "homepage": "https://github.com/pydantic/skills/tree/main/plugins/ai"
     },
@@ -3039,8 +2862,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/qdrant/skills.git",
-        "sha": "d2127f6e1b9c6611fff10fe939c6fb17761aaec2"
+        "url": "https://github.com/qdrant/skills.git"
       },
       "homepage": "https://skills.qdrant.tech"
     },
@@ -3057,8 +2879,7 @@
         "source": "git-subdir",
         "url": "https://github.com/qodo-ai/qodo-skills.git",
         "path": "packages/qodo",
-        "ref": "main",
-        "sha": "588e413a73b466ec4fe9cec79a34051d13f06ab3"
+        "ref": "main"
       },
       "homepage": "https://github.com/qodo-ai/qodo-skills.git"
     },
@@ -3075,8 +2896,7 @@
         "source": "git-subdir",
         "url": "https://github.com/qodo-ai/qodo-skills.git",
         "path": "packages/qodo-standards",
-        "ref": "main",
-        "sha": "b8c21854199c538b1c35c981c12a93bab4839ef2"
+        "ref": "main"
       },
       "homepage": "https://github.com/qodo-ai/qodo-skills.git"
     },
@@ -3089,8 +2909,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/TheQtCompanyRnD/agent-skills.git",
-        "sha": "a784c48445e34f126760f17ba0600a25f2d19968"
+        "url": "https://github.com/TheQtCompanyRnD/agent-skills.git"
       },
       "homepage": "https://www.qt.io/"
     },
@@ -3103,8 +2922,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/quarkusio/quarkus-agent-mcp.git",
-        "sha": "73cef3b2564d8debf787c3c05bee28b8539ae657"
+        "url": "https://github.com/quarkusio/quarkus-agent-mcp.git"
       },
       "homepage": "https://quarkus.io"
     },
@@ -3116,8 +2934,7 @@
         "source": "git-subdir",
         "url": "https://github.com/railwayapp/railway-skills.git",
         "path": "plugins/railway",
-        "ref": "main",
-        "sha": "a100f93e482c5153774fed74d0b3fb8f8ca63342"
+        "ref": "main"
       },
       "homepage": "https://docs.railway.com/ai/claude-code-plugin"
     },
@@ -3139,8 +2956,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/RevenueCat/rc-claude-code-plugin.git",
-        "path": "revenuecat",
-        "sha": "ccfc038185ec457b2ac9077f3bbf1ba947a44dbb"
+        "path": "revenuecat"
       },
       "homepage": "https://www.revenuecat.com"
     },
@@ -3166,8 +2982,7 @@
         "source": "git-subdir",
         "url": "https://github.com/redis/agent-skills.git",
         "path": "plugins/redis-development",
-        "ref": "main",
-        "sha": "a84871d065f398fed55e1633f66b66f731eb4e2b"
+        "ref": "main"
       },
       "homepage": "https://redis.io"
     },
@@ -3176,8 +2991,7 @@
       "description": "Continuous memory for Claude Code. Extracts, summarizes, and compresses conversations into tiered daily logs. Claude remembers what you did yesterday.",
       "source": {
         "source": "url",
-        "url": "https://github.com/Digital-Process-Tools/claude-remember.git",
-        "sha": "ccd45061ee4b0dcf0a8245ca1d344ab61d4e110b"
+        "url": "https://github.com/Digital-Process-Tools/claude-remember.git"
       },
       "homepage": "https://github.com/Digital-Process-Tools/claude-remember"
     },
@@ -3190,8 +3004,7 @@
       "category": "deployment",
       "source": {
         "source": "url",
-        "url": "https://github.com/render-oss/render-plugin-claude-code.git",
-        "sha": "d7ecf826c5971eb7dfdb5aed79fa838a8d67ff46"
+        "url": "https://github.com/render-oss/render-plugin-claude-code.git"
       },
       "homepage": "https://render.com"
     },
@@ -3204,8 +3017,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/resend/resend-skills.git",
-        "sha": "fd14937dba5a99de5dba902808f70fa575513cc5"
+        "url": "https://github.com/resend/resend-skills.git"
       },
       "homepage": "https://resend.com"
     },
@@ -3216,8 +3028,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/RevenueCat/rc-claude-code-plugin.git",
-        "path": "revenuecat",
-        "sha": "ccfc038185ec457b2ac9077f3bbf1ba947a44dbb"
+        "path": "revenuecat"
       },
       "homepage": "https://www.revenuecat.com"
     },
@@ -3230,8 +3041,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/rilldata/agent-skills.git",
-        "sha": "adfce5762be435c026f4731f72e388520cb133cc"
+        "url": "https://github.com/rilldata/agent-skills.git"
       },
       "homepage": "https://docs.rilldata.com/developers/build/ai-configuration"
     },
@@ -3244,8 +3054,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/Rootly-AI-Labs/rootly-claude-plugin.git",
-        "sha": "65832aa6ff7a7b39c6bd64899a7a64646e3948ed"
+        "url": "https://github.com/Rootly-AI-Labs/rootly-claude-plugin.git"
       },
       "homepage": "https://rootly.com"
     },
@@ -3285,8 +3094,7 @@
         "source": "git-subdir",
         "url": "https://github.com/runwayml/skills.git",
         "path": "claude",
-        "ref": "main",
-        "sha": "6e98d3f3540705331acd748d75427f4bd7c90ce1"
+        "ref": "main"
       },
       "homepage": "https://runwayml.com"
     },
@@ -3318,8 +3126,7 @@
         "source": "git-subdir",
         "url": "https://github.com/awslabs/agent-plugins.git",
         "path": "plugins/sagemaker-ai",
-        "ref": "main",
-        "sha": "097fe8ad56d8a1d5e2c81d7880adf145553cf244"
+        "ref": "main"
       },
       "homepage": "https://github.com/awslabs/agent-plugins"
     },
@@ -3334,8 +3141,7 @@
         "source": "git-subdir",
         "url": "https://github.com/forcedotcom/sf-skills.git",
         "path": "plugins/builder/salesforce-development",
-        "ref": "main",
-        "sha": "d3088edf8776a3c23f55aadead587eb3903be2d3"
+        "ref": "main"
       },
       "homepage": "https://github.com/forcedotcom/sf-skills/tree/main/plugins/builder/salesforce-development"
     },
@@ -3348,8 +3154,7 @@
       },
       "source": {
         "source": "url",
-        "url": "https://github.com/sanity-io/agent-toolkit.git",
-        "sha": "88d6cdfa7cb06c99edd5f376efa4dac21ae3f877"
+        "url": "https://github.com/sanity-io/agent-toolkit.git"
       },
       "homepage": "https://www.sanity.io"
     },
@@ -3364,8 +3169,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/cap-js/mcp-server.git",
-        "sha": "52ca3304342db99c27a3f2a0cd765af42980b955"
+        "url": "https://github.com/cap-js/mcp-server.git"
       },
       "homepage": "https://cap.cloud.sap/"
     },
@@ -3382,8 +3186,7 @@
         "source": "git-subdir",
         "url": "https://github.com/SAP/open-ux-tools.git",
         "path": "plugins-coding-agents/fiori",
-        "ref": "main",
-        "sha": "08afc41ddb24c1be3142c4fe609971c7f3501ca1"
+        "ref": "main"
       },
       "homepage": "https://github.com/SAP/open-ux-tools/tree/main/plugins-coding-agents/fiori"
     },
@@ -3398,8 +3201,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/SAP-samples/hana-cli-claude-plugin.git",
-        "sha": "abadd0aba32792b6378ed784e9f6d3e5b25dfc2a"
+        "url": "https://github.com/SAP-samples/hana-cli-claude-plugin.git"
       },
       "homepage": "https://github.com/SAP-samples/hana-cli-claude-plugin"
     },
@@ -3414,8 +3216,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/SAP/mdk-mcp-server.git",
-        "sha": "ce65cbf22089787599370938f43ca4b9f4567027"
+        "url": "https://github.com/SAP/mdk-mcp-server.git"
       },
       "homepage": "https://help.sap.com/docs/MDK"
     },
@@ -3430,8 +3231,7 @@
         "source": "git-subdir",
         "url": "https://github.com/spotify/save-to-spotify.git",
         "path": "plugin",
-        "ref": "main",
-        "sha": "9d05c8cd8c8559552f84e27fe30f46b7693ce69a"
+        "ref": "main"
       },
       "homepage": "https://github.com/spotify/save-to-spotify"
     },
@@ -3445,8 +3245,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/Scandit/skills.git",
-        "sha": "2f0731a090eb9c23a64b6dcd9559cf113df3313f"
+        "url": "https://github.com/Scandit/skills.git"
       },
       "homepage": "https://www.scandit.com"
     },
@@ -3469,8 +3268,7 @@
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/semgrep/mcp-marketplace.git",
-        "path": "plugin",
-        "sha": "b58f407c6ac0f5fe47dee8301602f2e290a8ecfb"
+        "path": "plugin"
       },
       "homepage": "https://github.com/semgrep/mcp-marketplace.git"
     },
@@ -3480,8 +3278,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/getsentry/plugin-claude.git",
-        "sha": "73e53541d7af21672e27428c7067f4264b8a3d65"
+        "url": "https://github.com/getsentry/plugin-claude.git"
       },
       "homepage": "https://github.com/getsentry/plugin-claude"
     },
@@ -3496,8 +3293,7 @@
         "source": "git-subdir",
         "url": "https://github.com/getsentry/cli.git",
         "path": "packages/cli/plugins/sentry-cli",
-        "ref": "main",
-        "sha": "3567c3c937b5cc06667d5b023bda0b2d3f472c54"
+        "ref": "main"
       },
       "homepage": "https://sentry.io"
     },
@@ -3522,8 +3318,7 @@
         "source": "git-subdir",
         "url": "https://github.com/ServiceNow/sdk.git",
         "path": "providers/claude/plugin",
-        "ref": "master",
-        "sha": "6f01c0e26cbe597b8a129de0bd2706ec1c0e327c"
+        "ref": "master"
       },
       "homepage": "https://servicenow.github.io/sdk/"
     },
@@ -3549,8 +3344,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pendo-io/claude-pendo-plugin.git",
         "path": "plugins/setup-agent-analytics",
-        "ref": "main",
-        "sha": "340d503c23eed487be83693aa4c1837df4a7dcd4"
+        "ref": "main"
       },
       "homepage": "https://github.com/pendo-io/claude-pendo-plugin/tree/main/plugins/setup-agent-analytics"
     },
@@ -3565,8 +3359,7 @@
         "source": "git-subdir",
         "url": "https://github.com/pendo-io/claude-pendo-plugin.git",
         "path": "plugins/setup-mcp-agent-analytics",
-        "ref": "main",
-        "sha": "a0f85260c61b93c4511f59545612323a41c3f845"
+        "ref": "main"
       },
       "homepage": "https://github.com/pendo-io/claude-pendo-plugin/tree/main/plugins/setup-mcp-agent-analytics"
     },
@@ -3581,8 +3374,7 @@
         "source": "git-subdir",
         "url": "https://github.com/goshippo/ai.git",
         "path": "providers/claude/plugin",
-        "ref": "main",
-        "sha": "cf8e96532f243883ff84f6d4035e72884b46d132"
+        "ref": "main"
       },
       "homepage": "https://docs.goshippo.com"
     },
@@ -3595,8 +3387,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/Shopify/Shopify-AI-Toolkit.git",
-        "sha": "3c32168c6e4cb73f0b46243c82586176ca58bb48"
+        "url": "https://github.com/Shopify/Shopify-AI-Toolkit.git"
       },
       "homepage": "https://shopify.dev"
     },
@@ -3617,8 +3408,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/slackapi/slack-mcp-plugin.git",
-        "sha": "6ea15dfc0ae807d72ee61e780ec99e1376d2b095"
+        "url": "https://github.com/slackapi/slack-mcp-plugin.git"
       },
       "homepage": "https://github.com/slackapi/slack-mcp-plugin/tree/main"
     },
@@ -3633,8 +3423,7 @@
         "source": "git-subdir",
         "url": "https://github.com/Snowflake-Labs/snowflake-ai-kit.git",
         "path": "plugins/cortex-code",
-        "ref": "main",
-        "sha": "e2a3cbb45a9a62b5648266c5777c1b2edb3f8579"
+        "ref": "main"
       },
       "homepage": "https://docs.snowflake.com/en/user-guide/cortex-code"
     },
@@ -3647,8 +3436,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/SonarSource/sonarqube-agent-plugins.git",
-        "sha": "5a9356d957db063e4d2cf87511b44cc1ba88dc99"
+        "url": "https://github.com/SonarSource/sonarqube-agent-plugins.git"
       },
       "homepage": "https://www.sonarsource.com"
     },
@@ -3658,8 +3446,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/sonatype/sonatype-guide-claude-plugin.git",
-        "sha": "1dae73980f591d3196f5532ac72186513563d028"
+        "url": "https://github.com/sonatype/sonatype-guide-claude-plugin.git"
       },
       "homepage": "https://github.com/sonatype/sonatype-guide-claude-plugin.git"
     },
@@ -3669,8 +3456,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/sourcegraph-community/sourcegraph-claudecode-plugin.git",
-        "sha": "674a05e2e28677fc3fdce7491063459455ded573"
+        "url": "https://github.com/sourcegraph-community/sourcegraph-claudecode-plugin.git"
       },
       "homepage": "https://sourcegraph.com"
     },
@@ -3683,8 +3469,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/gemini-cli-extensions/spanner.git",
-        "sha": "d4db42a2708045d66e70f52610a6d27889e457bc"
+        "url": "https://github.com/gemini-cli-extensions/spanner.git"
       },
       "homepage": "https://github.com/gemini-cli-extensions/spanner"
     },
@@ -3694,8 +3479,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/spotify/ads-claude-plugin.git",
-        "sha": "532b47af3d2eb10708b38733d07a5b1433c17e82"
+        "url": "https://github.com/spotify/ads-claude-plugin.git"
       },
       "homepage": "https://github.com/spotify/ads-claude-plugin"
     },
@@ -3710,8 +3494,7 @@
         "source": "git-subdir",
         "url": "https://github.com/stackhawk/agent-skills.git",
         "path": "plugins/hawkscan",
-        "ref": "main",
-        "sha": "66cac9baa5883a1007575faf1b22855a1124834a"
+        "ref": "main"
       },
       "homepage": "https://docs.stackhawk.com/ai-security/"
     },
@@ -3726,8 +3509,7 @@
         "source": "git-subdir",
         "url": "https://github.com/stackhawk/agent-skills.git",
         "path": "plugins/api",
-        "ref": "main",
-        "sha": "d0eea864c42f7c2e872334bb3df424daa1fbaadc"
+        "ref": "main"
       },
       "homepage": "https://docs.stackhawk.com/ai-security/"
     },
@@ -3740,8 +3522,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/confluentinc/agent-skills.git",
-        "sha": "204b36f10e9be41819557988e8f5291711fda986"
+        "url": "https://github.com/confluentinc/agent-skills.git"
       },
       "homepage": "https://www.confluent.io"
     },
@@ -3753,8 +3534,7 @@
         "source": "git-subdir",
         "url": "https://github.com/stripe/ai.git",
         "path": "providers/claude/plugin",
-        "ref": "main",
-        "sha": "deae744bc0cbf6034b4b6f22f51c690b71a4e779"
+        "ref": "main"
       },
       "homepage": "https://github.com/stripe/ai/tree/main/providers/claude/plugin"
     },
@@ -3764,8 +3544,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/sumup/sumup-skills.git",
-        "sha": "6922c7052ae9d0be834f27361b785bd80e0829cc"
+        "url": "https://github.com/sumup/sumup-skills.git"
       },
       "homepage": "https://www.sumup.com/"
     },
@@ -3775,8 +3554,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/supabase-community/supabase-plugin.git",
-        "sha": "2c6d02d4565babe784103ee4d446a93ae9b24151"
+        "url": "https://github.com/supabase-community/supabase-plugin.git"
       },
       "homepage": "https://github.com/supabase-community/supabase-plugin"
     },
@@ -3789,8 +3567,7 @@
       "category": "design",
       "source": {
         "source": "url",
-        "url": "https://github.com/superdesigndev/superdesign-skill.git",
-        "sha": "f9f05cd988c247dce6c072eaf9ac6b162f2ffc4b"
+        "url": "https://github.com/superdesigndev/superdesign-skill.git"
       },
       "homepage": "https://superdesign.dev"
     },
@@ -3800,8 +3577,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/obra/superpowers.git",
-        "sha": "22f0b463e7a5e579904dd6211a520321035526f7"
+        "url": "https://github.com/obra/superpowers.git"
       },
       "homepage": "https://github.com/obra/superpowers.git"
     },
@@ -3836,8 +3612,7 @@
         "source": "git-subdir",
         "url": "https://github.com/SynthFlowAI/AnthropicPlugin.git",
         "path": "plugins/synthflow",
-        "ref": "main",
-        "sha": "205871ee83508502d2c982ee1bb7e65a2a29190b"
+        "ref": "main"
       },
       "homepage": "https://synthflow.ai"
     },
@@ -3850,8 +3625,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/tavily-ai/skills.git",
-        "sha": "778122e5f9c680f541eeceda5a5b36405eb7980c"
+        "url": "https://github.com/tavily-ai/skills.git"
       },
       "homepage": "https://www.tavily.com/"
     },
@@ -3864,8 +3638,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/JetBrains/teamcity-cli.git",
-        "sha": "ac6c1fd83300b2e42df48fcfff365ba03f73bb92"
+        "url": "https://github.com/JetBrains/teamcity-cli.git"
       },
       "homepage": "https://www.jetbrains.com/teamcity/"
     },
@@ -3906,8 +3679,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/togethercomputer/skills.git",
-        "sha": "644d38225bbdef0318462fe222f6f9883c8addcd"
+        "url": "https://github.com/togethercomputer/skills.git"
       },
       "homepage": "https://www.together.ai"
     },
@@ -3920,8 +3692,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/twilio/ai.git",
-        "sha": "803790a281f0ef11d2928ffb41bc8422237fb434"
+        "url": "https://github.com/twilio/ai.git"
       },
       "homepage": "https://www.twilio.com"
     },
@@ -3966,8 +3737,7 @@
         "source": "git-subdir",
         "url": "https://github.com/SAP/ui-theme-designer-plugins-for-coding-agents.git",
         "path": "plugins/ui-theme-designer",
-        "ref": "main",
-        "sha": "3eff5832700d85e550b28a3ae58c1763382e405a"
+        "ref": "main"
       },
       "homepage": "https://github.com/SAP/ui-theme-designer-plugins-for-coding-agents"
     },
@@ -3984,8 +3754,7 @@
         "source": "git-subdir",
         "url": "https://github.com/UI5/plugins-coding-agents.git",
         "path": "plugins/ui5",
-        "ref": "main",
-        "sha": "a99b882ce364ef4b9f52fb4054f5f410c1636563"
+        "ref": "main"
       },
       "homepage": "https://github.com/UI5/plugins-coding-agents"
     },
@@ -4002,8 +3771,7 @@
         "source": "git-subdir",
         "url": "https://github.com/UI5/plugins-coding-agents.git",
         "path": "plugins/ui5-modernization",
-        "ref": "main",
-        "sha": "2b8c4a944e39609214bce7aef3b05260985f0e91"
+        "ref": "main"
       },
       "homepage": "https://github.com/UI5/plugins-coding-agents"
     },
@@ -4020,8 +3788,7 @@
         "source": "git-subdir",
         "url": "https://github.com/UI5/plugins-coding-agents.git",
         "path": "plugins/ui5-typescript-conversion",
-        "ref": "main",
-        "sha": "2b8c4a944e39609214bce7aef3b05260985f0e91"
+        "ref": "main"
       },
       "homepage": "https://github.com/UI5/plugins-coding-agents"
     },
@@ -4035,8 +3802,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/Unity-Technologies/unity-agent-plugin.git",
-        "sha": "81b6079e465246dbca42987469e80b71c2cca9d2"
+        "url": "https://github.com/Unity-Technologies/unity-agent-plugin.git"
       },
       "homepage": "https://unity.com"
     },
@@ -4049,8 +3815,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/EpicGames/unreal-engine-skills-for-claude-code-plugin.git",
-        "sha": "0e27bde2b55c5d3f6948532f4296aaa3654d8f4b"
+        "url": "https://github.com/EpicGames/unreal-engine-skills-for-claude-code-plugin.git"
       },
       "homepage": "https://dev.epicgames.com/documentation/unreal-engine/unreal-mcp-in-unreal-editor"
     },
@@ -4065,8 +3830,7 @@
         "source": "git-subdir",
         "url": "https://github.com/val-town/plugins.git",
         "path": "plugin",
-        "ref": "main",
-        "sha": "555ff7492c9c70ada2c4e9b66d7dea9367d7ce71"
+        "ref": "main"
       },
       "homepage": "https://val.town"
     },
@@ -4079,8 +3843,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/Vanguard-oss/vanguard-advisor-tools.git",
-        "sha": "328fe9f61fe7a375b87a6492e265b4a5a955b0ce"
+        "url": "https://github.com/Vanguard-oss/vanguard-advisor-tools.git"
       },
       "homepage": "https://advisors.vanguard.com"
     },
@@ -4093,8 +3856,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/VantaInc/vanta-mcp-plugin.git",
-        "sha": "345d86b55faa649e955b7ea5569cf52d8425c2d5"
+        "url": "https://github.com/VantaInc/vanta-mcp-plugin.git"
       },
       "homepage": "https://help.vanta.com/en/articles/14094979-connecting-to-vanta-mcp#h_887ce3f337"
     },
@@ -4107,8 +3869,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/VantaInc/vanta-mcp-plugin.git",
-        "sha": "345d86b55faa649e955b7ea5569cf52d8425c2d5"
+        "url": "https://github.com/VantaInc/vanta-mcp-plugin.git"
       },
       "homepage": "https://help.vanta.com/en/articles/14094979-connecting-to-vanta-mcp#h_887ce3f337"
     },
@@ -4118,8 +3879,7 @@
       "category": "deployment",
       "source": {
         "source": "url",
-        "url": "https://github.com/vercel/vercel-plugin.git",
-        "sha": "50af4780eed8b2f69bc2290d20c670744f1e739c"
+        "url": "https://github.com/vercel/vercel-plugin.git"
       },
       "homepage": "https://github.com/vercel/vercel-plugin"
     },
@@ -4132,8 +3892,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/explorium-ai/vibeprospecting-plugin.git",
-        "sha": "ca43f6d92395462d8915dc31364bbce6a83e4006"
+        "url": "https://github.com/explorium-ai/vibeprospecting-plugin.git"
       },
       "homepage": "https://www.vibeprospecting.ai/product/claude-plugin"
     },
@@ -4146,8 +3905,7 @@
       "category": "database",
       "source": {
         "source": "url",
-        "url": "https://github.com/villagesql/villagesql-skills.git",
-        "sha": "18f7d68673e2bd5d400b4ee91298e5a4b9e8d24e"
+        "url": "https://github.com/villagesql/villagesql-skills.git"
       },
       "homepage": "https://villagesql.com"
     },
@@ -4160,8 +3918,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/windsor-ai/claude-windsor-ai-plugin.git",
-        "sha": "d7ba1cb036c7ca765536355fb85f13a3237ea3f9"
+        "url": "https://github.com/windsor-ai/claude-windsor-ai-plugin.git"
       },
       "homepage": "https://windsor.ai"
     },
@@ -4171,8 +3928,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/wix/skills.git",
-        "sha": "e2bc48ebb04d355aaa413cfdd55574ed6d0df969"
+        "url": "https://github.com/wix/skills.git"
       },
       "homepage": "https://dev.wix.com/docs/wix-cli/guides/development/about-wix-skills"
     },
@@ -4181,8 +3937,7 @@
       "description": "Craft production-grade WordPress sites and applications. Everything from themes and plugins to commerce and deployment.",
       "source": {
         "source": "url",
-        "url": "https://github.com/Automattic/claude-code-wordpress.com.git",
-        "sha": "052ca970df2c577d7c651e784935186ff93e6779"
+        "url": "https://github.com/Automattic/claude-code-wordpress.com.git"
       },
       "homepage": "https://developer.wordpress.com/wordpress-com-claude-code-plugin/"
     },
@@ -4197,8 +3952,7 @@
         "source": "git-subdir",
         "url": "https://github.com/workos/skills.git",
         "path": "plugins/workos",
-        "ref": "main",
-        "sha": "e25141bae047a7c837d93817347f95977598720f"
+        "ref": "main"
       },
       "homepage": "https://workos.com"
     },
@@ -4226,8 +3980,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/youdotcom-oss/agent-skills.git",
-        "sha": "a692b6f34fac566c72bc7fcc6cafbd7c0f7889c1"
+        "url": "https://github.com/youdotcom-oss/agent-skills.git"
       },
       "homepage": "https://you.com"
     },
@@ -4239,8 +3992,7 @@
         "source": "git-subdir",
         "url": "https://github.com/zapier/zapier-mcp.git",
         "path": "plugins/zapier",
-        "ref": "main",
-        "sha": "54a12277a12c60df51ec16cf4e4ef0b27b166649"
+        "ref": "main"
       },
       "homepage": "https://github.com/zapier/zapier-mcp/tree/main/plugins/zapier"
     },
@@ -4254,8 +4006,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/zilliztech/zilliz-plugin.git",
-        "path": "plugins/zilliz",
-        "sha": "35c86c000c91abb35f3eeed5cca15ebd69cba4d5"
+        "path": "plugins/zilliz"
       },
       "homepage": "https://docs.zilliz.com"
     },
@@ -4268,8 +4019,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/zocks-communications/zocks-agent-plugins.git",
-        "sha": "a3e445c139665055c2f22f25c9a9f8721a7c6355"
+        "url": "https://github.com/zocks-communications/zocks-agent-plugins.git"
       },
       "homepage": "https://github.com/zocks-communications/zocks-agent-plugins"
     },
@@ -4279,8 +4029,7 @@
       "category": "development",
       "source": {
         "source": "url",
-        "url": "https://github.com/zoom/zoom-plugin.git",
-        "sha": "86e2592334f5fb563ed273e26035844004e66165"
+        "url": "https://github.com/zoom/zoom-plugin.git"
       },
       "homepage": "https://developers.zoom.us/"
     },
@@ -4293,8 +4042,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/Zoominfo/zoominfo-mcp-plugin.git",
-        "sha": "31a1ec506078e0aaf4e14e098e39865f32777d8a"
+        "url": "https://github.com/Zoominfo/zoominfo-mcp-plugin.git"
       },
       "homepage": "https://www.zoominfo.com"
     },
@@ -4307,8 +4055,7 @@
       "category": "security",
       "source": {
         "source": "url",
-        "url": "https://github.com/zscaler/zscaler-mcp-server.git",
-        "sha": "6340cd24087a5681bc9ca2ba1c477748fbcc7bcb"
+        "url": "https://github.com/zscaler/zscaler-mcp-server.git"
       },
       "homepage": "https://github.com/zscaler/zscaler-mcp-server"
     },
@@ -4321,8 +4068,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/langfuse/skills.git",
-        "sha": "b86532b77f16f1e27c7cffa32bb632aa3cd9a352"
+        "url": "https://github.com/langfuse/skills.git"
       },
       "homepage": "https://langfuse.com"
     },
@@ -4335,8 +4081,7 @@
       "category": "automation",
       "source": {
         "source": "url",
-        "url": "https://github.com/zytedata/claude-skills.git",
-        "sha": "d03e241729ebc3bf397e4303d654e8189b9e8185"
+        "url": "https://github.com/zytedata/claude-skills.git"
       },
       "homepage": "https://www.zyte.com"
     },
@@ -4350,8 +4095,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/ActiveCampaign/activecampaign-plugin.git",
-        "sha": "0ff858728bc52aee335d5475b0d4eb5f3a9589b0"
+        "url": "https://github.com/ActiveCampaign/activecampaign-plugin.git"
       },
       "homepage": "https://www.activecampaign.com"
     },
@@ -4367,8 +4111,7 @@
         "source": "git-subdir",
         "url": "https://github.com/HubSpot/hubspot-mcp-plugins.git",
         "path": "HubSpot-Sales",
-        "ref": "main",
-        "sha": "a0c59600fc1ddcf03ceca71aebf0c28aa55f49e3"
+        "ref": "main"
       },
       "homepage": "https://www.hubspot.com"
     },
@@ -4382,8 +4125,7 @@
       "category": "monitoring",
       "source": {
         "source": "url",
-        "url": "https://github.com/Dynatrace/dynatrace-for-ai.git",
-        "sha": "4f9aa71f9802aa6db0a4069ae5619eb3392ff411"
+        "url": "https://github.com/Dynatrace/dynatrace-for-ai.git"
       },
       "homepage": "https://www.dynatrace.com/hub/detail/claude-code-cli/"
     },
@@ -4397,8 +4139,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/wingspanHQ/mcp-claude-plugin.git",
-        "sha": "7f99cb3d1789a91390fa7abf1571328736b5e0a6"
+        "url": "https://github.com/wingspanHQ/mcp-claude-plugin.git"
       },
       "homepage": "https://github.com/wingspanHQ/mcp-claude-plugin"
     },
@@ -4412,8 +4153,7 @@
       "category": "productivity",
       "source": {
         "source": "url",
-        "url": "https://github.com/amzn/selling-partner-agentic-toolkit.git",
-        "sha": "10573bac239b7062a476667eaa574d400335c70e"
+        "url": "https://github.com/amzn/selling-partner-agentic-toolkit.git"
       },
       "homepage": "https://github.com/amzn/selling-partner-agentic-toolkit"
     }
