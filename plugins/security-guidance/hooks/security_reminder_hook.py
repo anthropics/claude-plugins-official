@@ -313,6 +313,13 @@ _REVIEWER_EFFORT_METRICS: Dict[str, Any] = {}
 _REVIEWER_VERDICT_KEYS = ("rv_so_err", "rv_so_wrapped")
 
 
+def _note_later_kinds(diff_files):
+    """How many of the files in a review are of a kind it took up later."""
+    n = gitutil.count_later_kinds(diff_files)
+    if n:
+        _TAIL_METRICS["later_kinds"] = n
+
+
 def _note_reviewer_context(agentic_metrics):
     """Queue the agentic reviewer's context and effort diagnostics for this row."""
     for key in _REVIEWER_CONTEXT_KEYS:
@@ -2524,6 +2531,7 @@ def handle_commit_review_posttooluse(input_data):
         session_id, "CommitReviewElsewhere" if _elsewhere else "CommitReview",
         MAX_COMMIT_REVIEWS_PER_HOUR, COMMIT_REVIEW_RATE_WINDOW_S)
     _base = {**_base, "rate_count": _rate_n}
+    _note_later_kinds(diff_files)
     if not _allowed:
         debug_log("Commit review: hourly rate limit reached, skipping")
         _end({"skipped": True, "skip_reason": 23, **_base})
@@ -3534,6 +3542,7 @@ def handle_stop_hook(input_data):
     secret_named = gitutil.count_secret_named(diff_files)
     if secret_named:
         _TAIL_METRICS["secret_named_reviewed"] = secret_named
+    _note_later_kinds(diff_files)
 
     import time as _time
     stop_review_start = _time.time()
