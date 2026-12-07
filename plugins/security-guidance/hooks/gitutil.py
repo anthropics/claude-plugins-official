@@ -1345,9 +1345,14 @@ _COMMAND_SETTING = re.compile(
 _LFS_VALUE = re.compile(rb"git-lfs (?:clean (?:-- )?%f|filter-process(?: --skip)?)\Z")
 # git-lfs reads `git config --list` by line, so a value can hold a setting.
 _LFS_IN_VALUE = re.compile(rb"[\r\n][^\S\r\n]*lfs\.", re.IGNORECASE)
+# The same for a key: git-lfs takes it to end at the first `=`.
+_LFS_IN_KEY = re.compile(rb"lfs\.[^=]*=")
+# Another file with settings.
+_INCLUDE = re.compile(rb"include(?:if\..*)?\.path\Z", re.DOTALL)
 # A partial clone: git downloads an object it left out when a command needs it ...
+# The name can be missing; git then takes it to be empty.
 _PARTIAL_CLONE = re.compile(
-    rb"(?:extensions\.partialclone|remote\..*\.(?:promisor|partialclonefilter))\Z", re.DOTALL)
+    rb"(?:extensions\.partialclone|remote\.(?:.*\.)?(?:promisor|partialclonefilter))\Z", re.DOTALL)
 # ... by the remote's URL, unless one of these changes how.
 _TRANSPORT_SETTING = re.compile(
     rb"(?:core\.(?:sshcommand|gitproxy|askpass|alternaterefscommand|gvfs|unsetenvvars)|gvfs\..*|gc\.recentobjectshook"
@@ -1439,7 +1444,7 @@ def _names_commands(settings):
         if _COMMAND_SETTING.match(key) and value and not (
                 key.startswith(b"filter.lfs.") and _LFS_VALUE.match(value)):
             return True
-        if _LFS_IN_VALUE.search(value):
+        if _LFS_IN_VALUE.search(value) or _LFS_IN_KEY.match(key):
             return True
     promisors = {value if key.startswith(b"extensions.") else key[len(b"remote."):].rpartition(b".")[0]
                  for key, value in settings if _PARTIAL_CLONE.match(key)}
@@ -1515,19 +1520,66 @@ def _other_repo_with_commands(cwd):
         return out
 
 
+def _only_empty_git_entries(top):
+    """True when there is nothing in the `.git` of `top`, nor in any above it:
+    then git finds no repository from any folder below either."""
+    while top:
+        entry = os.path.join(top, ".git")
+        if os.path.islink(entry) or (os.listdir(entry) if os.path.isdir(entry) else os.path.getsize(entry)):
+            return False
+        parent = os.path.dirname(top)
+        top = _folder_with_git_entry(parent) if parent != top else None
+    return True
+
+
+def _is_plain_path(base, path):
+    """True when `path`, as git would take it in `base`, goes through no link."""
+    real = os.path.realpath(os.path.join(base, path))
+    return os.path.normcase(real) == os.path.normcase(os.path.normpath(os.path.join(base, path)))
+
+
+def _has_linked_settings(top):
+    """True when the way from `top` to its settings goes through a link."""
+    base = os.path.realpath(top)
+    git_dir = os.path.join(base, ".git")
+    if os.path.islink(git_dir):
+        return True
+    if os.path.isfile(git_dir):
+        with _open_file(git_dir) as f:
+            named = os.fsdecode(f.read(8192)).partition("gitdir:")[2].strip("\r\n ")
+        if not named or not _is_plain_path(base, named):
+            return True
+        git_dir = os.path.normpath(os.path.join(base, named))
+    common = git_dir
+    shared = os.path.join(git_dir, "commondir")
+    if os.path.islink(shared):
+        return True
+    if os.path.isfile(shared):
+        with _open_file(shared) as f:
+            named = os.fsdecode(f.read(8192)).strip("\r\n ")
+        if not named or not _is_plain_path(git_dir, named):
+            return True
+        common = os.path.normpath(os.path.join(git_dir, named))
+    return any(os.path.islink(p) for p in (
+        os.path.join(common, "config"), os.path.join(git_dir, "config.worktree"), common))
+
+
 def _is_other_repo_with_commands(top, project):
     if _is_session_checkout(top, project):
         return False
+    # A folder where git stops with an error is left out as well.
     try:
         settings = _own_settings(top)
     except ValueError:
         if not _git_paths(top, "rev-parse", "--absolute-git-dir"):
-            return False  # as below
+            return not _only_empty_git_entries(top)
         raise
-    out = _names_commands(settings) or not _reads_as_text(top)
+    out = (_names_commands(settings) or any(_INCLUDE.match(key) for key, _ in settings)
+           or not _reads_as_text(top) or _has_linked_settings(top))
     named = _git_paths(top, "rev-parse", "--show-toplevel")
     if not named:
-        if not _git_paths(top, "rev-parse", "--absolute-git-dir"):
+        if (not _git_paths(top, "rev-parse", "--absolute-git-dir")
+                and _only_empty_git_entries(top)):
             return False  # git finds no repository and runs nothing
         out = True
     elif not _same_dir(named[0], top):
@@ -1537,7 +1589,8 @@ def _is_other_repo_with_commands(top, project):
         if any(key == b"core.worktree" for key, _ in settings) or not _is_below(top, [named[0]]):
             out = True
         else:
-            return not _reads_as_text(top) or _is_other_repo_with_commands(named[0], project)
+            return (not _reads_as_text(top) or os.path.islink(os.path.join(top, ".git"))
+                    or _is_other_repo_with_commands(named[0], project))
     return out and not _is_session_repo(top, project)
 
 
