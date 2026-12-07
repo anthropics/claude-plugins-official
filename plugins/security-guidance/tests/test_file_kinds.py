@@ -74,7 +74,9 @@ def test_templates_of_other_files_are_read(path):
     assert not gitutil._is_secret_shaped(path)
 
 
-@pytest.mark.parametrize("path", ["credentials.tmpl", "passwords.tmpl", "api_keys.tpl", "secrets.j2"])
+@pytest.mark.parametrize("path", [
+    "credentials.tmpl", "passwords.tmpl", "api_keys.tpl", "secrets.j2",
+    "keys/wg0.j2", "secrets/token.tmpl", ".kube/config.tmpl", "keys/wg0.conf.j2", "keys/.wgkey.j2", "secrets/a.erb.j2"])
 def test_secret_text_stays_so_as_a_template(path):
     assert gitutil._is_secret_text(path)
 

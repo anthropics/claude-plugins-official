@@ -2507,6 +2507,9 @@ _TEMPLATE_EXTENSIONS = frozenset((
     '.mustache', '.liquid', '.ftl',
 ))
 
+# Those used for pages only, with no other ending below.
+_PAGE_TEMPLATES = ('.erb', '.eex', '.hbs', '.handlebars', '.mustache', '.liquid')
+
 # `home.page.tmpl`, `welcome.text.erb`, `show.pdf.erb`: an ending that says what
 # the page is for. Other endings the review does not know stay out, because
 # `wg0.conf.j2` is no more code than `wg0.conf`.
@@ -3126,8 +3129,10 @@ def _is_secret_stem(file_path):
 def _is_secret_text(file_path):
     """Whether a name says the file holds secrets, if it is not a code name."""
     path = "/" + file_path.replace("\\", "/").lower()
-    # `passwords/edit.html.erb` is a page, `keys/wg0.conf.j2` is not.
-    ext = os.path.splitext(_without_template_ending(path))[1] or os.path.splitext(path)[1]
+    # `passwords/edit.html.erb` and `tokens/index.hbs` are pages, `keys/wg0.j2` is not.
+    ext = os.path.splitext(_without_template_ending(path))[1]
+    if not ext and path.endswith(_PAGE_TEMPLATES):
+        ext = '.html'
     return (_is_secret_shaped(file_path)
             or ext not in _CODE_EXTENSIONS
             and os.path.basename(path) not in SOURCE_CODE_BASENAMES
