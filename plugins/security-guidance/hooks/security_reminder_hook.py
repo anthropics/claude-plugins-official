@@ -2670,7 +2670,11 @@ def handle_commit_review_posttooluse(input_data):
             )
             if r.returncode == 0:
                 full_shas.append(r.stdout.decode("utf-8", errors="replace").strip())
-        _append_reviewed_shas(repo_root, full_shas, vulns_found=len(vulns or []))
+        if not pre_amend_sha or _covered_before_amend(
+                # A finding is not held back for the other review to end.
+                repo_root, pre_amend_sha,
+                0.0 if vulns else max(0.0, INFLIGHT_WAIT_S * 0.9 - _hook_spent_s())):
+            _append_reviewed_shas(repo_root, full_shas, vulns_found=len(vulns or []))
     except Exception:
         pass
     _diff_review_done(_diff_token)
@@ -2734,6 +2738,22 @@ def _pushed_beyond_commit_review(repo_root, push_range, bash_output):
         covered = _commit_review_candidates(bash_output, repo_root)[0]
     rest = [s for s in push_range if not any(s.startswith(c) for c in covered)]
     return _without_review(repo_root, rest)
+
+
+def _covered_before_amend(repo_root, sha, max_wait_s):
+    """Whether what an amend left as it was needs no review any more: `sha`,
+    the commit it replaced, was reviewed or held no source file."""
+    if sha in _reviewed_after_inflight(repo_root, [sha], max_wait_s)[0]:
+        return True
+    try:
+        r = subprocess.run(
+            [*GIT_CMD, "show", "-m", "--first-parent", "--format=", "--name-only", "-z",
+             "--no-renames", sha],
+            cwd=repo_root, capture_output=True, timeout=10)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return r.returncode == 0 and not any(
+        _is_reviewable_source(p) for p in r.stdout.decode("utf-8", "replace").split("\0") if p)
 
 
 def _without_review(repo_root, shas):
