@@ -221,6 +221,24 @@ def test_prompt_sent_while_the_failing_stop_runs(repo, hook_env, stub_api, monke
         assert (now["untracked_at_baseline"] == {}) is kept
 
 
+@pytest.mark.parametrize("second_message", [False, True])
+def test_new_file_is_kept_when_the_next_prompt_came_first(repo, hook_env, stub_api, monkeypatch, tmp_path, second_message):
+    """Both prompts store the same commit, and the later one lists the new file."""
+    monkeypatch.setenv("SECURITY_WARNINGS_STATE_DIR", hook_env["SECURITY_WARNINGS_STATE_DIR"])
+    run_hook(ups_payload(repo), hook_env)
+    (repo / "new.py").write_text(VULN_PY)
+    run_hook(edit_payload(repo, repo / "new.py"), hook_env)
+    snap = diffstate.consume_stop_state("s1")  # as a Stop hook that then waits for git
+    run_hook(ups_payload(repo), hook_env)
+    if second_message:
+        with_locked_state("s1", lambda state: state.update(
+            turn_baseline={k: state[k] for k in diffstate.BASELINE_KEYS if k in state}))
+    diffstate.restore_unreviewed_stop_state("s1", snap["touched_paths"], snap["baseline_sha"], snap)
+    m = metrics_of(run_hook(stop_payload(repo), hook_env)[1])
+    assert m.get("files_reviewed") == 1, m
+    assert reviewed(stub_api, "new.py")
+
+
 def test_repository_that_has_no_index_yet(tmp_path, hook_env, stub_api):
     d = tmp_path / "fresh"
     git(tmp_path, "init", "-q", "--separate-git-dir", str(tmp_path / "data"), str(d))

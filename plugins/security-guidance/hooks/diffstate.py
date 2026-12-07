@@ -468,16 +468,21 @@ def restore_unreviewed_stop_state(session_id, paths, baseline_sha, baseline=None
         state["touched_paths"] = merged
         if baseline_sha and not state.get("baseline_sha"):
             state["baseline_sha"] = baseline_sha
-        elif (baseline and baseline_sha and state["baseline_sha"] != baseline_sha
-                and state.get("baseline_root") == baseline["baseline_root"]):
-            for key in BASELINE_KEYS:
-                if baseline[key]:
-                    state[key] = baseline[key]
-                else:
-                    state.pop(key, None)
-            # Even when empty: without it every untracked file looks new.
-            state["untracked_at_baseline"] = baseline["untracked_at_baseline"]
-            state["baseline_kept"] = KEPT_UNREVIEWED
+        elif baseline and baseline_sha:
+            # Also the one put aside for a turn that has a second message. A
+            # later prompt with no edits to tracked files has the same SHA, and
+            # lists the new files.
+            for held in (state, state.get("turn_baseline")):
+                if (isinstance(held, dict) and held.get("baseline_root") == baseline["baseline_root"]
+                        and any(held.get(key) != baseline[key] for key in ("baseline_sha", "prompt_at"))):
+                    for key in BASELINE_KEYS:
+                        if baseline[key]:
+                            held[key] = baseline[key]
+                        else:
+                            held.pop(key, None)
+                    # Even when empty: without it every untracked file looks new.
+                    held["untracked_at_baseline"] = baseline["untracked_at_baseline"]
+                    held["baseline_kept"] = KEPT_UNREVIEWED
     with_locked_state(session_id, _restore)
 
 
