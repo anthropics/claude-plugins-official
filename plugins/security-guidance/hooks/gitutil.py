@@ -2518,7 +2518,9 @@ _PAGE_PART_EXTENSIONS = frozenset((
     '.xhtml', '.mjml', '.pdf', '.svg', '.rss', '.atom',
 ))
 # A Shopify page's other version is `templates/product.<any name>.liquid`.
-_LIQUID_PAGE_RE = re.compile(r'(?:^|/)(?:templates|sections|snippets|layout)/(?:customers/)?[\w-]+\.[\w-]+\.liquid')
+_LIQUID_PAGE_RE = re.compile(
+    r'/templates/(?:404|article|blog|cart|collection|index|list-collections|metaobject|page|product|search)'
+    r'\.(?!(?:conf|cnf|cfg|ini|env|key|pem|crt|secrets?|txt|xml)\.)[\w-]+\.liquid')
 
 # Templates with an ending of their own for the whole file: pages, and pages
 # that often hold server code.
@@ -2701,7 +2703,7 @@ _SECRET_TEMPLATE_RE = re.compile(
     r"|(?:private|secret|access|signing|encryption|host|ssh|ssl|tls|rsa|ecdsa|ed25519)[_-]?key)"
     r"|(?!.*(?:forgot|lost|reset|recover|change|update|edit|new|set|create|confirm|enter|your|user|login|show|_form)[_-])"
     r"[\w-]*[a-z0-9][_-]pass(?:word)?"
-    r"|git-credentials|dockercfg")
+    r"|git-credentials|dockercfg|boto|authinfo|smbcredentials|(?:bash|zsh)_history|[a-z]{2,}rc")
 
 
 def _is_secret_template(name, full):
@@ -2725,7 +2727,7 @@ def _is_readable_template(path):
     return (_is_reviewable_source(target)
             or inner in _PAGE_PART_EXTENSIONS
             or bool(variant) and inner in SOURCE_CODE_EXTENSIONS
-            or bool(_LIQUID_PAGE_RE.search(path)))
+            or bool(_LIQUID_PAGE_RE.search('/' + path)))
 
 
 def _chezmoi_target(base):
@@ -3016,7 +3018,8 @@ def _section_is_reviewable(file_path, old_path):
     if not _is_reviewable_source(file_path):
         return False
     # `api_keys.hbs` can as well be a page that became `ApiKeys.vue`.
-    if (os.path.splitext(file_path)[1].lower() in _CODE_EXTENSIONS
+    new = os.path.splitext(_without_template_ending(os.path.basename(file_path).lower()))[1]
+    if (old_path.lower().endswith(_PAGE_TEMPLATES) and new in _CODE_EXTENSIONS
             and not _is_secret_shaped(old_path, dotless=False)):
         return True
     return not _skip_secret_shaped(old_path)

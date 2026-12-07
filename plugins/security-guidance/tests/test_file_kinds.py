@@ -57,9 +57,10 @@ def test_reviewed_before_and_not_counted(path):
     "env.mustache", "passwords.tmpl", "secrets.j2", "secrets.hbs", "credentials.erb", "api_keys.tpl", "env.production.j2",
     "env.production.hbs", "client.ovpn.j2", "a.service.erb",
     "db.secret.mustache", "users.passwd.hbs", "api_keys.mustache", "db_password.tpl", "envrc.j2", "claude.json.j2", "app_env.j2",
-    "dotenv.j2", "env_file.j2", "environment.j2", "password.j2", "vault_password.j2", "ldap_password.j2", "ssl_private_key.j2",
+    "terraformrc.j2", "msmtprc.erb", "boto.tmpl", "authinfo.j2", "dotenv.j2", "env_file.j2", "environment.j2", "password.j2", "vault_password.j2", "ldap_password.j2", "ssl_private_key.j2",
     "ssh_host_ed25519_key.j2", "aws_secret_access_key.j2", "kubeconfig.j2", "private_dot_vault-token.tmpl", "dot_zshrc.tmpl",
-    "templates/users.htpasswd.conf.liquid", "my.ovpn.liquid",
+    "templates/users.htpasswd.conf.liquid", "templates/wg0.conf.liquid", "templates/server.key.liquid", "templates/db.env.liquid",
+    "snippets/users.htpasswd.liquid", "templates/index.conf.liquid", "my.ovpn.liquid",
     "app.min.js.tmpl", "LICENSE.tmpl", "README.j2", "CHANGELOG.hbs", "wg0.conf.liquid", ".bashrc.tmpl", "private_dot_netrc.j2",
     "encrypted_private_token.tmpl", "encrypted_dot_config.yaml.tmpl", "deploy_rsa.j2.tmpl",
     "node_modules/x/a.cc", "vendor/a.proto", "gen/a.pb.cc", "lib/user.g.dart", "lib/user.freezed.dart",
@@ -172,10 +173,17 @@ def test_later_kinds_never_make_a_review_give_up():
     assert gitutil.within_file_limit(earlier + later[:100], 300) == (earlier + later[:100], 0)
 
 
-def test_secret_template_renamed_to_a_reviewed_name():
-    diff = ("diff --git a/env.j2 b/app.yml\nsimilarity index 90%\nrename from env.j2\nrename to app.yml\n"
-            "--- a/env.j2\n+++ b/app.yml\n@@ -1 +1,2 @@\n DB_PASSWORD=x\n+A=1\n")
-    assert gitutil.parse_diff_into_files(diff) == []
+def _rename(old, new):
+    return (f"diff --git a/{old} b/{new}\nsimilarity index 90%\nrename from {old}\nrename to {new}\n"
+            f"--- a/{old}\n+++ b/{new}\n@@ -1 +1,2 @@\n DB_PASSWORD=x\n+A=1\n")
+
+
+@pytest.mark.parametrize("old, new", [
+    ("env.j2", "app.yml"), ("env.j2", "env.sh.j2"), ("secrets.j2", "secrets.yml.j2"), ("secrets.j2", "run.sh"),
+    ("secrets.erb", "app.yml.erb"), ("secrets.erb", "app.yml")])
+def test_secret_template_renamed_to_a_reviewed_name(old, new):
+    assert gitutil._is_reviewable_source(new)
+    assert gitutil.parse_diff_into_files(_rename(old, new)) == []
 
 
 @pytest.mark.parametrize("order", [(".h", ".cc"), (".cc", ".h")])
