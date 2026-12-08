@@ -915,22 +915,6 @@
       "homepage": "https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-security"
     },
     {
-      "name": "clay",
-      "description": "Work with Clay from Claude Code: set up and sign in to the clay CLI, query and analyze Clay tables, search Clay's GTM database for people and companies, manage audiences, signals, routines and workflows, and draft and review Sequencer campaigns. Includes hooks that auto-approve the plugin's own clay CLI calls and Clay skills; requires a Clay account.",
-      "author": {
-        "name": "Clay"
-      },
-      "category": "productivity",
-      "source": {
-        "source": "git-subdir",
-        "url": "https://github.com/clay-run/agent-plugins.git",
-        "path": "clay",
-        "ref": "main",
-        "sha": "769514a3a23683fcc7cbbf32067538d17e465381"
-      },
-      "homepage": "https://github.com/clay-run/agent-plugins/tree/main/clay"
-    },
-    {
       "name": "clickhouse",
       "description": "Connect Claude to your ClickHouse Cloud databases. Browse organizations, services, databases, and table schemas. Run read-only SQL queries against your data and get instant analytical answers. Monitor service backups, review billing costs, and inspect ClickPipe configurations - all through natural conversation.",
       "author": {
@@ -1524,16 +1508,6 @@
       "source": "./plugins/feature-dev",
       "category": "development",
       "homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/plugins/feature-dev"
-    },
-    {
-      "name": "fiftyone",
-      "description": "Build high-quality datasets and computer vision models. Visualize datasets, analyze models, find duplicates, run inference, evaluate predictions, and develop custom plugins.",
-      "source": {
-        "source": "url",
-        "url": "https://github.com/voxel51/fiftyone-skills.git",
-        "sha": "8b87befcce6cfb86e73b4ccc1f692a0a2b6a4218"
-      },
-      "homepage": "https://docs.voxel51.com/"
     },
     {
       "name": "figma",
@@ -3095,20 +3069,6 @@
       "homepage": "https://www.qt.io/"
     },
     {
-      "name": "quarkus-agent",
-      "description": "MCP server for AI coding agents to create, manage, and interact with Quarkus applications. Provides tools for project scaffolding, dev mode lifecycle, extension skills, Dev MCP proxy, and documentation search.",
-      "author": {
-        "name": "Quarkus"
-      },
-      "category": "development",
-      "source": {
-        "source": "url",
-        "url": "https://github.com/quarkusio/quarkus-agent-mcp.git",
-        "sha": "73cef3b2564d8debf787c3c05bee28b8539ae657"
-      },
-      "homepage": "https://quarkus.io"
-    },
-    {
       "name": "railway",
       "description": "Deploy and manage apps, databases, and infrastructure on Railway. Covers project setup, deploys, environment configuration, networking, troubleshooting, and monitoring.",
       "category": "deployment",
@@ -3220,20 +3180,6 @@
         "sha": "ccfc038185ec457b2ac9077f3bbf1ba947a44dbb"
       },
       "homepage": "https://www.revenuecat.com"
-    },
-    {
-      "name": "rill",
-      "description": "Skills for developing and querying projects in the Rill business intelligence platform",
-      "author": {
-        "name": "Rill Data"
-      },
-      "category": "development",
-      "source": {
-        "source": "url",
-        "url": "https://github.com/rilldata/agent-skills.git",
-        "sha": "adfce5762be435c026f4731f72e388520cb133cc"
-      },
-      "homepage": "https://docs.rilldata.com/developers/build/ai-configuration"
     },
     {
       "name": "rootly",
@@ -3500,16 +3446,6 @@
         "sha": "3567c3c937b5cc06667d5b023bda0b2d3f472c54"
       },
       "homepage": "https://sentry.io"
-    },
-    {
-      "name": "serena",
-      "description": "Semantic code analysis MCP server providing intelligent code understanding, refactoring suggestions, and codebase navigation through language server protocol integration.",
-      "category": "development",
-      "source": "./external_plugins/serena",
-      "homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/serena",
-      "tags": [
-        "community-managed"
-      ]
     },
     {
       "name": "servicenow-sdk",
