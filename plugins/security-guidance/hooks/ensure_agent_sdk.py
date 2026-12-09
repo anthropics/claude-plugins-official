@@ -37,7 +37,7 @@ from _base import (
     write_hook_output,
 )
 from _base import (
-    agent_sdk_complete, agent_sdk_site_dirs, llm_reviews_switched_off, make_state_dir,
+    agent_sdk_complete, agent_sdk_installed, agent_sdk_site_dirs, llm_reviews_switched_off, make_state_dir,
 )
 
 
@@ -781,6 +781,84 @@ def _sweep_pip_temp(state_dir) -> None:
             pass
 
 
+# Versions before 2.0.24 kept the install in the state dir, about 450 MB that
+# nothing uses once there is one in the data folder. An older version of the
+# plugin, or a Claude Code without data folders, may still use it, so it goes
+# only this long after the new one was made. Such a version makes it anew, and
+# it then stays while it is the younger of the two.
+OLD_INSTALL_KEEP_SEC = 14 * 24 * 3600
+# What an install is renamed to before it is deleted, so that none is ever
+# found half gone; a later start deletes what is left. Not longer than the
+# name before: the files in it are near the limit for a path on Windows.
+_OLD_INSTALLS = {"agent-sdk-venv": "old-sdk-venv", "agent-sdk-libs": "old-sdk-libs"}
+
+
+def _remove_old_install(outcome) -> int:
+    """Delete the SDK install that an older version left in the state dir, if
+    the one in the data folder works. Only the folders above, and no links: a
+    command Claude runs may be able to write in the state dir. Returns 1 when
+    something was deleted, 2 when that did not succeed, else 0."""
+    if outcome not in (NOOP_VENV, NOOP_TARGET) or _probe_undecided:
+        return 0
+    old, new = Path(_default_state_dir()), Path(_resolve_state_dir())
+    used = new / "agent-sdk-venv" if outcome == NOOP_VENV else _target_dir(new)
+    tried = []
+    try:
+        # With links, the two can be one and the same.
+        if not _is_own_real_dir(old) or not _is_own_real_dir(used) or os.path.samefile(old, new):
+            return 0
+        for name in _OLD_INSTALLS.values():
+            if _is_there(old / name):
+                tried.append(old / name)
+                _delete_folder(old / name)
+        made = os.lstat(used).st_mtime
+
+        def due():
+            return [name for name in _OLD_INSTALLS
+                    if _is_there(old / name) and os.lstat(old / name).st_mtime < made]
+        if time.time() - made > OLD_INSTALL_KEEP_SEC and due() and _new_install_serves_all(new):
+            # An older version may have begun to build there meanwhile. While
+            # this has its lock, none does.
+            lock = old / "agent-sdk-venv.building"
+            if not _build_is_running(lock) and _take_build_lock(lock):
+                try:
+                    for name in due():
+                        tried += [old / name, old / _OLD_INSTALLS[name]]
+                        # Fails on Windows while a program in it runs.
+                        os.rename(*tried[-2:])
+                finally:
+                    _drop_build_lock(lock)
+                for folder in tried:
+                    if folder.name in _OLD_INSTALLS.values():
+                        _delete_folder(folder)
+    except Exception:  # never worth the hook's output
+        pass
+    return 0 if not tried else 2 if any(map(os.path.lexists, tried)) else 1
+
+
+def _new_install_serves_all(new) -> bool:
+    """Whether no review falls back to the old install any more: the hooks can
+    import the new one (the venv's own python may be all that can), llm.py
+    takes it for finished, and other copies of the plugin, which have data
+    folders of their own next to this one, are as far."""
+    return (agent_sdk_installed(str(new))
+            and all(agent_sdk_installed(str(d)) for d in new.parent.glob("security-guidance-*"))
+            and any(_importable_from(d) for d in agent_sdk_site_dirs(str(new)))
+            and not _probe_undecided)
+
+
+def _is_there(path) -> bool:
+    try:
+        return _is_own_real_dir(path)
+    except OSError:
+        return False
+
+
+def _delete_folder(path) -> None:
+    import shutil
+    shutil.rmtree(path, ignore_errors=True)
+
+
 def _run_pip_install(cmd, state_dir):
     """Run a `pip install` command under the timeout, with its temp files in
     a folder of ours. Raises what subprocess.run(check=True) raises. Falls
@@ -1379,6 +1457,9 @@ if __name__ == "__main__":
     # err=99, losing the version). Cheap — no subprocess, just sys.version_info.
     metrics["sdk_hook_py"] = sys.version_info[0] * 100 + sys.version_info[1]
     metrics.update(_install_context_metrics(outcome, _resolve_state_dir()))
+    removed = _remove_old_install(outcome)
+    if removed:
+        metrics["sdk_old_removed"] = removed
     pv = _plugin_version_int()
     if pv:
         metrics["pv"] = pv
