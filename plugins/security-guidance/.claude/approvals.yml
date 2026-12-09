@@ -1,0 +1,13 @@
+# Who has to approve a change to this plugin.
+# https://code.claude.com/docs/en/approvals-policy
+version: 1
+rules:
+  - purpose: "A change takes one member of the owning team, who can be its author, when the code review passes. Otherwise it takes two."
+    paths: ["**"]
+    verdict: { claude: comments, seats: [{ count: 2, from: anthropics/core-apps }] }
+    override:
+      - { if: "claude/code_review = pass", verdict: { claude: approves, seats: [{ count: 1, from: anthropics/core-apps }] } }
+  - purpose: "A change to the approval rules takes two members of the owning team."
+    paths: ["**/.claude/**"]
+    nested: inherit
+    verdict: { claude: comments, seats: [{ count: 2, from: anthropics/core-apps }] }

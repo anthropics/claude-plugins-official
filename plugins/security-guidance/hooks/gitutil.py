@@ -107,6 +107,11 @@ GIT_CMD = [
     # A `git show` without a format takes format.pretty, whose %G? verifies
     # the signature too.
     "-c", "format.pretty=medium",
+    # See SAFE_GIT_CONFIG. Git before 2.31 does not read the variables that
+    # carry it.
+    "-c", "gc.auto=0",
+    "-c", "maintenance.auto=false",
+    "-c", "fetch.writeCommitGraph=false",
 ]
 
 # diff.ignoreSubmodules is a default that the repository's own settings for
@@ -122,6 +127,11 @@ SAFE_GIT_CONFIG = (
     ("log.showSignature", "false"),
     ("format.pretty", "medium"),
     ("safe.bareRepository", "explicit"),
+    # In a partial clone, a command that reads an object can start a fetch.
+    # A fetch ends with automatic maintenance, and may write a commit-graph.
+    ("gc.auto", "0"),
+    ("maintenance.auto", "false"),
+    ("fetch.writeCommitGraph", "false"),
 )
 
 # The hook's git runs in the background beside the session's own git. Without
@@ -359,7 +369,8 @@ _path_list_too_long = set()
 # review row is near CC's key cap. kind: 1 git could not write the empty blob
 # to the object store and the retry failed too, 2 any other git error, 3
 # timeout, 4 the retry with a private object directory worked, 5 there was no
-# index copy without nested repositories to add them to. A git that speaks another language reports a failed retry as 2. But for 4 the new
+# index copy without nested repositories to add them to, 6 git did not say where
+# the index is. A git that speaks another language reports a failed retry as 2. But for 4 the new
 # files are not in the diff, so a turn that only added files looks like a turn
 # with no changes. `left_out` says so for the last get_git_diff alone: the code
 # stays set through a fallback diff that worked.
@@ -764,6 +775,22 @@ def _add_new_files(cwd, paths, env, tmp_index):
         _note_add_failure(4, paths)
 
 
+def _has_index_file(cwd):
+    """Whether the checkout `cwd` is in has an index, as far as can be seen
+    without git."""
+    try:
+        top = _folder_with_git_entry(cwd)
+        if not top:
+            return False
+        git_dir = os.path.join(top, ".git")
+        if os.path.isfile(git_dir):  # a linked worktree or a submodule
+            with _open_file(git_dir) as f:
+                git_dir = os.path.join(top, os.fsdecode(f.read(8192)).partition("gitdir:")[2].strip())
+        return os.path.isfile(os.path.join(git_dir, "index"))
+    except (OSError, ValueError):
+        return False
+
+
 @contextlib.contextmanager
 def _temp_index(cwd, untracked_paths=None):
     """Yield an env dict pointing GIT_INDEX_FILE at a throwaway copy of the
@@ -785,6 +812,11 @@ def _temp_index(cwd, untracked_paths=None):
     `<index>.lock` and `<index>.stash.<pid>` next to the index it is given and
     cannot remove them itself when a subprocess timeout kills it."""
     real_index, top = _find_git_index_and_top(cwd)
+    if not real_index and _has_index_file(cwd):
+        real_index, top = _find_git_index_and_top(cwd)  # git failed: once more
+        if not real_index and untracked_paths:
+            debug_log("git did not say where the index is; going on without new files")
+            _note_add_failure(6, untracked_paths)
     if not real_index:
         yield None
         return
@@ -1326,9 +1358,14 @@ _COMMAND_SETTING = re.compile(
 _LFS_VALUE = re.compile(rb"git-lfs (?:clean (?:-- )?%f|filter-process(?: --skip)?)\Z")
 # git-lfs reads `git config --list` by line, so a value can hold a setting.
 _LFS_IN_VALUE = re.compile(rb"[\r\n][^\S\r\n]*lfs\.", re.IGNORECASE)
+# The same for a key: git-lfs takes it to end at the first `=`.
+_LFS_IN_KEY = re.compile(rb"lfs\.[^=]*=")
+# Another file with settings.
+_INCLUDE = re.compile(rb"include(?:if\..*)?\.path\Z", re.DOTALL)
 # A partial clone: git downloads an object it left out when a command needs it ...
+# The name can be missing; git then takes it to be empty.
 _PARTIAL_CLONE = re.compile(
-    rb"(?:extensions\.partialclone|remote\..*\.(?:promisor|partialclonefilter))\Z", re.DOTALL)
+    rb"(?:extensions\.partialclone|remote\.(?:.*\.)?(?:promisor|partialclonefilter))\Z", re.DOTALL)
 # ... by the remote's URL, unless one of these changes how.
 _TRANSPORT_SETTING = re.compile(
     rb"(?:core\.(?:sshcommand|gitproxy|askpass|alternaterefscommand|gvfs|unsetenvvars)|gvfs\..*|gc\.recentobjectshook"
@@ -1420,7 +1457,7 @@ def _names_commands(settings):
         if _COMMAND_SETTING.match(key) and value and not (
                 key.startswith(b"filter.lfs.") and _LFS_VALUE.match(value)):
             return True
-        if _LFS_IN_VALUE.search(value):
+        if _LFS_IN_VALUE.search(value) or _LFS_IN_KEY.match(key):
             return True
     promisors = {value if key.startswith(b"extensions.") else key[len(b"remote."):].rpartition(b".")[0]
                  for key, value in settings if _PARTIAL_CLONE.match(key)}
@@ -1496,19 +1533,66 @@ def _other_repo_with_commands(cwd):
         return out
 
 
+def _only_empty_git_entries(top):
+    """True when there is nothing in the `.git` of `top`, nor in any above it:
+    then git finds no repository from any folder below either."""
+    while top:
+        entry = os.path.join(top, ".git")
+        if os.path.islink(entry) or (os.listdir(entry) if os.path.isdir(entry) else os.path.getsize(entry)):
+            return False
+        parent = os.path.dirname(top)
+        top = _folder_with_git_entry(parent) if parent != top else None
+    return True
+
+
+def _is_plain_path(base, path):
+    """True when `path`, as git would take it in `base`, goes through no link."""
+    real = os.path.realpath(os.path.join(base, path))
+    return os.path.normcase(real) == os.path.normcase(os.path.normpath(os.path.join(base, path)))
+
+
+def _has_linked_settings(top):
+    """True when the way from `top` to its settings goes through a link."""
+    base = os.path.realpath(top)
+    git_dir = os.path.join(base, ".git")
+    if os.path.islink(git_dir):
+        return True
+    if os.path.isfile(git_dir):
+        with _open_file(git_dir) as f:
+            named = os.fsdecode(f.read(8192)).partition("gitdir:")[2].strip("\r\n ")
+        if not named or not _is_plain_path(base, named):
+            return True
+        git_dir = os.path.normpath(os.path.join(base, named))
+    common = git_dir
+    shared = os.path.join(git_dir, "commondir")
+    if os.path.islink(shared):
+        return True
+    if os.path.isfile(shared):
+        with _open_file(shared) as f:
+            named = os.fsdecode(f.read(8192)).strip("\r\n ")
+        if not named or not _is_plain_path(git_dir, named):
+            return True
+        common = os.path.normpath(os.path.join(git_dir, named))
+    return any(os.path.islink(p) for p in (
+        os.path.join(common, "config"), os.path.join(git_dir, "config.worktree"), common))
+
+
 def _is_other_repo_with_commands(top, project):
     if _is_session_checkout(top, project):
         return False
+    # A folder where git stops with an error is left out as well.
     try:
         settings = _own_settings(top)
     except ValueError:
         if not _git_paths(top, "rev-parse", "--absolute-git-dir"):
-            return False  # as below
+            return not _only_empty_git_entries(top)
         raise
-    out = _names_commands(settings) or not _reads_as_text(top)
+    out = (_names_commands(settings) or any(_INCLUDE.match(key) for key, _ in settings)
+           or not _reads_as_text(top) or _has_linked_settings(top))
     named = _git_paths(top, "rev-parse", "--show-toplevel")
     if not named:
-        if not _git_paths(top, "rev-parse", "--absolute-git-dir"):
+        if (not _git_paths(top, "rev-parse", "--absolute-git-dir")
+                and _only_empty_git_entries(top)):
             return False  # git finds no repository and runs nothing
         out = True
     elif not _same_dir(named[0], top):
@@ -1518,7 +1602,8 @@ def _is_other_repo_with_commands(top, project):
         if any(key == b"core.worktree" for key, _ in settings) or not _is_below(top, [named[0]]):
             out = True
         else:
-            return not _reads_as_text(top) or _is_other_repo_with_commands(named[0], project)
+            return (not _reads_as_text(top) or os.path.islink(os.path.join(top, ".git"))
+                    or _is_other_repo_with_commands(named[0], project))
     return out and not _is_session_repo(top, project)
 
 
@@ -1700,9 +1785,9 @@ def _git_range_parents(repo_root, base, head="HEAD"):
         return {}
 
 
-def _git_merge_resolved_files(repo_root, merge_sha):
+def _git_merge_resolved_files(repo_root, merge_sha, timeout=30):
     """(path, combined-diff hunks) for each source file a merge changed itself,
-    or None on error.
+    or None on error, also when git takes longer than `timeout` seconds.
 
     The combined diff shows only lines that match none of the merge's parents:
     conflict resolutions and hand edits. A clean merge has none, and neither
@@ -1712,7 +1797,7 @@ def _git_merge_resolved_files(repo_root, merge_sha):
         r = subprocess.run(
             [*GIT_CMD, "diff-tree", "--cc", "-M", "--no-commit-id", "-r", "--no-color",
              "--no-ext-diff", "--no-textconv", merge_sha],
-            cwd=repo_root, capture_output=True, timeout=30,
+            cwd=repo_root, capture_output=True, timeout=timeout,
         )
         if r.returncode != 0:
             return None
@@ -1806,8 +1891,7 @@ def turn_commit_shas(repo_root, since, until, head_before=None):
     since = int(since)
     entries = []
     for line in r.stdout.decode("utf-8", errors="replace").split("\n"):
-        # 40 digits only: the reviewed record knows no SHA-256 ids.
-        m = re.match(r"([0-9a-f]{40}) HEAD@\{(\d+)\} commit(?! \((?:merge|cherry-pick)\))", line)
+        m = re.match(r"([0-9a-f]{40}(?:[0-9a-f]{24})?) HEAD@\{(\d+)\} commit(?! \((?:merge|cherry-pick)\))", line)
         if m and since <= int(m.group(2)) <= until:
             entries.append((m.group(1), int(m.group(2))))
     # Oldest match, as the turn itself can come back to where it started.
@@ -2050,6 +2134,33 @@ def _git_status_porcelain(cwd):
 def _is_ancestor(cwd, maybe_ancestor, descendant):
     """True if `maybe_ancestor` is reachable from `descendant` (i.e. HEAD
     moved forward via commit/merge, not sideways via checkout)."""
+    return _ancestry(cwd, maybe_ancestor, descendant) is True
+
+
+def _has_commit(cwd, rev):
+    """Whether git finds the commit, without downloading it. Raises as
+    subprocess.run does."""
+    return subprocess.run(
+        [*GIT_CMD, "rev-list", "--missing=allow-any", "--no-walk", "--max-count=1", f"{rev}^{{commit}}"],
+        cwd=cwd, capture_output=True, timeout=5, env=no_download_env(),
+    ).returncode == 0
+
+
+def _head_is_unborn(cwd):
+    """True when git says that HEAD names no commit yet, as in a new repository
+    or on an orphan branch. False also when git fails."""
+    try:
+        return subprocess.run(
+            [*GIT_CMD, "rev-parse", "--verify", "-q", "HEAD"],
+            cwd=cwd, capture_output=True, timeout=5,
+        ).returncode == 1
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return False
+
+
+def _ancestry(cwd, maybe_ancestor, descendant):
+    """As _is_ancestor, but None when git failed and the answer is not known. A
+    commit that this repository does not have is no ancestor."""
     if not (is_revision(maybe_ancestor) and is_revision(descendant)):
         return False
     try:
@@ -2060,9 +2171,12 @@ def _is_ancestor(cwd, maybe_ancestor, descendant):
             [*GIT_CMD, "merge-base", "--is-ancestor", maybe_ancestor, descendant],
             cwd=cwd, capture_output=True, timeout=5,
         )
-        return result.returncode == 0
+        if result.returncode in (0, 1):
+            return result.returncode == 0
+        # git answers about the one and not about the other: it has no such commit.
+        return False if _has_commit(cwd, descendant) and not _has_commit(cwd, maybe_ancestor) else None
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        return False
+        return None
 
 
 _DEFAULT_FILE_DIFF_BYTES = 4 * 1024 * 1024
@@ -2264,9 +2378,11 @@ class _ReviewDiffKeeper(_DiffKeeper):
     `file_chars` characters of a file's diff at most and give up on a diff of
     more than `max_files` files. A file keeps that many characters, and an
     empty `+` line for each added line after them: _prioritize_diff_files
-    counts those. A file parse_diff_into_files drops keeps the lines before
-    its content, which say where it came from. Past `max_files` only what the
-    parser needs to list each file is kept, for the ones already read too.
+    counts those. Files that within_file_limit leaves out keep no content once
+    there are more than `max_files`, and do not count towards giving up. A file
+    parse_diff_into_files drops keeps the lines before its content, which say
+    where it came from. Past `max_files` only what the parser needs to list
+    each file is kept, for the ones already read too.
     What comes before the first file (`git show` prints the commit there) is
     not kept."""
 
@@ -2275,9 +2391,11 @@ class _ReviewDiffKeeper(_DiffKeeper):
         self._max_files = max_files
         self._file_chars = file_chars
         self._files = set()   # with a hunk, so far
+        self._later = set()   # those of a kind within_file_limit leaves out first
         self._heads = []      # each section, cut down to list its file
         self._section = []
         self._path = None
+        self._full = False    # whether its content is kept
         # What the section still takes, and the added lines after that.
         self._chars_left = self._bytes_left = 0
         self._more_added = 0
@@ -2288,7 +2406,12 @@ class _ReviewDiffKeeper(_DiffKeeper):
         self._head_bytes = 0
 
     def _over(self):
-        return len(self._files) > self._max_files
+        return len(self._files) - len(self._later) > self._max_files
+
+    def _takes(self, path):
+        if self._over():
+            return False
+        return len(self._files) <= self._max_files or not _is_later_kind(path)
 
     def _begin(self, header):
         self._end_section()
@@ -2297,7 +2420,8 @@ class _ReviewDiffKeeper(_DiffKeeper):
         path = paths and (paths[1] or paths[0])
         self._path = path if path and _section_is_reviewable(path, paths[0]) else None
         self._head_bytes = self._chars_left = 3 * len(header) + 512
-        if self._path and not self._over():
+        self._full = bool(self._path) and self._takes(self._path)
+        if self._full:
             # More than the review takes, so it still says the file was cut.
             self._chars_left += self._file_chars + 1
         # Text that is not UTF-8 can be all continuation bytes.
@@ -2316,7 +2440,7 @@ class _ReviewDiffKeeper(_DiffKeeper):
             self._chars_left -= len(piece.translate(None, _UTF8_CONTINUATION))
             self._after_nl = piece.endswith(b"\n")
             start += len(piece)
-        if start < end and self._path and not self._over():
+        if start < end and self._full:
             self._more_added += (buf.count(b"\n+", start, end)
                                  + (self._after_nl and buf.startswith(b"+", start)))
             self._after_nl = buf.endswith(b"\n", start, end)
@@ -2336,6 +2460,8 @@ class _ReviewDiffKeeper(_DiffKeeper):
             if at >= 0:
                 head = head[:head.index(b"\n")] + b"\n@@\n"
                 self._files.add(self._path)
+                if _is_later_kind(self._path):
+                    self._later.add(self._path)
         else:
             at = head.find(b"\n--- ")
             head = head[:at + 1] if at >= 0 else head
@@ -2346,7 +2472,7 @@ class _ReviewDiffKeeper(_DiffKeeper):
         if self._over():
             self.parts = self._heads
         else:
-            self.parts.append(data + b"+\n" * more_added if self._path else head)
+            self.parts.append(data + b"+\n" * more_added if self._full else head)
 
 
 def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
@@ -2424,6 +2550,19 @@ def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
             err.close()
 
 
+def unreadable_files(cwd, paths):
+    """Those of `paths` that are files this process cannot open for reading."""
+    closed = set()
+    for path in paths or ():
+        full = os.path.join(cwd, path)
+        if os.path.isfile(full) and not os.path.islink(full):
+            try:
+                open(full, "rb").close()
+            except OSError:
+                closed.add(path)
+    return closed
+
+
 def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_paths=None):
     """
     Get the git diff between the baseline SHA and the current working tree,
@@ -2491,8 +2630,93 @@ def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_pa
         return None
 
 
+# Endings a file has on top of its own while it is a template: `.npmrc.j2` is
+# an `.npmrc`.
+_TEMPLATE_EXTENSIONS = frozenset((
+    '.tmpl', '.tpl', '.gotmpl', '.j2', '.jinja', '.jinja2', '.njk', '.erb', '.eex', '.hbs', '.handlebars',
+    '.mustache', '.liquid', '.ftl',
+))
+
+# Those used for pages only, with no other ending below.
+_PAGE_TEMPLATES = ('.erb', '.eex', '.hbs', '.handlebars', '.mustache', '.liquid')
+
+# `home.page.tmpl`, `welcome.text.erb`, `show.pdf.erb`: an ending that says what
+# the page is for. Other endings the review does not know stay out, because
+# `wg0.conf.j2` is no more code than `wg0.conf`.
+_PAGE_PART_EXTENSIONS = frozenset((
+    '.page', '.layout', '.partial', '.component', '.fragment', '.email', '.mail', '.text', '.turbo_stream',
+    '.xhtml', '.mjml', '.pdf', '.svg', '.rss', '.atom',
+))
+# A Shopify page's other version is `templates/product.<any name>.liquid`.
+_LIQUID_PAGE_RE = re.compile(
+    r'/templates/(?:404|article|blog|cart|collection|index|list-collections|metaobject|page|product|search)'
+    r'\.(?!(?:conf|cnf|cfg|ini|env|key|pem|crt|secrets?|txt|xml)\.)[\w-]+\.liquid')
+
+# Templates with an ending of their own for the whole file: pages, and pages
+# that often hold server code.
+_VIEW_EXTENSIONS = frozenset((
+    '.haml', '.slim', '.tag', '.ascx', '.cshtml', '.vbhtml', '.razor', '.twig', '.pug', '.heex', '.leex', '.gohtml',
+))
+# They declare what other files do.
+_INTERFACE_EXTENSIONS = frozenset(('.graphql', '.gql', '.proto'))
+_SERVER_PAGE_EXTENSIONS = frozenset(('.jsp', '.jspx', '.aspx', '.ashx', '.phtml', '.astro'))
+
+# Kinds of files the review took up after the ones below; counted on their
+# own, to show how much of the reviews they are.
+_LATER_EXTENSIONS = frozenset((
+    # other languages, and other endings of the ones below
+    '.cc', '.cxx', '.hh', '.hxx', '.m', '.mm', '.kts', '.pyw', '.pyx',
+    '.dart', '.ex', '.exs', '.erl', '.pl', '.pm', '.lua', '.r', '.jl', '.zig',
+    '.fs', '.fsx', '.vb', '.clj', '.cljs', '.sol', '.vy',
+    # scripts, builds, infrastructure, interfaces
+    '.bat', '.cmd', '.psm1', '.mk', '.cmake', '.bzl', '.bazel', '.nix', '.bicep',
+)) | _INTERFACE_EXTENSIONS | _TEMPLATE_EXTENSIONS | _VIEW_EXTENSIONS | _SERVER_PAGE_EXTENSIONS
+# Server configuration and dependency lists. Other `.conf`, `.ini`, `.txt` and
+# `.xml` files stay out: they are mostly data, and some hold passwords.
+_LATER_BASENAMES = frozenset((
+    'nginx.conf', 'httpd.conf', 'apache2.conf', '.htaccess', 'haproxy.cfg', 'web.config',
+    'androidmanifest.xml', 'pom.xml', 'go.mod', 'cmakelists.txt',
+))
+# pip's, by the names in use: `product-requirements.txt` is a text.
+_PIP_LIST = (r'(?:base|common|core|main|min|all|full|app|web|api|dev|develop|development|local|debug|docs?|tests?|testing|ci'
+             r'|lint|qa|build|tools?|typing|extras?|optional|runtime|prod|production|stag(?:e|ing)|deploy|pip|python|gpu|cpu)')
+_REQUIREMENTS_RE = re.compile(
+    rf'(?:.*/)?(?:(?:(?:{_PIP_LIST}|constraints)[._-])*(?:requirements|constraints)(?:[._-][\w.-]*)?'
+    r'|(?:requirements|constraints)/[\w.-]+)\.(?:txt|in)')
+
+
+def _is_later_kind(file_path):
+    path = file_path.replace("\\", "/").lower()
+    base = os.path.basename(path)
+    if base.split(".", 1)[0] in SOURCE_CODE_BASENAMES:
+        return False   # `Dockerfile.j2` was always read
+    return (os.path.splitext(base)[1] in _LATER_EXTENSIONS
+            or base in _LATER_BASENAMES
+            or bool(_REQUIREMENTS_RE.fullmatch(path)))
+
+
+def count_later_kinds(diff_files):
+    return sum(1 for file_path, _ in diff_files if _is_later_kind(file_path))
+
+
+def within_file_limit(diff_files, max_files):
+    """A review gives up on more than `max_files` files. Files of the later
+    kinds get the room the others leave, so that they never make it give up on
+    a change it would review without them. Returns the files and how many are
+    left out."""
+    room = max(0, max_files - len(diff_files) + count_later_kinds(diff_files))
+    kept = []
+    for f in diff_files:
+        if _is_later_kind(f[0]):
+            if not room:
+                continue
+            room -= 1
+        kept.append(f)
+    return kept, len(diff_files) - len(kept)
+
+
 # Source file extensions worth reviewing for security
-SOURCE_CODE_EXTENSIONS = {
+SOURCE_CODE_EXTENSIONS = _LATER_EXTENSIONS | {
     '.py', '.js', '.ts', '.jsx', '.tsx', '.go', '.java', '.rb', '.php',
     '.rs', '.c', '.cpp', '.h', '.hpp', '.cs', '.swift', '.kt', '.scala',
     '.html', '.htm', '.ejs', '.yaml', '.yml', '.properties',
@@ -2527,6 +2751,9 @@ NON_SOURCE_EXTENSIONLESS_BASENAMES = {
     'owners', 'copyright',
 }
 
+# Those that are documents as templates too. `todo.hbs` is a page.
+_DOCUMENT_NAME_RE = re.compile(r'(?:licen[cs]e|copying|authors|contributors|changelog|readme|codeowners|copyright)(?:[_-].*)?')
+
 # Directory components and file suffixes that are never worth reviewing even
 # when the extension is in SOURCE_CODE_EXTENSIONS — vendored deps, build
 # output, generated code, minified bundles, lockfiles, protobuf stubs.
@@ -2539,7 +2766,9 @@ SKIP_PATH_PATTERNS = (
 )
 SKIP_FILE_SUFFIXES = (
     '.min.js', '.min.css', '.d.ts', '.d.mts', '.d.cts',
-    '.lock', '_pb2.py', '.pb.go',
+    '.lock', '_pb2.py', '.pb.go', '.pb.cc', '.g.dart', '.freezed.dart',
+    '.pb.dart', '.pbenum.dart', '.pbjson.dart', '.pbgrpc.dart', '.pbserver.dart',
+    '.pbobjc.m', '.pbrpc.m', '.pb.ex',
 )
 
 # Files that hold secrets by naming convention are never sent for review. The
@@ -2588,8 +2817,51 @@ def _skip_secret_shaped(file_path):
     return True
 
 
-def _is_secret_shaped(file_path):
-    base = os.path.basename(file_path.replace("\\", "/")).lower()
+def _without_template_ending(name):
+    stem, ext = os.path.splitext(name)
+    while stem and ext in _TEMPLATE_EXTENSIONS:
+        name = stem
+        stem, ext = os.path.splitext(name)
+    return name
+
+
+# A template that is written to a secret file mostly has no dot: `env.j2`,
+# `pgpass.j2`, `ldap_password.j2`. `forgot_password.tmpl` is a page.
+_SECRET_TEMPLATE_RE = re.compile(
+    r"(?:[\w-]*[_-])?(?:secrets?|credentials?|creds|passwords|passwd|htpasswd|pgpass|netrc|npmrc|pypirc"
+    r"|(?:dot)?env(?:rc|[_-]?(?:file|vars?))?|environment|api[_-]?keys?|kubeconfig|s3cfg|vault[_-]?token"
+    r"|(?:private|secret|access|signing|encryption|host|ssh|ssl|tls|rsa|ecdsa|ed25519)[_-]?key)"
+    r"|(?!.*(?:forgot|lost|reset|recover|change|update|edit|new|set|create|confirm|enter|your|user|login|show|_form)[_-])"
+    r"[\w-]*[a-z0-9][_-]pass(?:word)?"
+    r"|git-credentials|dockercfg|boto|authinfo|smbcredentials|(?:bash|zsh)_history|[a-z]{2,}rc")
+
+
+def _is_secret_template(name, full):
+    """Whether `name`, which the template `full` stands for, is a secret file's."""
+    stem, ext = os.path.splitext(name)
+    ext = ext.partition('+')[0]
+    if name == 'claude.json' or name == 'password' and full.endswith('.j2'):
+        return True
+    return (ext not in SOURCE_CODE_EXTENSIONS and ext not in _PAGE_PART_EXTENSIONS
+            and bool(_SECRET_TEMPLATE_RE.fullmatch(stem)))
+
+
+def _is_readable_template(path):
+    """Whether the review reads a template, by the file it stands for."""
+    name = _without_template_ending(os.path.basename(path))
+    target = _chezmoi_target(name)[0]
+    stem, inner = os.path.splitext(target)
+    inner, _, variant = inner.partition('+')   # `show.html+phone.erb`
+    if not inner and not target.startswith('.'):
+        return not _DOCUMENT_NAME_RE.fullmatch(name)
+    return (_is_reviewable_source(target)
+            or inner in _PAGE_PART_EXTENSIONS
+            or bool(variant) and inner in SOURCE_CODE_EXTENSIONS
+            or bool(_LIQUID_PAGE_RE.search('/' + path)))
+
+
+def _chezmoi_target(base):
+    """The name chezmoi writes a source file to, and whether it is encrypted."""
     target = base
     encrypted = False
     stripped = True
@@ -2603,11 +2875,19 @@ def _is_secret_shaped(file_path):
                 break
     if target.startswith('dot_'):
         target = '.' + target[4:]
+    return target, encrypted
+
+
+def _is_secret_shaped(file_path, dotless=True):
+    """`dotless`: also a template such as `env.j2`."""
+    full = os.path.basename(file_path.replace("\\", "/")).lower()
+    base = _without_template_ending(full)
+    target, encrypted = _chezmoi_target(base)
     ext = os.path.splitext(target)[1]
     if encrypted and ext in _ENCRYPTED_DATA_EXTENSIONS:
         return True
     for name in {base, target}:
-        if name.startswith('.env'):
+        if name.startswith('.env') or dotless and base != full and _is_secret_template(name, full):
             return True
         if name in _SSH_PRIVATE_KEY_BASENAMES or name in _CREDENTIAL_BASENAMES:
             return True
@@ -2637,7 +2917,7 @@ _NOT_SECRET_NAME_PARTS = frozenset((
 
 
 def _is_secret_named(file_path):
-    base = os.path.basename(file_path.replace("\\", "/")).lower()
+    base = _without_template_ending(os.path.basename(file_path.replace("\\", "/")).lower())
     parts = base.lstrip('.').split('.')
     if len(parts) < 2 or '.' + parts[-1] not in _SECRET_NAMED_DATA_EXTENSIONS:
         return False
@@ -2683,11 +2963,25 @@ _LOW_PRIORITY_PATH_TOKENS = (
 )
 
 
+def _is_view(low):
+    """Whether a lowercase path is a page, or declares an interface.
+    `deploy.sh.j2` is a script."""
+    ext = os.path.splitext(low)[1]
+    if ext not in _TEMPLATE_EXTENSIONS:
+        return ext in _VIEW_EXTENSIONS or ext in _INTERFACE_EXTENSIONS
+    name = _without_template_ending(os.path.basename(low))
+    inner = os.path.splitext(name)[1].partition('+')[0]
+    return name.split('.', 1)[0] not in SOURCE_CODE_BASENAMES and not _is_later_kind(name) and (
+        inner in ('', '.html', '.htm') or inner not in SOURCE_CODE_EXTENSIONS)
+
+
 def _prioritize_diff_files(diff_files, cap):
     """When `diff_files` exceeds `cap`, return the top-`cap` by security
     relevance plus the count dropped. Otherwise return (diff_files, 0).
 
-    Score = (risk_tokens_in_path, not_low_priority, added_lines). The
+    Score = (risk_tokens_in_path, not_low_priority, not_a_view, added_lines).
+    The path of a view does not count as risk: a framework's `views/` folder
+    must not take the places of models and services. The
     added-lines proxy is `content.count('\\n+')` which counts diff additions
     cheaply without re-parsing hunks. This is a heuristic, not a guarantee —
     the goal is to review the likely-dangerous subset of an over-cap diff
@@ -2696,7 +2990,8 @@ def _prioritize_diff_files(diff_files, cap):
     in them concentrate in a handful of api/client/route files.
     """
     if len(diff_files) <= cap:
-        return diff_files, 0
+        # The prompt is filled in this order, up to a limit in bytes.
+        return sorted(diff_files, key=lambda f: _is_view(f[0].lower())), 0
 
     def _score(item):
         fp, content = item
@@ -2706,7 +3001,10 @@ def _prioritize_diff_files(diff_files, cap):
         # `migrations/001.py` not `/migrations/001.py`). Same trick as
         # _is_reviewable_source.
         low_slashed = "/" + low
-        risk = sum(1 for t in _SECURITY_RISK_PATH_TOKENS if t in low)
+        view = _is_view(low)
+        server_page = low.endswith(tuple(_SERVER_PAGE_EXTENSIONS))
+        risk = 0 if view else sum(1 for t in _SECURITY_RISK_PATH_TOKENS
+                                  if t in low and not (server_page and t == "view"))
         low_prio = (
             fp.endswith(_LOW_PRIORITY_SUFFIXES)
             or any(t in low_slashed for t in _LOW_PRIORITY_PATH_TOKENS)
@@ -2715,7 +3013,7 @@ def _prioritize_diff_files(diff_files, cap):
         # any literal '+' at line start in context, but it's a consistent
         # ordinal across files in the same diff which is all we need.
         added = content.count("\n+")
-        return (risk, not low_prio, added)
+        return (risk, not low_prio, not view, added)
 
     ranked = sorted(diff_files, key=_score, reverse=True)
     return ranked[:cap], len(diff_files) - cap
@@ -2734,7 +3032,11 @@ def _is_reviewable_source(file_path):
     if file_path.endswith(SKIP_FILE_SUFFIXES):
         return False
     ext = os.path.splitext(file_path)[1].lower()
+    if ext in _TEMPLATE_EXTENSIONS:
+        return _is_readable_template(norm.lower())
     if ext in SOURCE_CODE_EXTENSIONS:
+        return True
+    if _is_later_kind(file_path):
         return True
     base = os.path.basename(file_path).lower()
     # Accept dot-suffixed variants too: `Dockerfile.dev`, `Makefile.am`,
@@ -2843,7 +3145,14 @@ def _section_is_reviewable(file_path, old_path):
     """Whether a diff section is sent for review: a source file, and not one
     renamed away from a secret-shaped name, which still carries the secret's
     content."""
-    return _is_reviewable_source(file_path) and not _skip_secret_shaped(old_path)
+    if not _is_reviewable_source(file_path):
+        return False
+    # `api_keys.hbs` can as well be a page that became `ApiKeys.vue`.
+    new = os.path.splitext(_without_template_ending(os.path.basename(file_path).lower()))[1]
+    if (old_path.lower().endswith(_PAGE_TEMPLATES) and new in _CODE_EXTENSIONS
+            and not _is_secret_shaped(old_path, dotless=False)):
+        return True
+    return not _skip_secret_shaped(old_path)
 
 
 def _rename_of(lines):
@@ -2953,18 +3262,23 @@ def _is_secret_stem(file_path):
 def _is_secret_text(file_path):
     """Whether a name says the file holds secrets, if it is not a code name."""
     path = "/" + file_path.replace("\\", "/").lower()
+    # `passwords/edit.html.erb` and `tokens/index.hbs` are pages, `keys/wg0.j2` is not.
+    ext = os.path.splitext(_without_template_ending(path))[1]
+    if not ext and path.endswith(_PAGE_TEMPLATES):
+        ext = '.html'
     return (_is_secret_shaped(file_path)
-            or os.path.splitext(path)[1] not in _CODE_EXTENSIONS
+            or ext not in _CODE_EXTENSIONS
             and os.path.basename(path) not in SOURCE_CODE_BASENAMES
             and (_is_secret_stem(path) or bool(_SECRET_TEXT_RE.search(path))))
 
 
 def _is_text_turned_code(old_path, new_path):
     ext = os.path.splitext(new_path)[1].lower()
-    return (os.path.splitext(old_path)[1].lower() in _TEXT_EXTENSIONS
+    return (os.path.splitext(_without_template_ending(old_path.lower()))[1] in _TEXT_EXTENSIONS
             and not _is_secret_text(old_path) and not _is_secret_stem(new_path)
             and (ext in _CODE_EXTENSIONS
-                 or os.path.basename(new_path).lower() in SOURCE_CODE_BASENAMES)
+                 or os.path.basename(new_path).lower() in SOURCE_CODE_BASENAMES
+                 or _is_later_kind(new_path))
             and _section_is_reviewable(new_path, old_path)
             and not _is_reviewable_source(old_path))
 

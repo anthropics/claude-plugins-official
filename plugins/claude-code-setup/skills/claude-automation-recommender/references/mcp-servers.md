@@ -125,9 +125,22 @@ MCP (Model Context Protocol) servers extend Claude's capabilities by connecting 
 
 | Recommend When | Examples |
 |----------------|----------|
-| Linear workspace | Issue references like `ABC-123` |
+| Linear workspace | `linear.app` links, a `.linear` directory |
 | Sprint planning | Backlog management |
 | Issue creation from code | Auto-create issues for TODOs |
+
+### Atlassian MCP
+**Best for**: Teams using Jira for issues, Confluence for docs, or Bitbucket Cloud for repositories
+
+| Recommend When | Examples |
+|----------------|----------|
+| Jira project | `*.atlassian.net/browse/` links |
+| Confluence docs | `*.atlassian.net/wiki/` links |
+| Bitbucket Cloud repository | `.git` with `bitbucket.org` remote, `bitbucket-pipelines.yml` (the workspace must be linked to an Atlassian organization) |
+
+**Value**: Claude can read and update Jira issues, search and write Confluence pages, and work with Bitbucket Cloud pull requests. Available as the `atlassian` plugin (`/plugin` > Discover).
+
+**Linear or Jira?** Both use issue keys like `ABC-123`, so a key alone doesn't show which one a team uses. Look for links, and ask the user if there are none.
 
 ---
 
@@ -158,7 +171,7 @@ MCP (Model Context Protocol) servers extend Claude's capabilities by connecting 
 
 ---
 
-## Monitoring & Observtic
+## Monitoring & Observability
 
 ### Sentry MCP
 **Best for**: Error tracking and debugging
@@ -268,7 +281,9 @@ MCP (Model Context Protocol) servers extend Claude's capabilities by connecting 
 | `convex` in deps, `convex/` directory, or `convex.json` | Convex MCP |
 | `pg` or `postgres` | PostgreSQL MCP |
 | GitHub remote | GitHub MCP |
-| `.linear` or Linear refs | Linear MCP |
+| `.linear` or `linear.app` links | Linear MCP |
+| `*.atlassian.net` links | Atlassian MCP |
+| `bitbucket.org` remote or `bitbucket-pipelines.yml` | Atlassian MCP |
 | `@aws-sdk/*` | AWS MCP |
 | `@sentry/*` | Sentry MCP |
 | `docker-compose.yml` | Docker MCP |

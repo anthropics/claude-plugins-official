@@ -25,7 +25,7 @@ import session_state
 from gitutil import (
     GIT_CMD,
     _git_dir, _git_toplevel, _stay_out, _git_status_porcelain,
-    _git_rev_parse_head, _is_ancestor, _git_name_only, _temp_index,
+    _git_rev_parse_head, _ancestry, _head_is_unborn, _git_name_only, _temp_index,
     _secret_rename_origins, index_entry_count,
 )
 from session_state import load_state, with_locked_state
@@ -269,6 +269,8 @@ def consume_stop_state(session_id, clear=True, prompt_id=None):
             "fire_count_expired": expired and state.get("stop_hook_fire_count", 0) > 0,
             "previous_findings": [] if findings_expired else list(state.get("previous_findings", [])),
             "reviewed_diff_hash": state.get("reviewed_diff_hash"),
+            # How many Stops in a row kept their paths because git failed.
+            "git_failures": state["git_failures"] if isinstance(state.get("git_failures"), int) else 0,
             # State lost or overwritten since the last Stop (session_state).
             "state_resets": state.get("state_resets", 0),
             "state_overwrites": state.get("state_overwrites", 0),
@@ -306,7 +308,7 @@ def consume_stop_state(session_id, clear=True, prompt_id=None):
         "baseline_kept": 0, "turn_started": None,
         "fire_count": 0, "fire_count_expired": False, "previous_findings": [],
         "reviewed_diff_hash": None, "state_resets": 0, "state_overwrites": 0,
-        "baseline_fail": 0, "turn_touched": [], "custom_rules": {},
+        "baseline_fail": 0, "turn_touched": [], "custom_rules": {}, "git_failures": 0,
     }
 
 
@@ -444,7 +446,7 @@ def record_reviewed_diff(session_id, diff_hash):
     with_locked_state(session_id, _save)
 
 
-def restore_unreviewed_stop_state(session_id, paths, baseline_sha):
+def restore_unreviewed_stop_state(session_id, paths, baseline_sha, baseline=None):
     """Put consumed touched_paths back so the next Stop reviews them.
 
     consume_stop_state cleared touched_paths on disk; if Stop then exits
@@ -453,6 +455,10 @@ def restore_unreviewed_stop_state(session_id, paths, baseline_sha):
     guard, and re-baseline past the unreviewed edits. Restoring keeps the
     guard armed. Prepend+dedupe so any concurrent next-turn PostToolUse
     appends survive.
+
+    baseline: what consume_stop_state gave. With it, the baseline of a prompt
+    that came in the meantime in the same checkout gives way to this earlier
+    one: that one already holds the edits.
     """
     if not paths:
         return
@@ -465,7 +471,31 @@ def restore_unreviewed_stop_state(session_id, paths, baseline_sha):
         state["touched_paths"] = merged
         if baseline_sha and not state.get("baseline_sha"):
             state["baseline_sha"] = baseline_sha
+        elif baseline and baseline_sha:
+            # Also the one put aside for a turn that has a second message. A
+            # later prompt with no edits to tracked files has the same SHA, and
+            # lists the new files.
+            for held in (state, state.get("turn_baseline")):
+                if (isinstance(held, dict) and held.get("baseline_root") == baseline["baseline_root"]
+                        and any(held.get(key) != baseline[key] for key in ("baseline_sha", "prompt_at"))):
+                    for key in BASELINE_KEYS:
+                        if baseline[key]:
+                            held[key] = baseline[key]
+                        else:
+                            held.pop(key, None)
+                    # Even when empty: without it every untracked file looks new.
+                    held["untracked_at_baseline"] = baseline["untracked_at_baseline"]
+                    held["baseline_kept"] = KEPT_UNREVIEWED
     with_locked_state(session_id, _restore)
+
+
+def save_git_failures(session_id, n):
+    def _save(state):
+        if n:
+            state["git_failures"] = n
+        else:
+            state.pop("git_failures", None)
+    with_locked_state(session_id, _save)
 
 
 # state["baseline_kept"]: why a prompt left an earlier turn's baseline in
@@ -729,7 +759,7 @@ def capture_git_baseline(cwd):
 # `.git/claude-trailers`) so it survives across sessions and is per-clone.
 #
 # Format: one line per reviewed sha, append-only:
-#   <40-hex-sha>\t<unix-ts>\t<pv>\t<vulns_found>
+#   <full-sha>\t<unix-ts>\t<pv>\t<vulns_found>
 #
 # The trailing columns are observability only — load reads just the sha set.
 # GC keeps the last _REVIEWED_SHAS_CAP entries; the file is small (~64 bytes
@@ -749,7 +779,7 @@ def capture_git_baseline(cwd):
 # `.git/claude-trailers`) so it survives across sessions and is per-clone.
 #
 # Format: one line per reviewed sha, append-only:
-#   <40-hex-sha>\t<unix-ts>\t<pv>\t<vulns_found>
+#   <full-sha>\t<unix-ts>\t<pv>\t<vulns_found>
 #
 # The trailing columns are observability only — load reads just the sha set.
 # GC keeps the last _REVIEWED_SHAS_CAP entries; the file is small (~64 bytes
@@ -805,7 +835,8 @@ def _open_own_file(path, flags, mode=0o666):
 
 
 def _is_full_sha(sha):
-    return len(sha) == 40 and all(c in "0123456789abcdef" for c in sha)
+    """True for a full commit id, also in a SHA-256 repository (64 digits)."""
+    return gitutil.is_object_id(sha)
 
 
 def _reviewed_shas_path(repo_root):
@@ -814,7 +845,7 @@ def _reviewed_shas_path(repo_root):
 
 
 def _load_reviewed_shas(repo_root, _gd=None):
-    """Set of full 40-hex shas previously reviewed in this clone."""
+    """Set of full-length shas previously reviewed in this clone."""
     p = (os.path.join(_gd, _REVIEWED_SHAS_BASENAME) if _gd
          else _reviewed_shas_path(repo_root))
     if not p or not os.path.exists(p):
@@ -831,52 +862,84 @@ def _load_reviewed_shas(repo_root, _gd=None):
     return out
 
 
+def _record_lock(fd, wait_s=0.5):
+    """Whether the record open as `fd` was locked. Its close unlocks it."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            if _flock_nb(fd, exclusive=True):
+                return True
+        except OSError:
+            return False  # no locks here
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.005)
+
+
+def _open_record(p):
+    # Another program can have the file open for a moment (Windows), and two
+    # hooks can meet while replacing something else of that name.
+    for last in (False, False, True):
+        try:
+            return open(p, "a+b", buffering=0, opener=_open_own_file)
+        except OSError:
+            if last:
+                raise
+            time.sleep(0.01)
+
+
 def _append_reviewed_shas(repo_root, shas, vulns_found=0):
     """Record that `shas` were reviewed. Best-effort; never raises.
 
-    Uses fcntl.flock for the read-gc-write; appends are O_APPEND-atomic but
-    GC needs the lock so concurrent CC sessions in the same clone don't race
-    each other's truncation. The findings go out after this call, so it waits
-    for the lock only a moment, then appends without it.
+    Done under a lock, on Windows too: an append there is a seek and a write,
+    and two at once overwrite each other. The findings go out after this
+    call, so it waits for the lock only a moment, then appends without it.
     """
     p = _reviewed_shas_path(repo_root)
     if not p or not shas:
         return
-    import time as _time
-    ts = int(_time.time())
+    ts = int(time.time())
     pv = _PV or 0
-    lines = [f"{s}\t{ts}\t{pv}\t{int(vulns_found)}\n" for s in shas]
+    rows = [f"{s}\t{ts}\t{pv}\t{int(vulns_found)}\n" for s in shas]
     try:
-        import fcntl
-        with open(p, "a+", errors="replace", opener=_open_own_file) as f:
-            if not _seen_lock(f.fileno()):
-                raise OSError("record is locked")
-            try:
-                f.seek(0)
-                existing = f.read(_OWN_FILE_MAX_BYTES).splitlines(keepends=True)
-                # Dedup by sha (first column) — keep newest, then cap.
-                seen = set()
-                merged = []
-                for ln in (existing + lines)[::-1]:
-                    sha = ln.split("\t", 1)[0].strip()
-                    if sha and sha not in seen:
-                        seen.add(sha)
-                        merged.append(ln if ln.endswith("\n") else ln + "\n")
-                merged = merged[:_REVIEWED_SHAS_CAP][::-1]
-                f.seek(0)
-                f.truncate()
-                f.writelines(merged)
-                f.flush()  # while the lock is still held
-            finally:
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-    except (OSError, ImportError):
-        # fcntl unavailable (Windows), lock held or write failed — degrade to
-        # plain append; cap enforcement happens on the next locked write.
-        try:
-            with open(p, "a", opener=_open_own_file) as f:
-                f.writelines(lines)
-        except OSError:
-            pass
+        with _open_record(p) as f:
+            locked = _record_lock(f.fileno())
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - 1))
+            # A torn last row must not swallow the first one of these.
+            torn = size > 0 and f.read(1) != b"\n"
+            f.write(b"\n" * torn + "".join(rows).encode("utf-8", "replace"))
+            if locked:
+                _cut_reviewed_shas(p, f)
+    except Exception:
+        pass
+
+
+def _cut_reviewed_shas(p, f):
+    """Bring the record, open and locked as `f`, down to one row per sha and
+    _REVIEWED_SHAS_CAP rows, the newest. Readers and, when the lock was not
+    to be had, other writers do not wait for it: the rows are written over
+    the old ones and the rest cut off after that, if nothing was added."""
+    f.seek(0)
+    data = b""
+    while len(data) < _OWN_FILE_MAX_BYTES:
+        more = f.read(_OWN_FILE_MAX_BYTES - len(data))
+        if not more:
+            break
+        data += more
+    lines = data.splitlines(keepends=True)
+    kept = {}
+    for ln in reversed(lines):
+        sha = ln.split(b"\t", 1)[0].strip()
+        if sha and sha not in kept:
+            kept[sha] = ln if ln.endswith(b"\n") else ln + b"\n"
+    merged = b"".join(list(kept.values())[:_REVIEWED_SHAS_CAP][::-1])
+    # Not longer: it goes over what is there.
+    if len(merged) >= len(data) or os.fstat(f.fileno()).st_size != len(data):
+        return
+    with open(p, "r+b", buffering=0, opener=_open_own_file) as g:
+        if g.write(merged) == len(merged) and os.fstat(g.fileno()).st_size == len(data):
+            g.truncate(len(merged))
 
 
 # ─── commits of a turn, count only ──────────────────────────────────────────
@@ -1146,7 +1209,7 @@ _UNLINK_BEFORE_CLOSE = os.name != "nt"
 
 
 def _full_shas(repo_root, shas):
-    """Resolve abbreviated commit refs to full 40-hex shas; drops unresolved."""
+    """Resolve abbreviated commit refs to full-length shas; drops unresolved."""
     out = []
     for s in shas:
         try:
@@ -1283,7 +1346,7 @@ def _sweep_inflight(gd):
 
 
 def _mark_inflight(repo_root, shas):
-    """Claim `shas` (full 40-hex) for the review this process is about to
+    """Claim `shas` (full-length) for the review this process is about to
     run, until the process ends. Best-effort; never raises. A commit another
     live review holds stays with that review."""
     try:
@@ -1554,6 +1617,9 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
 
     Also returns the untracked subset of review_set so get_git_diff can do
     a targeted `add -N -- <files>` instead of a whole-tree scan.
+
+    metrics["commits_unread"] is there when git failed on the commits of this
+    turn: the files they changed are then missing from the review set.
     """
     repo = _git_toplevel(cwd) or cwd
     if not isinstance(untracked_at_baseline, dict):
@@ -1598,9 +1664,16 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
 
     diff_base = "HEAD"
     current_head = _git_rev_parse_head(repo)
-    if (head_at_capture and current_head and head_at_capture != current_head
-            and _is_ancestor(repo, head_at_capture, current_head)):
-        dirty_now |= _git_name_only(repo, f"{head_at_capture}..HEAD") or set()
+    if not head_at_capture or head_at_capture == current_head:
+        moved_on = False
+    elif current_head:
+        moved_on = _ancestry(repo, head_at_capture, current_head)
+    else:
+        moved_on = False if _head_is_unborn(repo) else None
+    committed = _git_name_only(repo, f"{head_at_capture}..HEAD") if moved_on else None
+    commits_unread = moved_on is None or (moved_on and committed is None)
+    if moved_on:
+        dirty_now |= committed or set()
         diff_base = head_at_capture
 
     # changed_since: tracked files vs the turn baseline (no `add -N` — the
@@ -1633,6 +1706,8 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
         "review_set_count": len(review_set),
     }
     # Only emit when nonzero to stay under the 10-key telemetry cap.
+    if commits_unread:
+        metrics["commits_unread"] = True
     if preexisting_unchanged:
         metrics["preexisting_untracked_excluded"] = len(preexisting_unchanged)
     if secret_origins:
