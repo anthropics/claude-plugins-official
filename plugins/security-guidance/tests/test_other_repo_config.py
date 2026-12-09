@@ -1298,6 +1298,56 @@ def test_settings_behind_a_link(project, tmp_path, how, kept):
     assert (gitutil._git_toplevel(str(other)) is not None) is kept
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links and folder names Windows does not allow")
+@pytest.mark.parametrize("line, name", [("gitdir:  d\n", " d"), ("gitdir: d \n", "d ")])
+def test_settings_behind_a_link_with_a_space_in_its_name(project, line, name):
+    other = new_repo(project / "lib")
+    (other / ".git").rename(other / "data")
+    (other / name).symlink_to("data")
+    (other / ".git").write_text(line)
+    assert gitutil._git_toplevel(str(other)) is None
+
+
+@pytest.mark.parametrize("how, kept", [
+    ("borrowed", False), ("worktree", True), ("borrowed-worktree", False), ("submodule", True),
+    ("moved-worktree", True), ("worktree-of-its-own-making", False)])
+def test_git_file_that_leads_out_of_its_folder(project, tmp_path, how, kept):
+    elsewhere = new_repo(tmp_path / "elsewhere")
+    other = project / "lib"
+    if how == "submodule":
+        outer = new_repo(project / "outer")
+        git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", elsewhere.as_posix(), "lib")
+        other = outer / "lib"
+    elif how == "borrowed":
+        other.mkdir()
+        (other / ".git").write_text(f"gitdir: {(elsewhere / '.git').as_posix()}\n")
+    else:
+        git(elsewhere, "worktree", "add", "-q", str(other))
+        if how == "borrowed-worktree":
+            fake = project / "fake"
+            fake.mkdir()
+            (fake / ".git").write_text((other / ".git").read_text())
+            other = fake
+        elif how == "moved-worktree":
+            other = other.rename(project / "moved")
+        elif how == "worktree-of-its-own-making":
+            # A git directory beside it, which only says that it is a worktree.
+            data = project / "data"
+            (elsewhere / ".git" / "worktrees" / "lib").rename(data)
+            (data / "commondir").write_text((elsewhere / ".git").as_posix() + "\n")
+            (other / ".git").write_text(f"gitdir: {data.as_posix()}\n")
+    assert (gitutil._git_toplevel(str(other)) is not None) is kept
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions")
+def test_settings_behind_a_junction(project):
+    other = new_repo(project / "lib")
+    (other / ".git").rename(other / "data")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(other / ".git"), str(other / "data")],
+                   check=True, capture_output=True)
+    assert gitutil._git_toplevel(str(other)) is None
+
+
 @pytest.mark.parametrize("what", ["worktree", "other", "session"])
 def test_config_that_lists_too_much(project, tmp_path, monkeypatch, what):
     repo = project
