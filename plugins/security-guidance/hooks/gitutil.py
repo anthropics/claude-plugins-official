@@ -30,7 +30,7 @@ import tempfile
 import threading
 import time
 
-from _base import debug_log
+from _base import _is_link, debug_log
 from extensibility import _same_dir
 
 
@@ -1545,36 +1545,86 @@ def _only_empty_git_entries(top):
     return True
 
 
+def _leads_elsewhere(path):
+    """True for a symbolic link, and on Windows also for a junction."""
+    if os.path.islink(path):
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    # False only when it is known to be no link.
+    return os.name == "nt" and _is_link(path, st, os.readlink) is not False
+
+
 def _is_plain_path(base, path):
     """True when `path`, as git would take it in `base`, goes through no link."""
     real = os.path.realpath(os.path.join(base, path))
     return os.path.normcase(real) == os.path.normcase(os.path.normpath(os.path.join(base, path)))
 
 
+def _named_in(file, after=b""):
+    """The path in a `.git` or `commondir` file, read as git reads it: only
+    what follows `after`, without the newlines at the end."""
+    with _open_file(file) as f:
+        data = f.read(8192)
+    return os.fsdecode(data[len(after):].rstrip(b"\r\n")) if data.startswith(after) else ""
+
+
 def _has_linked_settings(top):
-    """True when the way from `top` to its settings goes through a link."""
+    """True when the way from `top` to its settings goes through a link, or
+    leads to a repository elsewhere that does not know of `top`."""
     base = os.path.realpath(top)
     git_dir = os.path.join(base, ".git")
-    if os.path.islink(git_dir):
+    if _leads_elsewhere(git_dir):
         return True
-    if os.path.isfile(git_dir):
-        with _open_file(git_dir) as f:
-            named = os.fsdecode(f.read(8192)).partition("gitdir:")[2].strip("\r\n ")
+    by_file = os.path.isfile(git_dir)
+    if by_file:
+        named = _named_in(git_dir, b"gitdir: ")
         if not named or not _is_plain_path(base, named):
             return True
         git_dir = os.path.normpath(os.path.join(base, named))
     common = git_dir
     shared = os.path.join(git_dir, "commondir")
-    if os.path.islink(shared):
+    if _leads_elsewhere(shared):
         return True
     if os.path.isfile(shared):
-        with _open_file(shared) as f:
-            named = os.fsdecode(f.read(8192)).strip("\r\n ")
+        named = _named_in(shared)
         if not named or not _is_plain_path(git_dir, named):
             return True
         common = os.path.normpath(os.path.join(git_dir, named))
-    return any(os.path.islink(p) for p in (
-        os.path.join(common, "config"), os.path.join(git_dir, "config.worktree"), common))
+    if any(_leads_elsewhere(p) for p in (
+            os.path.join(common, "config"), os.path.join(git_dir, "config.worktree"), common)):
+        return True
+    # Git has to mean the folders looked at here. (git before 2.13 does not know
+    # the first option and prints it back.)
+    found = _git_paths(top, "rev-parse", "--absolute-git-dir", "--git-common-dir")
+    if found and os.path.isdir(found[0]) and os.path.isdir(git_dir) and not (
+            _same_dir(found[0], git_dir) and _same_dir(found[1], common)):
+        return True
+    if by_file and not os.path.isdir(git_dir):
+        return True
+    return not (_is_below(git_dir, [base]) and _is_below(common, [base])
+                ) and not _knows_of(git_dir, common, base)
+
+
+def _knows_of(git_dir, common, base):
+    """True when a repository kept elsewhere names `base` as a work tree of its own."""
+    if common != git_dir:  # a linked worktree
+        back = os.path.join(git_dir, "gitdir")
+        if (not _same_dir(os.path.dirname(git_dir), os.path.join(common, "worktrees"))
+                or _leads_elsewhere(back) or not os.path.isfile(back)):
+            return False
+        there = os.path.join(git_dir, _named_in(back))
+        # Not there: the worktree was moved, and git has not noted it yet.
+        return not os.path.lexists(there) or _same_dir(os.path.dirname(there), base)
+    values = [v for k, v in _own_settings(base) if k == b"core.worktree"]
+    if not values:
+        # `git init --separate-git-dir` notes no work tree. What is in a folder
+        # named .git belongs to the checkout around it.
+        return ".git" not in os.path.normcase(git_dir).lower().split(os.sep)
+    # A submodule's. Git reads the value as from the git directory.
+    return _same_dir(os.path.join(git_dir, os.fsdecode(values[-1])), base)
 
 
 def _is_other_repo_with_commands(top, project):
@@ -1602,7 +1652,7 @@ def _is_other_repo_with_commands(top, project):
         if any(key == b"core.worktree" for key, _ in settings) or not _is_below(top, [named[0]]):
             out = True
         else:
-            return (not _reads_as_text(top) or os.path.islink(os.path.join(top, ".git"))
+            return (not _reads_as_text(top) or _leads_elsewhere(os.path.join(top, ".git"))
                     or _is_other_repo_with_commands(named[0], project))
     return out and not _is_session_repo(top, project)
 
