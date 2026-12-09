@@ -1310,7 +1310,8 @@ def test_settings_behind_a_link_with_a_space_in_its_name(project, line, name):
 
 @pytest.mark.parametrize("how, kept", [
     ("borrowed", False), ("worktree", True), ("borrowed-worktree", False), ("submodule", True),
-    ("moved-worktree", True), ("worktree-of-its-own-making", False), ("separate", True)])
+    ("moved-worktree", True), ("worktree-of-its-own-making", False), ("separate", True),
+    ("unused-submodule", False)])
 def test_git_file_that_leads_out_of_its_folder(project, tmp_path, how, kept):
     elsewhere = new_repo(tmp_path / "elsewhere")
     other = project / "lib"
@@ -1318,6 +1319,13 @@ def test_git_file_that_leads_out_of_its_folder(project, tmp_path, how, kept):
         outer = new_repo(project / "outer")
         git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", elsewhere.as_posix(), "lib")
         other = outer / "lib"
+    elif how == "unused-submodule":
+        outer = new_repo(project / "outer")
+        git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", elsewhere.as_posix(), "lib")
+        kept = outer / ".git" / "modules" / "lib"
+        git(outer / "lib", "config", "--unset", "core.worktree")  # as `git submodule deinit` does
+        other.mkdir()
+        (other / ".git").write_text(f"gitdir: {kept.as_posix()}\n")
     elif how == "separate":
         git(project, "clone", "-q", "--separate-git-dir", str(tmp_path / "lib.git"), elsewhere.as_posix(), "lib")
     elif how == "borrowed":

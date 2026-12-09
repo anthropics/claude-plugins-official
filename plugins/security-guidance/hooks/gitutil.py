@@ -1620,9 +1620,9 @@ def _knows_of(git_dir, common, base):
         return not os.path.lexists(there) or _same_dir(os.path.dirname(there), base)
     values = [v for k, v in _own_settings(base) if k == b"core.worktree"]
     if not values:
-        # `git init --separate-git-dir` notes no work tree. A folder named .git
-        # belongs to the checkout that it is in.
-        return os.path.basename(git_dir).lower() != ".git"
+        # `git init --separate-git-dir` notes no work tree. What is in a folder
+        # named .git belongs to the checkout around it.
+        return ".git" not in os.path.normcase(git_dir).lower().split(os.sep)
     # A submodule's. Git reads the value as from the git directory.
     return _same_dir(os.path.join(git_dir, os.fsdecode(values[-1])), base)
 
