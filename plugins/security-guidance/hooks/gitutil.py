@@ -1596,9 +1596,10 @@ def _has_linked_settings(top):
     if any(_leads_elsewhere(p) for p in (
             os.path.join(common, "config"), os.path.join(git_dir, "config.worktree"), common)):
         return True
-    # Git has to mean the folders looked at here.
+    # Git has to mean the folders looked at here. (git before 2.13 does not know
+    # the first option and prints it back.)
     found = _git_paths(top, "rev-parse", "--absolute-git-dir", "--git-common-dir")
-    if found and os.path.isdir(git_dir) and not (
+    if found and os.path.isdir(found[0]) and os.path.isdir(git_dir) and not (
             _same_dir(found[0], git_dir) and _same_dir(found[1], common)):
         return True
     if by_file and not os.path.isdir(git_dir):
@@ -1617,9 +1618,13 @@ def _knows_of(git_dir, common, base):
         there = os.path.join(git_dir, _named_in(back))
         # Not there: the worktree was moved, and git has not noted it yet.
         return not os.path.lexists(there) or _same_dir(os.path.dirname(there), base)
-    # A submodule's. Git reads the value as from the git directory.
     values = [v for k, v in _own_settings(base) if k == b"core.worktree"]
-    return bool(values) and _same_dir(os.path.join(git_dir, os.fsdecode(values[-1])), base)
+    if not values:
+        # `git init --separate-git-dir` notes no work tree. A folder named .git
+        # belongs to the checkout that it is in.
+        return os.path.basename(git_dir).lower() != ".git"
+    # A submodule's. Git reads the value as from the git directory.
+    return _same_dir(os.path.join(git_dir, os.fsdecode(values[-1])), base)
 
 
 def _is_other_repo_with_commands(top, project):

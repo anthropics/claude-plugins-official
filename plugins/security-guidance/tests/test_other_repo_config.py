@@ -1310,7 +1310,7 @@ def test_settings_behind_a_link_with_a_space_in_its_name(project, line, name):
 
 @pytest.mark.parametrize("how, kept", [
     ("borrowed", False), ("worktree", True), ("borrowed-worktree", False), ("submodule", True),
-    ("moved-worktree", True), ("worktree-of-its-own-making", False)])
+    ("moved-worktree", True), ("worktree-of-its-own-making", False), ("separate", True)])
 def test_git_file_that_leads_out_of_its_folder(project, tmp_path, how, kept):
     elsewhere = new_repo(tmp_path / "elsewhere")
     other = project / "lib"
@@ -1318,6 +1318,8 @@ def test_git_file_that_leads_out_of_its_folder(project, tmp_path, how, kept):
         outer = new_repo(project / "outer")
         git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", elsewhere.as_posix(), "lib")
         other = outer / "lib"
+    elif how == "separate":
+        git(project, "clone", "-q", "--separate-git-dir", str(tmp_path / "lib.git"), elsewhere.as_posix(), "lib")
     elif how == "borrowed":
         other.mkdir()
         (other / ".git").write_text(f"gitdir: {(elsewhere / '.git').as_posix()}\n")
@@ -1337,6 +1339,15 @@ def test_git_file_that_leads_out_of_its_folder(project, tmp_path, how, kept):
             (data / "commondir").write_text((elsewhere / ".git").as_posix() + "\n")
             (other / ".git").write_text(f"gitdir: {data.as_posix()}\n")
     assert (gitutil._git_toplevel(str(other)) is not None) is kept
+
+
+def test_git_without_absolute_git_dir(project, monkeypatch):
+    other = new_repo(project / "lib")
+    ask = gitutil._git_paths
+    monkeypatch.setattr(gitutil, "_git_paths", lambda path, *args: [
+        os.path.join(str(path), "--absolute-git-dir") if a == "--absolute-git-dir" else p
+        for a, p in zip(args[args.index("rev-parse") + 1:], ask(path, *args))])
+    assert gitutil._has_linked_settings(str(other)) is False
 
 
 @pytest.mark.skipif(os.name != "nt", reason="junctions")
