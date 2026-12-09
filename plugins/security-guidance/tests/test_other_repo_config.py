@@ -1345,6 +1345,7 @@ def test_git_file_that_leads_out_of_its_folder(project, tmp_path, how, kept):
             data = project / "data"
             (elsewhere / ".git" / "worktrees" / "lib").rename(data)
             (data / "commondir").write_text((elsewhere / ".git").as_posix() + "\n")
+            (other / ".git").unlink()  # hidden on Windows, where open() then refuses to write
             (other / ".git").write_text(f"gitdir: {data.as_posix()}\n")
     assert (gitutil._git_toplevel(str(other)) is not None) is kept
 
