@@ -3509,7 +3509,15 @@ def handle_stop_hook(input_data):
         debug_log("Stop hook: no source code files in diff")
         _skip(7, restore=left_out)
 
-    _encrypted, _unknown = gitutil.plaintext_of_encrypted(repo_root, [fp for fp, _ in diff_files])
+    # Before git is asked about the files: nothing of such a diff is reviewed,
+    # so nothing of it waits for an answer either.
+    if len(diff_files) > 10 * MAX_DIFF_FILES:
+        debug_log(f"Stop hook: pathological diff ({len(diff_files)} files > "
+                  f"{10 * MAX_DIFF_FILES}), skipping")
+        _skip(8, diff_files_count=len(diff_files))
+
+    _encrypted, _unknown = gitutil.plaintext_of_encrypted(
+        repo_root, [fp for fp, _ in diff_files], gitutil.renamed_in_diff(diff_output))
     if _encrypted:
         debug_log(f"Stop hook: leaving out {len(_encrypted)} files that HEAD holds encrypted")
         _TAIL_METRICS["encrypted_skipped"] = len(_encrypted)
@@ -3534,16 +3542,12 @@ def handle_stop_hook(input_data):
             _skip(7, restore=left_out)
 
     # Mirror commit-review: hard-bail only on pathological diffs (>300 files,
-    # usually a bad baseline), otherwise prioritize by security-risk path
+    # usually a bad baseline; above), otherwise prioritize by security-risk path
     # tokens and review the top MAX_DIFF_FILES. Stop is the only surface for
     # uncommitted edits; the old hard-skip at >30 files dropped the 31-300
     # bucket entirely, which is where cross-file source→sink vulns hide.
     # _cap_files_for_prompt already bounds bytes downstream.
     _stop_dropped = 0
-    if len(diff_files) > 10 * MAX_DIFF_FILES:
-        debug_log(f"Stop hook: pathological diff ({len(diff_files)} files > "
-                  f"{10 * MAX_DIFF_FILES}), skipping")
-        _skip(8, diff_files_count=len(diff_files))
     if len(diff_files) > MAX_DIFF_FILES:
         diff_files, _stop_dropped = _prioritize_diff_files(
             diff_files, MAX_DIFF_FILES)

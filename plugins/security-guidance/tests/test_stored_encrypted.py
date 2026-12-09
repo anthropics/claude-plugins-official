@@ -236,7 +236,7 @@ def test_new_file_while_an_encrypted_one_is_gone(tmp_path, stored, gone, new, le
     assert gitutil.plaintext_of_encrypted(str(repo), [new]) == ({new} if left_out else set(), set())
 
 
-@pytest.mark.parametrize("new", ["conf/plain.yaml", "other/settings.py"])
+@pytest.mark.parametrize("new", ["conf/plain.yaml", "other/settings.py", "deploy/values.yaml"])
 @pytest.mark.parametrize("how", ["moved", "git mv"])
 def test_renamed_during_the_turn(tmp_path, hook_env, stub_api, how, new):
     repo = _repo(tmp_path, STARTS["ansible"])

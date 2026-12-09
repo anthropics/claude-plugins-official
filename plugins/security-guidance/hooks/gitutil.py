@@ -3287,7 +3287,12 @@ def _gone_files(repo_root):
     return sorted(gone)
 
 
-def plaintext_of_encrypted(repo_root, paths):
+def renamed_in_diff(diff_output):
+    """{new path: old path} of the files that the diff shows as renamed."""
+    return {new: old for new, old, _ in _iter_diff_sections(diff_output) if old and old != new}
+
+
+def plaintext_of_encrypted(repo_root, paths, renamed=None):
     """(left out, unknown): which of `paths`, files with changes to review, can
     show in plaintext what HEAD holds encrypted, and for which git gave no
     answer. The work tree can have such a file in plaintext: decrypted for an
@@ -3297,12 +3302,18 @@ def plaintext_of_encrypted(repo_root, paths):
 
     Where an encrypted file is gone, a new file can be that file under another
     name: one with its name, whatever the extension, or one in its folder with
-    its extension. It is left out too."""
+    its extension. It is left out too, and so is one that git shows as renamed
+    from it (`renamed`, see renamed_in_diff)."""
     paths = [p for p in paths if "\n" not in p]
-    stored = stored_encrypted(repo_root, paths)
-    unanswered = [p for p in paths if p not in stored]
+    renamed = {p: renamed[p] for p in paths if renamed and "\n" not in renamed.get(p, "\n")}
+    asked = list(dict.fromkeys([*paths, *renamed.values()]))
+    stored = stored_encrypted(repo_root, asked)
+    unanswered = [p for p in asked if p not in stored]
     if unanswered:  # out of time, or git failed: once more for the rest
         stored.update(stored_encrypted(repo_root, unanswered))
+    old = {p: stored.get(o, "unknown") for p, o in renamed.items()}
+    stored = {p: stored[p] for p in paths if p in stored and old.get(p) != "unknown"}
+    stored.update((p, True) for p, encrypted in old.items() if encrypted is True and p in stored)
     names, kinds = set(), set()
     new = [p for p, encrypted in stored.items() if encrypted is None]
     if new:
