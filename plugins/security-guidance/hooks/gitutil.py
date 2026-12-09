@@ -30,7 +30,7 @@ import tempfile
 import threading
 import time
 
-from _base import debug_log
+from _base import _is_link, debug_log
 from extensibility import _same_dir
 
 
@@ -1545,36 +1545,86 @@ def _only_empty_git_entries(top):
     return True
 
 
+def _leads_elsewhere(path):
+    """True for a symbolic link, and on Windows also for a junction."""
+    if os.path.islink(path):
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    # False only when it is known to be no link.
+    return os.name == "nt" and _is_link(path, st, os.readlink) is not False
+
+
 def _is_plain_path(base, path):
     """True when `path`, as git would take it in `base`, goes through no link."""
     real = os.path.realpath(os.path.join(base, path))
     return os.path.normcase(real) == os.path.normcase(os.path.normpath(os.path.join(base, path)))
 
 
+def _named_in(file, after=b""):
+    """The path in a `.git` or `commondir` file, read as git reads it: only
+    what follows `after`, without the newlines at the end."""
+    with _open_file(file) as f:
+        data = f.read(8192)
+    return os.fsdecode(data[len(after):].rstrip(b"\r\n")) if data.startswith(after) else ""
+
+
 def _has_linked_settings(top):
-    """True when the way from `top` to its settings goes through a link."""
+    """True when the way from `top` to its settings goes through a link, or
+    leads to a repository elsewhere that does not know of `top`."""
     base = os.path.realpath(top)
     git_dir = os.path.join(base, ".git")
-    if os.path.islink(git_dir):
+    if _leads_elsewhere(git_dir):
         return True
-    if os.path.isfile(git_dir):
-        with _open_file(git_dir) as f:
-            named = os.fsdecode(f.read(8192)).partition("gitdir:")[2].strip("\r\n ")
+    by_file = os.path.isfile(git_dir)
+    if by_file:
+        named = _named_in(git_dir, b"gitdir: ")
         if not named or not _is_plain_path(base, named):
             return True
         git_dir = os.path.normpath(os.path.join(base, named))
     common = git_dir
     shared = os.path.join(git_dir, "commondir")
-    if os.path.islink(shared):
+    if _leads_elsewhere(shared):
         return True
     if os.path.isfile(shared):
-        with _open_file(shared) as f:
-            named = os.fsdecode(f.read(8192)).strip("\r\n ")
+        named = _named_in(shared)
         if not named or not _is_plain_path(git_dir, named):
             return True
         common = os.path.normpath(os.path.join(git_dir, named))
-    return any(os.path.islink(p) for p in (
-        os.path.join(common, "config"), os.path.join(git_dir, "config.worktree"), common))
+    if any(_leads_elsewhere(p) for p in (
+            os.path.join(common, "config"), os.path.join(git_dir, "config.worktree"), common)):
+        return True
+    # Git has to mean the folders looked at here. (git before 2.13 does not know
+    # the first option and prints it back.)
+    found = _git_paths(top, "rev-parse", "--absolute-git-dir", "--git-common-dir")
+    if found and os.path.isdir(found[0]) and os.path.isdir(git_dir) and not (
+            _same_dir(found[0], git_dir) and _same_dir(found[1], common)):
+        return True
+    if by_file and not os.path.isdir(git_dir):
+        return True
+    return not (_is_below(git_dir, [base]) and _is_below(common, [base])
+                ) and not _knows_of(git_dir, common, base)
+
+
+def _knows_of(git_dir, common, base):
+    """True when a repository kept elsewhere names `base` as a work tree of its own."""
+    if common != git_dir:  # a linked worktree
+        back = os.path.join(git_dir, "gitdir")
+        if (not _same_dir(os.path.dirname(git_dir), os.path.join(common, "worktrees"))
+                or _leads_elsewhere(back) or not os.path.isfile(back)):
+            return False
+        there = os.path.join(git_dir, _named_in(back))
+        # Not there: the worktree was moved, and git has not noted it yet.
+        return not os.path.lexists(there) or _same_dir(os.path.dirname(there), base)
+    values = [v for k, v in _own_settings(base) if k == b"core.worktree"]
+    if not values:
+        # `git init --separate-git-dir` notes no work tree. What is in a folder
+        # named .git belongs to the checkout around it.
+        return ".git" not in os.path.normcase(git_dir).lower().split(os.sep)
+    # A submodule's. Git reads the value as from the git directory.
+    return _same_dir(os.path.join(git_dir, os.fsdecode(values[-1])), base)
 
 
 def _is_other_repo_with_commands(top, project):
@@ -1602,7 +1652,7 @@ def _is_other_repo_with_commands(top, project):
         if any(key == b"core.worktree" for key, _ in settings) or not _is_below(top, [named[0]]):
             out = True
         else:
-            return (not _reads_as_text(top) or os.path.islink(os.path.join(top, ".git"))
+            return (not _reads_as_text(top) or _leads_elsewhere(os.path.join(top, ".git"))
                     or _is_other_repo_with_commands(named[0], project))
     return out and not _is_session_repo(top, project)
 
@@ -3398,6 +3448,143 @@ def git_diff_unpaired(repo_root, revs, paths, timeout):
     shown = {name: "" for name, _, _ in _iter_diff_sections(text)}
     shown.update(parse_diff_into_files(text))
     return {name: hunks for name, hunks in shown.items() if name in paths}
+
+
+# How a file starts that a tool stored encrypted: git-crypt, OpenSSL (binary
+# and base64, as transcrypt writes it), Ansible Vault, age and PGP.
+_ENCRYPTED_STARTS = (
+    b"\0GITCRYPT\0", b"Salted__", b"U2FsdGVkX1", b"$ANSIBLE_VAULT;",
+    b"age-encryption.org/", b"-----BEGIN AGE ENCRYPTED FILE-----",
+    b"-----BEGIN PGP MESSAGE-----",
+)
+STORED_ENCRYPTED_TIMEOUT_S = 10
+
+
+def stored_encrypted(repo_root, paths, where="HEAD:"):
+    """What HEAD holds under each of `paths` (relative to the repository's
+    root): {path: True where it is encrypted, False where it is not, None where
+    HEAD has no such file}. A path git gave no answer for is not in it. With
+    `where` ":0:", what the index holds.
+
+    Only the start of each file is kept."""
+    # One name per line is all `cat-file --batch` takes in older versions.
+    paths = [p for p in paths if "\n" not in p]
+    found = {}
+    if not paths:
+        return found
+    try:
+        proc = subprocess.Popen(
+            [*GIT_CMD, "cat-file", "--batch"], cwd=repo_root, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=no_download_env())
+    except (OSError, ValueError) as e:
+        debug_log(f"stored_encrypted: {e}")
+        return found
+    timer = threading.Timer(STORED_ENCRYPTED_TIMEOUT_S, proc.kill)
+    timer.daemon = True
+    timer.start()
+    try:
+        for path in paths:
+            proc.stdin.write(where.encode() + path.encode("utf-8", "surrogateescape") + b"\n")
+            proc.stdin.flush()
+            header = proc.stdout.readline()
+            if not header.endswith(b"\n"):
+                break  # ended, or stopped by the timer
+            # "<id> <type> <size>", or "<name> missing" for a file not in HEAD.
+            m = re.fullmatch(rb"[0-9a-f]{40,64} (\w+) (\d+)\n", header)
+            if not m:
+                found[path] = None
+                continue
+            left = int(m.group(2)) + 1  # and the line end after the content
+            wanted = min(left, 64)
+            start = proc.stdout.read(wanted)
+            if len(start) < wanted:
+                break
+            left -= wanted
+            while left:
+                chunk = proc.stdout.read(min(left, 1 << 16))
+                if not chunk:
+                    break
+                left -= len(chunk)
+            found[path] = m.group(1) == b"blob" and start.startswith(_ENCRYPTED_STARTS)
+    except (OSError, ValueError) as e:
+        debug_log(f"stored_encrypted: {e}")
+    finally:
+        timer.cancel()
+        proc.kill()
+        for pipe in (proc.stdin, proc.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+        proc.wait()
+    return found
+
+
+def _gone_files(repo_root):
+    """Files of HEAD that are not in the work tree or not in the index. Only
+    names and file times are looked at: no content, so no git filter runs."""
+    gone = set()
+    for cmd in (["ls-files", "--deleted", "-z"],
+                ["diff", "--cached", IGNORE_SUBMODULES, "--name-only", "--no-renames",
+                 "--diff-filter=D", "-z", "HEAD"]):
+        try:
+            r = subprocess.run([*GIT_CMD, *cmd], cwd=repo_root, capture_output=True, timeout=10)
+        except (subprocess.TimeoutExpired, OSError):
+            continue
+        if r.returncode == 0:
+            gone.update(p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p)
+    return sorted(gone)
+
+
+def renamed_in_diff(diff_output):
+    """{new path: old path} of the files that the diff shows as renamed."""
+    return {new: old for new, old, _ in _iter_diff_sections(diff_output) if old and old != new}
+
+
+def plaintext_of_encrypted(repo_root, paths, renamed=None):
+    """(left out, unknown): which of `paths`, files with changes to review, can
+    show in plaintext what HEAD holds encrypted, and for which git gave no
+    answer. The work tree can have such a file in plaintext: decrypted for an
+    edit, or after the git filter that encrypted it is gone, when git shows the
+    edit as any other. It is not for a review until the user commits it in
+    plaintext.
+
+    Where an encrypted file is gone, a new file can be that file under another
+    name: one with its name, whatever the extension, or one in its folder with
+    its extension. It is left out too, and so is one that git shows as renamed
+    from it (`renamed`, see renamed_in_diff)."""
+    paths = [p for p in paths if "\n" not in p]
+    renamed = {p: renamed[p] for p in paths if renamed and "\n" not in renamed.get(p, "\n")}
+    asked = list(dict.fromkeys([*paths, *renamed.values()]))
+    stored = stored_encrypted(repo_root, asked)
+    unanswered = [p for p in asked if p not in stored]
+    if unanswered:  # out of time, or git failed: once more for the rest
+        stored.update(stored_encrypted(repo_root, unanswered))
+    old = {p: stored.get(o, "unknown") for p, o in renamed.items()}
+    stored = {p: stored[p] for p in paths if p in stored and old.get(p) != "unknown"}
+    stored.update((p, True) for p, encrypted in old.items() if encrypted is True and p in stored)
+    names, kinds = set(), set()
+    new = [p for p, encrypted in stored.items() if encrypted is None]
+    if new:
+        # `git mv` keeps the encrypted content in the index.
+        stored.update((p, True) for p, encrypted in stored_encrypted(repo_root, new, ":0:").items()
+                      if encrypted)
+        for path, encrypted in stored_encrypted(repo_root, _gone_files(repo_root)).items():
+            if encrypted:
+                folder, name = os.path.split(path)
+                stem, extension = os.path.splitext(name)
+                names.add(stem)
+                if extension:
+                    kinds.add((folder, extension))
+
+    def can_be_a_gone_one(path):
+        folder, name = os.path.split(path)
+        stem, extension = os.path.splitext(name)
+        # The whole name: settings.yaml from settings.yaml.age.
+        return stem in names or name in names or (folder, extension) in kinds
+    return ({p for p, encrypted in stored.items()
+             if encrypted or encrypted is None and can_be_a_gone_one(p)},
+            {p for p in paths if p not in stored})
 
 
 def filter_preexisting_from_diff(diff_files, cwd, baseline_sha):

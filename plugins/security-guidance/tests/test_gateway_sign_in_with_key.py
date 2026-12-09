@@ -118,3 +118,13 @@ def test_only_the_usual_install_folders_are_looked_at(monkeypatch, tmp_path):
     assert llm._installed_cli() not in (str(mine), str(bin_dir / "claude"))
     monkeypatch.setattr(llm, "_WINDOWS", True)
     assert llm._installed_cli() is None
+
+
+def test_not_asked_where_the_environment_names_the_gateway(exported, monkeypatch):
+    """`claude auth status` says "gateway" there too, but the review has the
+    gateway's address and token and needs no Claude Code to reach it."""
+    calls = exported(SIGNED_IN, token="own-bearer")
+    monkeypatch.setattr(llm, "_GATEWAY_WITHOUT_ITS_KEY", True)
+    assert llm.can_review("s1") is True
+    assert calls_of(calls) == []
+    assert llm.ANTHROPIC_AUTH_TOKEN == "own-bearer"

@@ -3591,17 +3591,45 @@ def handle_stop_hook(input_data):
         debug_log("Stop hook: no source code files in diff")
         _skip(7, restore=left_out)
 
-    # Mirror commit-review: hard-bail only on pathological diffs (>300 files,
-    # usually a bad baseline), otherwise prioritize by security-risk path
-    # tokens and review the top MAX_DIFF_FILES. Stop is the only surface for
-    # uncommitted edits; the old hard-skip at >30 files dropped the 31-300
-    # bucket entirely, which is where cross-file source→sink vulns hide.
-    # _cap_files_for_prompt already bounds bytes downstream.
+    # Before git is asked about the files: nothing of such a diff is reviewed,
+    # so nothing of it waits for an answer either.
     diff_files, _left_out = gitutil.within_file_limit(diff_files, 10 * MAX_DIFF_FILES)
     if len(diff_files) > 10 * MAX_DIFF_FILES:
         debug_log(f"Stop hook: pathological diff ({len(diff_files)} files > "
                   f"{10 * MAX_DIFF_FILES}), skipping")
         _skip(8, diff_files_count=len(diff_files))
+
+    _encrypted, _unknown = gitutil.plaintext_of_encrypted(
+        repo_root, [fp for fp, _ in diff_files], gitutil.renamed_in_diff(diff_output))
+    if _encrypted:
+        debug_log(f"Stop hook: leaving out {len(_encrypted)} files that HEAD holds encrypted")
+        _TAIL_METRICS["encrypted_skipped"] = len(_encrypted)
+    # What may be encrypted in HEAD is not sent. The turn's edits go to the next
+    # Stop too, but once: git may never answer. A SubagentStop leaves the
+    # session's state alone.
+    _wait = not is_subagent and diffstate.wait_for_git_answer(session_id, _unknown)
+    if _unknown:
+        debug_log(f"Stop hook: git did not say how HEAD holds {len(_unknown)} files; leaving them "
+                  "out" + (" until the next review" if _wait else ""))
+        _TAIL_METRICS["encrypted_unknown"] = len(_unknown)
+    if _wait:
+        # Listed as touched, as above for files that a failed `git add -N` hid.
+        restore_unreviewed_stop_state(
+            session_id, [*touched_paths, *(os.path.join(repo_root, p) for p in sorted(_unknown))],
+            snap_baseline, snap)
+    if _unknown and is_subagent:
+        diff_hash = None  # not all of it is reviewed here: the Stop does not skip it
+    if _encrypted or _unknown:
+        diff_files = [f for f in diff_files if f[0] not in _encrypted and f[0] not in _unknown]
+        if not diff_files:
+            _skip(7, restore=left_out)
+
+    # Mirror commit-review: hard-bail only on pathological diffs (>300 files,
+    # usually a bad baseline; above), otherwise prioritize by security-risk path
+    # tokens and review the top MAX_DIFF_FILES. Stop is the only surface for
+    # uncommitted edits; the old hard-skip at >30 files dropped the 31-300
+    # bucket entirely, which is where cross-file source→sink vulns hide.
+    # _cap_files_for_prompt already bounds bytes downstream.
     diff_files, _stop_dropped = _prioritize_diff_files(diff_files, MAX_DIFF_FILES)
     if _stop_dropped:
         _stop_dropped += _left_out
@@ -3664,6 +3692,8 @@ def handle_stop_hook(input_data):
         new_sha = None if is_subagent or commits_unread else capture_git_baseline(cwd)
         new_base_fail = diffstate.last_baseline_fail
         new_untracked_baseline = _list_untracked(cwd) if new_sha else None
+        if _wait:  # the files that wait are to be in the next diff
+            new_sha = new_untracked_baseline = None
         # After a baseline from another checkout, the rest of it is replaced
         # too, below.
         new_head = (_git_rev_parse_head(cwd)
