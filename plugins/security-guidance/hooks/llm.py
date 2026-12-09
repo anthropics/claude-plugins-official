@@ -116,10 +116,19 @@ _CLAUDE_AI_TOKEN_PREFIX = "sk-ant-oat"
 _API_HOST = "api.anthropic.com"
 
 
+def _key_next_to_gateway(env) -> bool:
+    """Whether the environment sets Claude Code to a gateway and has an API
+    key too. As in Claude Code, that takes the switch, an address and a token."""
+    return (_provider_switch_on("CLAUDE_CODE_USE_GATEWAY", env) and not _HAS_3P_PROVIDER_AT_LOAD
+            and all(env.get(v, "").strip(_JS_WHITESPACE) for v in (
+                "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")))
+
+
 def _route_credentials(env, on_other_host: bool) -> bool:
     """Put the credentials in `env` where the default API host can use them.
-    Returns whether a token was held back. Does nothing for another API host
-    or a cloud provider: what those take is their own business.
+    Returns whether a token was held back. Does nothing for a cloud provider
+    or, but for a key next to CLAUDE_CODE_USE_GATEWAY, for another API host:
+    what those take is their own business.
 
     - Claude Code hands an apiKeyHelper's output over as ANTHROPIC_API_KEY,
       also when it is a claude.ai token. The API takes that only as a
@@ -129,6 +138,12 @@ def _route_credentials(env, on_other_host: bool) -> bool:
       it is not sent there. Claude Code passes both, so its sessions are left
       alone."""
     base = env.get("ANTHROPIC_BASE_URL", "").strip()
+    if _key_next_to_gateway(env):
+        # Set to a gateway this way, Claude Code sends only the token, so an
+        # exported key is not meant for the gateway's host.
+        del env["ANTHROPIC_API_KEY"]
+        debug_log("ANTHROPIC_API_KEY not used: CLAUDE_CODE_USE_GATEWAY is on, with "
+                  "ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN")
     try:
         api_host = (urllib.parse.urlsplit(base).hostname or "").lower() if base else _API_HOST
     except ValueError:
@@ -168,9 +183,9 @@ _JS_WHITESPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u
                   "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
 
 
-def _provider_switch_on(var: str) -> bool:
+def _provider_switch_on(var: str, env=os.environ) -> bool:
     """Whether Claude Code takes this provider switch as on."""
-    return os.environ.get(var, "").strip(_JS_WHITESPACE).lower() in ("1", "true", "yes", "on")
+    return env.get(var, "").strip(_JS_WHITESPACE).lower() in ("1", "true", "yes", "on")
 
 
 def _is_3p_provider() -> bool:
@@ -187,6 +202,7 @@ def _is_3p_provider() -> bool:
 # of any 3P provider flag as "has credentials" so the Stop-hook / commit-review
 # entry gates don't short-circuit before _call_claude can route to the SDK path.
 _HAS_3P_PROVIDER_AT_LOAD = _is_3p_provider()
+_GATEWAY_WITHOUT_ITS_KEY = _key_next_to_gateway(os.environ)
 # In os.environ itself, so the CLI a review starts gets the same credentials.
 AUTH_TOKEN_HELD_BACK = _route_credentials(os.environ, other_host())
 
@@ -1223,10 +1239,12 @@ def _may_be_behind_gateway_sign_in() -> bool:
     """Whether a session with the credentials in the environment can still be
     signed in to a Claude apps gateway. Not in a host other than Claude Code,
     whose credentials are its own. Not on a cloud provider: its reviews go
-    through Claude Code as it is. And not with a claude.ai token alone: that is what Claude
-    Code hands the hooks of a claude.ai sign-in, and it hands over nothing
-    on a gateway."""
-    return not other_host() and not _is_3p_provider() and (
+    through Claude Code as it is. Not where a key was dropped because the
+    environment names the gateway: Claude Code would say "gateway" to that, and
+    the token is all a review needs. And not with a claude.ai token alone: that
+    is what Claude Code hands the hooks of a claude.ai sign-in, and it hands
+    over nothing on a gateway."""
+    return not other_host() and not _is_3p_provider() and not _GATEWAY_WITHOUT_ITS_KEY and (
         bool(ANTHROPIC_API_KEY) or bool(
             ANTHROPIC_AUTH_TOKEN
             and not ANTHROPIC_AUTH_TOKEN.startswith(_CLAUDE_AI_TOKEN_PREFIX)))
