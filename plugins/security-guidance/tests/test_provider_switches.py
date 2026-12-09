@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Every cloud provider Claude Code can be set to is reviewed through Claude Code."""
 import os
 import subprocess

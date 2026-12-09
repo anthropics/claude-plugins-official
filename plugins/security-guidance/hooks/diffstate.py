@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Git-derived diff/review-state helpers for the security-guidance plugin.
 
@@ -16,7 +19,7 @@ import sys
 import unicodedata
 import time
 
-from _base import debug_log, make_state_dir, portable_output, _PV
+from _base import debug_log, env_number, make_state_dir, portable_output, _PV
 import gitutil
 import session_state
 from gitutil import (
@@ -46,7 +49,7 @@ STOP_LOOP_STATE_TTL_SEC = 120
 # re-flags across turns without masking regressions that change the code. v2's
 # git-derived review set can re-surface the same uncommitted file across turns;
 # 120s could let warnings pile up over a long session.
-PREVIOUS_FINDINGS_TTL_SEC = int(os.environ.get("PREVIOUS_FINDINGS_TTL_SEC", "3600"))
+PREVIOUS_FINDINGS_TTL_SEC = env_number("PREVIOUS_FINDINGS_TTL_SEC", 3600)
 
 
 # =====================================================================
@@ -770,7 +773,7 @@ def capture_git_baseline(cwd):
 # `.git/claude-trailers`) so it survives across sessions and is per-clone.
 #
 # Format: one line per reviewed sha, append-only:
-#   <40-hex-sha>\t<unix-ts>\t<pv>\t<vulns_found>
+#   <full-sha>\t<unix-ts>\t<pv>\t<vulns_found>
 #
 # The trailing columns are observability only — load reads just the sha set.
 # GC keeps the last _REVIEWED_SHAS_CAP entries; the file is small (~64 bytes
@@ -790,7 +793,7 @@ def capture_git_baseline(cwd):
 # `.git/claude-trailers`) so it survives across sessions and is per-clone.
 #
 # Format: one line per reviewed sha, append-only:
-#   <40-hex-sha>\t<unix-ts>\t<pv>\t<vulns_found>
+#   <full-sha>\t<unix-ts>\t<pv>\t<vulns_found>
 #
 # The trailing columns are observability only — load reads just the sha set.
 # GC keeps the last _REVIEWED_SHAS_CAP entries; the file is small (~64 bytes
@@ -846,7 +849,8 @@ def _open_own_file(path, flags, mode=0o666):
 
 
 def _is_full_sha(sha):
-    return len(sha) == 40 and all(c in "0123456789abcdef" for c in sha)
+    """True for a full commit id, also in a SHA-256 repository (64 digits)."""
+    return gitutil.is_object_id(sha)
 
 
 def _reviewed_shas_path(repo_root):
@@ -855,7 +859,7 @@ def _reviewed_shas_path(repo_root):
 
 
 def _load_reviewed_shas(repo_root, _gd=None):
-    """Set of full 40-hex shas previously reviewed in this clone."""
+    """Set of full-length shas previously reviewed in this clone."""
     p = (os.path.join(_gd, _REVIEWED_SHAS_BASENAME) if _gd
          else _reviewed_shas_path(repo_root))
     if not p or not os.path.exists(p):
@@ -872,52 +876,84 @@ def _load_reviewed_shas(repo_root, _gd=None):
     return out
 
 
+def _record_lock(fd, wait_s=0.5):
+    """Whether the record open as `fd` was locked. Its close unlocks it."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            if _flock_nb(fd, exclusive=True):
+                return True
+        except OSError:
+            return False  # no locks here
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.005)
+
+
+def _open_record(p):
+    # Another program can have the file open for a moment (Windows), and two
+    # hooks can meet while replacing something else of that name.
+    for last in (False, False, True):
+        try:
+            return open(p, "a+b", buffering=0, opener=_open_own_file)
+        except OSError:
+            if last:
+                raise
+            time.sleep(0.01)
+
+
 def _append_reviewed_shas(repo_root, shas, vulns_found=0):
     """Record that `shas` were reviewed. Best-effort; never raises.
 
-    Uses fcntl.flock for the read-gc-write; appends are O_APPEND-atomic but
-    GC needs the lock so concurrent CC sessions in the same clone don't race
-    each other's truncation. The findings go out after this call, so it waits
-    for the lock only a moment, then appends without it.
+    Done under a lock, on Windows too: an append there is a seek and a write,
+    and two at once overwrite each other. The findings go out after this
+    call, so it waits for the lock only a moment, then appends without it.
     """
     p = _reviewed_shas_path(repo_root)
     if not p or not shas:
         return
-    import time as _time
-    ts = int(_time.time())
+    ts = int(time.time())
     pv = _PV or 0
-    lines = [f"{s}\t{ts}\t{pv}\t{int(vulns_found)}\n" for s in shas]
+    rows = [f"{s}\t{ts}\t{pv}\t{int(vulns_found)}\n" for s in shas]
     try:
-        import fcntl
-        with open(p, "a+", errors="replace", opener=_open_own_file) as f:
-            if not _seen_lock(f.fileno()):
-                raise OSError("record is locked")
-            try:
-                f.seek(0)
-                existing = f.read(_OWN_FILE_MAX_BYTES).splitlines(keepends=True)
-                # Dedup by sha (first column) — keep newest, then cap.
-                seen = set()
-                merged = []
-                for ln in (existing + lines)[::-1]:
-                    sha = ln.split("\t", 1)[0].strip()
-                    if sha and sha not in seen:
-                        seen.add(sha)
-                        merged.append(ln if ln.endswith("\n") else ln + "\n")
-                merged = merged[:_REVIEWED_SHAS_CAP][::-1]
-                f.seek(0)
-                f.truncate()
-                f.writelines(merged)
-                f.flush()  # while the lock is still held
-            finally:
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-    except (OSError, ImportError):
-        # fcntl unavailable (Windows), lock held or write failed — degrade to
-        # plain append; cap enforcement happens on the next locked write.
-        try:
-            with open(p, "a", opener=_open_own_file) as f:
-                f.writelines(lines)
-        except OSError:
-            pass
+        with _open_record(p) as f:
+            locked = _record_lock(f.fileno())
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - 1))
+            # A torn last row must not swallow the first one of these.
+            torn = size > 0 and f.read(1) != b"\n"
+            f.write(b"\n" * torn + "".join(rows).encode("utf-8", "replace"))
+            if locked:
+                _cut_reviewed_shas(p, f)
+    except Exception:
+        pass
+
+
+def _cut_reviewed_shas(p, f):
+    """Bring the record, open and locked as `f`, down to one row per sha and
+    _REVIEWED_SHAS_CAP rows, the newest. Readers and, when the lock was not
+    to be had, other writers do not wait for it: the rows are written over
+    the old ones and the rest cut off after that, if nothing was added."""
+    f.seek(0)
+    data = b""
+    while len(data) < _OWN_FILE_MAX_BYTES:
+        more = f.read(_OWN_FILE_MAX_BYTES - len(data))
+        if not more:
+            break
+        data += more
+    lines = data.splitlines(keepends=True)
+    kept = {}
+    for ln in reversed(lines):
+        sha = ln.split(b"\t", 1)[0].strip()
+        if sha and sha not in kept:
+            kept[sha] = ln if ln.endswith(b"\n") else ln + b"\n"
+    merged = b"".join(list(kept.values())[:_REVIEWED_SHAS_CAP][::-1])
+    # Not longer: it goes over what is there.
+    if len(merged) >= len(data) or os.fstat(f.fileno()).st_size != len(data):
+        return
+    with open(p, "r+b", buffering=0, opener=_open_own_file) as g:
+        if g.write(merged) == len(merged) and os.fstat(g.fileno()).st_size == len(data):
+            g.truncate(len(merged))
 
 
 # ─── commits of a turn, count only ──────────────────────────────────────────
@@ -1187,7 +1223,7 @@ _UNLINK_BEFORE_CLOSE = os.name != "nt"
 
 
 def _full_shas(repo_root, shas):
-    """Resolve abbreviated commit refs to full 40-hex shas; drops unresolved."""
+    """Resolve abbreviated commit refs to full-length shas; drops unresolved."""
     out = []
     for s in shas:
         try:
@@ -1324,7 +1360,7 @@ def _sweep_inflight(gd):
 
 
 def _mark_inflight(repo_root, shas):
-    """Claim `shas` (full 40-hex) for the review this process is about to
+    """Claim `shas` (full-length) for the review this process is about to
     run, until the process ends. Best-effort; never raises. A commit another
     live review holds stays with that review."""
     try:

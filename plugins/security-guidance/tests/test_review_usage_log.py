@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Each LLM review leaves one usage line in the plugin's debug log."""
 import re
 

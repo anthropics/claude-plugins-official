@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Ordinary code that the edit warnings used to fire on, next to the real uses
 that still have to."""
 import time

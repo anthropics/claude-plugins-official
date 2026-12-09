@@ -1,3 +1,8 @@
+<!--
+Copyright 2026 Anthropic, PBC
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # security-guidance
 
 Security review for Claude-generated code. Three layers:
@@ -7,6 +12,8 @@ Security review for Claude-generated code. Three layers:
 3. **Agentic commit review** — on `git commit`, an SDK-driven reviewer reads related files (`Read`/`Grep`/`Glob`) to trace data flow across the codebase, catching multi-file vulnerabilities pattern matching misses (IDOR, auth bypass, cross-file SSRF).
 
 Findings cover common web-vulnerability classes — injection, XSS, SSRF, hardcoded secrets, IDOR, auth bypass, unsafe deserialization, and path traversal among others.
+
+The two model reviews read source code in most languages, templates, scripts, build files, infrastructure as code, YAML, JSON and TOML, web server configuration (`nginx.conf`, `.htaccess`, `web.config` and the like) and dependency lists (`requirements.txt`, `go.mod`, `pom.xml`). They leave out plain text, documents, lock files, generated and vendored code, other `.conf`, `.ini` and `.xml` files, and files that hold secrets by convention: `.env*`, `.npmrc`, `.netrc`, `.pgpass`, `credentials`, SSH private keys and the like. A template is left out when the file it stands for is: `.env.j2`, `env.j2`, `wg0.conf.erb`. YAML, JSON and TOML files are read whatever their name, `secrets.yml` included.
 
 ## Install
 
@@ -75,7 +82,7 @@ On Claude Platform on Google Cloud the LLM reviews do not run, also when an API 
 | `ENABLE_CODE_SECURITY_REVIEW=0` | on | Disable all LLM reviews (Stop hook + commit/push) |
 | `ENABLE_STOP_REVIEW=0` | on | Disable only the Stop-hook diff review, keeping commit/push reviews. Useful for multi-agent / shared-worktree setups where another agent can move HEAD between a worker's turns |
 | `ENABLE_COMMIT_REVIEW=0` | on | Disable layer 3 (agentic commit review) |
-| `MAX_COMMIT_REVIEWS_PER_HOUR=<n>` | `20` | The most commit reviews, and separately the most push reviews, that one session runs in a rolling hour. Commits whose folder could not be read off the command, and which were found by what git printed, have a count of their own, with the same limit. A commit or push past the limit still goes through, without a review and without a message; a later push can still review the commit. Must be a whole number; `0` runs none. It counts reviews, not tokens or cost, and does not limit the Stop-hook diff review |
+| `MAX_COMMIT_REVIEWS_PER_HOUR=<n>` | `20` | The most commit reviews, and separately the most push reviews, that one session runs in a rolling hour. Commits whose folder could not be read off the command, and which were found by what git printed, have a count of their own, with the same limit. A commit or push past the limit still goes through, without a review and without a message; a later push can still review the commit. A value that is not a whole number is ignored; `0` or less runs none. It counts reviews, not tokens or cost, and does not limit the Stop-hook diff review |
 | `SECURITY_GUIDANCE_PERSIST_SESSIONS=1` | unset | Keep the reviewer's own Claude Code runs as session transcripts (see [Privacy and data handling](#privacy-and-data-handling)) |
 
 ### Hook output for other hosts

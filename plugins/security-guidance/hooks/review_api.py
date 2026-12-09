@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Public review API for the security-guidance agentic commit reviewer.
 
 This module is the importable surface for callers that want to run the
@@ -15,17 +18,17 @@ side effects.
 from __future__ import annotations
 
 import json
-import os
 from typing import Any
 
 import extensibility
+from _base import env_number
 
 # ---------------------------------------------------------------------------
 # Diff capping
 # ---------------------------------------------------------------------------
 
-DIFF_PER_FILE_BYTES = int(os.environ.get("DIFF_PER_FILE_BYTES", "80000"))
-DIFF_TOTAL_BYTES = int(os.environ.get("DIFF_TOTAL_BYTES", "400000"))
+DIFF_PER_FILE_BYTES = env_number("DIFF_PER_FILE_BYTES", 80000, log=False)
+DIFF_TOTAL_BYTES = env_number("DIFF_TOTAL_BYTES", 400000, log=False)
 
 
 def cap_diff_for_prompt(
@@ -307,14 +310,17 @@ def tag_diff_anchor(
 
     Mutates ``candidates`` in place; returns it for chaining.
     """
+    # Split at \n only: splitlines() also breaks at a form feed, U+2028 and other
+    # characters a source line can hold, and the rest of that line was lost.
+    diff_lines = diff_text.split("\n")
     added = [
         ln[1:]
-        for ln in diff_text.splitlines()
+        for ln in diff_lines
         if ln.startswith("+") and not ln.startswith("+++")
     ]
     removed = [
         ln[1:]
-        for ln in diff_text.splitlines()
+        for ln in diff_lines
         if ln.startswith("-") and not ln.startswith("---")
     ]
 

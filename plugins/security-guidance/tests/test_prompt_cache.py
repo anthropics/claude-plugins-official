@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The code-review request leads with a static, cacheable rubric block."""
 from test_review_model import api  # noqa: F401  fixture
 

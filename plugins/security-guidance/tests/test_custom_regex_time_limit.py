@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Custom rule regexes run with a time limit, so a slow rule cannot hold a hook."""
 import subprocess
 import time

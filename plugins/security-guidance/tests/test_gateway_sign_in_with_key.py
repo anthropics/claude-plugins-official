@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A Claude apps gateway sign-in goes before an exported API credential.
 
 Claude Code uses the gateway in such a session. The plugin used to send its

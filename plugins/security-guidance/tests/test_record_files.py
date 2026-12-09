@@ -1,5 +1,9 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The records and markers kept in the git directory are the plugin's own
 regular files; anything else by one of their names is neither read nor written."""
+import contextlib
 import os
 import stat
 import subprocess
@@ -271,19 +275,18 @@ def test_a_lock_that_stays_held_does_not_hold_the_row_back(repo):
     assert _head(repo) in diffstate._load_reviewed_shas(str(repo))
 
 
-@pytest.mark.skipif(os.name == "nt", reason="no flock; rows are only appended there")
 def test_the_row_is_in_the_file_before_the_lock_is_released(repo, monkeypatch):
-    import fcntl
-    real_flock, at_unlock = fcntl.flock, []
+    record, at_close = repo / ".git" / SHAS, []
 
-    def flock(fd, op):
-        if op == fcntl.LOCK_UN:
-            at_unlock.append((repo / ".git" / SHAS).read_text())
-        return real_flock(fd, op)
+    @contextlib.contextmanager
+    def opened(*a, **k):
+        with open(*a, **k) as f:
+            yield f
+            at_close.append(record.read_text())
 
-    monkeypatch.setattr(fcntl, "flock", flock)
+    monkeypatch.setattr(diffstate, "open", opened, raising=False)
     diffstate._append_reviewed_shas(str(repo), [_head(repo)])
-    assert at_unlock and _head(repo) in at_unlock[0]
+    assert at_close and _head(repo) in at_close[-1]
 
 
 # ── a name that changes between the first look and the open ──────────────

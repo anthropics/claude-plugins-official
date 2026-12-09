@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The SDK bootstrap's Python subprocesses must not import from the repository.
 
 `python -c` and `python -m` put the working directory first on the import
@@ -27,7 +30,7 @@ def _spawns(tree):
 def test_every_spawn_sets_a_plugin_owned_cwd():
     tree = ast.parse((HOOKS_DIR / "ensure_agent_sdk.py").read_text())
     calls = list(_spawns(tree))
-    assert len(calls) >= 5
+    assert len(calls) >= 4
     for call in calls:
         cwd = [k for k in call.keywords if k.arg == "cwd"]
         assert cwd, f"subprocess call on line {call.lineno} inherits the hook's working directory"

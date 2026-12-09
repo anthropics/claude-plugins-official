@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Shared low-level helpers for the security-guidance hook modules.
 
@@ -100,15 +103,19 @@ def agent_sdk_site_dirs(state_dir):
     )
 
 
-def agent_sdk_installed(state_dir):
-    """True iff one of those directories holds a finished install of the SDK:
-    its package and the metadata pip writes once the package is unpacked. A
-    file check only, no import."""
-    return any(
-        os.path.isfile(os.path.join(d, "claude_agent_sdk", "__init__.py"))
-        and glob.glob(os.path.join(d, "claude_agent_sdk-*.dist-info"))
-        for d in agent_sdk_site_dirs(state_dir)
+def agent_sdk_complete(site_dir):
+    """True iff `site_dir` holds a finished install of the SDK: its package
+    and the metadata pip writes once the package is unpacked. A file check
+    only, no import."""
+    return bool(
+        os.path.isfile(os.path.join(site_dir, "claude_agent_sdk", "__init__.py"))
+        and glob.glob(os.path.join(glob.escape(str(site_dir)), "claude_agent_sdk-*.dist-info"))
     )
+
+
+def agent_sdk_installed(state_dir):
+    """True iff one of the directories above holds a finished install."""
+    return any(agent_sdk_complete(d) for d in agent_sdk_site_dirs(state_dir))
 
 
 # Debug log file. Lives under the plugin state dir (default ~/.claude/security/)
@@ -150,6 +157,25 @@ def debug_log(message):
             f.write(f"[{timestamp}] {message}\n")
     except Exception:
         pass
+
+
+def env_number(name, default, kind=int, log=True):
+    """The environment variable `name` as a number, or `default` when it is
+    unset, empty or not a number `kind` takes.
+
+    Most callers read their setting while the hook's modules load, where an
+    exception would end every hook of the session: the pattern warnings and
+    the kill switch too, not only what the setting is for."""
+    raw = os.environ.get(name, "")
+    if not raw:
+        return default
+    try:
+        return kind(raw)
+    except ValueError:
+        if log:
+            what = "whole number" if kind is int else "number"
+            debug_log(f"Ignoring {name}={raw[:40]!r}: not a {what}")
+        return default
 
 
 # Provenance tag prepended to injected/emitted text so a reader (especially a
@@ -430,13 +456,14 @@ def launcher_probe_metrics():
 
 
 def launcher_direct_metric():
-    """`launcher_direct` when sg-python.sh ran this hook with the interpreter
-    behind a packaged Windows alias instead of the alias: 1 from the path it
-    remembered (one process for the hook), 2 when it had just worked that
-    path out. Read once, like the probe timings.
+    """`launcher_direct` when sg-python.sh started the interpreter by its own
+    path on Windows, instead of the name on PATH: 1 the remembered path behind
+    a packaged alias (one start for the hook), 2 the same, just worked out, 3
+    the remembered path of a regular interpreter (one start), 4 the same, just
+    worked out. Read once, like the probe timings.
     """
     how = os.environ.pop("SG_LAUNCHER_DIRECT", "")
-    return {"launcher_direct": int(how)} if how in ("1", "2") else {}
+    return {"launcher_direct": int(how)} if how in ("1", "2", "3", "4") else {}
 
 
 # Reparse tags that redirect every open below them: symbolic links and
