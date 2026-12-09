@@ -516,8 +516,8 @@ def test_another_commit_made_before_the_message(env, gateway, workspace):
     assert rc == 2 and f"GitHub token on line 1, in commit {first}" in se and "a rebase" in se
 
 
-@pytest.mark.parametrize("branch", [False, True])
-def test_commit_replaced_by_the_same_command(env, gateway, workspace, branch):
+@pytest.mark.parametrize("branch, push, told", [(False, "", False), (True, "", True), (False, "git push && ", True)])
+def test_commit_replaced_by_the_same_command(env, gateway, workspace, branch, push, told):
     _, repo = workspace
     (repo / "app.py").write_text(f"T = '{GITHUB}'\n")
     git(repo, "add", "-A")
@@ -526,8 +526,8 @@ def test_commit_replaced_by_the_same_command(env, gateway, workspace, branch):
         git(repo, "branch", "kept")
     (repo / "app.py").write_text("T = load()\n")
     out += git(repo, "commit", "-a", "--amend", "-m", "one")
-    rc, m, se = run_hook(bash_payload(repo, "git commit -m one && git commit -a --amend -m one", out), env)
-    assert (rc, "GitHub token on line 1, in commit" in se) == ((2, True) if branch else (0, False))
+    rc, m, se = run_hook(bash_payload(repo, f"git commit -m one && {push}git commit -a --amend -m one", out), env)
+    assert (rc, "GitHub token on line 1, in commit" in se) == (2 if told else 0, told)
 
 
 def test_keys_past_the_listed_ones_name_their_commits():

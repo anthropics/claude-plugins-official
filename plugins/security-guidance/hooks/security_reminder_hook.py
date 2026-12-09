@@ -2490,8 +2490,10 @@ def handle_commit_review_posttooluse(input_data):
 
     if keys and resolved and not _reflog_shas:
         _search_other_commits(keys, repo_root, all_shas, shas)
-    key_findings = _in_history(
-        repo_root, _keys_not_told(session_id, keys.findings if keys else []), shas[0][:7])
+    key_findings = _keys_not_told(session_id, keys.findings if keys else [])
+    if not (_GIT_PUSH_RE.search(command) or _MAY_PUSH_VIA_GH_RE.search(command) or _push_in_output(bash_output)):
+        # A replaced commit that was pushed first has shared its key.
+        key_findings = _in_history(repo_root, key_findings, shas[0][:7])
     if keys and keys.cut:
         debug_log("Commit review: not searched whole for live keys")
         _base = {**_base, "keys_cut": True}
