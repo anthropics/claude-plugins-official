@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """`interp_reparse` counts sessions whose interpreter is reached through a
 symbolic link or junction on Windows.
 

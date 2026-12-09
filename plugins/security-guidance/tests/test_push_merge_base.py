@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A push whose tip is a merge reviews what the push added, not the rest of main."""
 import json
 import os

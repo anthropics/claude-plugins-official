@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The GitHub Actions reminder matches on the file's path alone, so it comes once
 per file and session, whatever the file held before and however the path is
 written."""

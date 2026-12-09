@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A Windows certificate store with an entry OpenSSL cannot read must not stop reviews.
 
 Older Python releases load each Windows store in one call, so one unreadable

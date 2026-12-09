@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Which Claude Code the Agent SDK is told to start on Windows."""
 import os
 import subprocess

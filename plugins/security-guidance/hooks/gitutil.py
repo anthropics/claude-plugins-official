@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Leaf git/subprocess helpers and diff parsing for the security-guidance plugin.
 

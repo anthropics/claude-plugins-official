@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The default review model follows the newest Opus instead of a pinned release."""
 import http.server
 import json
