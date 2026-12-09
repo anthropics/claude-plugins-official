@@ -2014,9 +2014,10 @@ def _search_other_commits(keys, repo_root, shas, reviewed):
             debug_log(f"Key scan: git show {sha} error: {e}")
 
 
-def _in_history(repo_root, findings, last):
-    """Without the keys of a commit that the same command replaced, by an amend
-    for example: nothing leads to that commit any more."""
+def _in_history(repo_root, findings, last, searched):
+    """Without the keys of a commit that an amend in the same command replaced.
+    Nothing leads to it any more, and one of the other searched commits has its
+    parents. A rebase also leaves such a commit, but nobody searched its copy."""
     gone = set()
     for sha in {f["commit"] for f in findings} - {last}:
         try:
@@ -2029,6 +2030,16 @@ def _in_history(repo_root, findings, last):
                 gone.add(sha)
         except (subprocess.TimeoutExpired, OSError) as e:
             debug_log(f"Key scan: refs of {sha} error: {e}")
+    if gone:
+        try:
+            r = subprocess.run([*GIT_CMD, "rev-list", "--no-walk", "--parents", *dict.fromkeys(searched), "--"],
+                               cwd=repo_root, capture_output=True, timeout=5)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            debug_log(f"Key scan: parents error: {e}")
+            return findings
+        parents = {sha[:7]: rest for sha, *rest in map(str.split, r.stdout.decode("utf-8", "replace").splitlines())}
+        gone = {sha for sha in gone if r.returncode == 0 and sha in parents and any(
+            parents[other] == parents[sha] for other in parents if other not in gone)}
     return [f for f in findings if f["commit"] not in gone]
 
 
@@ -2493,7 +2504,7 @@ def handle_commit_review_posttooluse(input_data):
     key_findings = _keys_not_told(session_id, keys.findings if keys else [])
     if not (_GIT_PUSH_RE.search(command) or _MAY_PUSH_VIA_GH_RE.search(command) or _push_in_output(bash_output)):
         # A replaced commit that was pushed first has shared its key.
-        key_findings = _in_history(repo_root, key_findings, shas[0][:7])
+        key_findings = _in_history(repo_root, key_findings, shas[0][:7], [*shas, *all_shas])
     if keys and keys.cut:
         debug_log("Commit review: not searched whole for live keys")
         _base = {**_base, "keys_cut": True}
