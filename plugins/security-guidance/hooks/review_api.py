@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Public review API for the security-guidance agentic commit reviewer.
 
 This module is the importable surface for callers that want to run the
@@ -307,14 +310,17 @@ def tag_diff_anchor(
 
     Mutates ``candidates`` in place; returns it for chaining.
     """
+    # Split at \n only: splitlines() also breaks at a form feed, U+2028 and other
+    # characters a source line can hold, and the rest of that line was lost.
+    diff_lines = diff_text.split("\n")
     added = [
         ln[1:]
-        for ln in diff_text.splitlines()
+        for ln in diff_lines
         if ln.startswith("+") and not ln.startswith("+++")
     ]
     removed = [
         ln[1:]
-        for ln in diff_text.splitlines()
+        for ln in diff_lines
         if ln.startswith("-") and not ln.startswith("---")
     ]
 

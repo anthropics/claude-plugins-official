@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """sg-python.sh times its interpreter probes and the hooks report slow ones.
 
 Measurement only: the launcher still waits for every probe and still picks

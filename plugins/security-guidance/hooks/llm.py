@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """
 LLM-based security analysis for the security-guidance plugin.
 
@@ -147,15 +150,26 @@ def _route_credentials(env, on_other_host: bool) -> bool:
     return held_back
 
 
-# Every switch with which Claude Code is set to a cloud provider.
+# Every switch with which Claude Code is set to a cloud provider, except the one
+# for Claude Platform on Google Cloud (ON_GOOGLE_CLOUD below).
 _PROVIDER_ENV_VARS = (
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
     "CLAUDE_CODE_USE_MANTLE",
     "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 )
+
+
+# What JavaScript's trim() takes off, as Claude Code does before it compares a
+# switch. Python's strip() with no argument takes off a slightly different set.
+_JS_WHITESPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+                  "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
+
+
+def _provider_switch_on(var: str) -> bool:
+    """Whether Claude Code takes this provider switch as on."""
+    return os.environ.get(var, "").strip(_JS_WHITESPACE).lower() in ("1", "true", "yes", "on")
 
 
 def _is_3p_provider() -> bool:
@@ -164,11 +178,7 @@ def _is_3p_provider() -> bool:
     Mirrors how the CC harness itself decides 1P vs 3P at startup. Cheap to
     call — no network, no file I/O.
     """
-    for var in _PROVIDER_ENV_VARS:
-        v = os.environ.get(var, "").strip().lower()
-        if v in ("1", "true", "yes", "on"):
-            return True
-    return False
+    return any(_provider_switch_on(var) for var in _PROVIDER_ENV_VARS)
 
 
 # On 3P providers credentials live in the provider env (AWS_PROFILE,
@@ -184,7 +194,10 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 # OAuth access token — Claude Code passes this for /login users.
 # The Anthropic API accepts it as `Authorization: Bearer <token>` instead of `x-api-key`.
 ANTHROPIC_AUTH_TOKEN = os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
-HAS_API_CREDENTIALS = bool(
+# No LLM review runs on Claude Platform on Google Cloud, whatever is exported:
+# a key or token in the environment need not be meant for the API host.
+ON_GOOGLE_CLOUD = _provider_switch_on("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD")
+HAS_API_CREDENTIALS = not ON_GOOGLE_CLOUD and bool(
     ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN or _HAS_3P_PROVIDER_AT_LOAD
 )
 
@@ -1008,6 +1021,32 @@ def _user_cli_path() -> Optional[str]:
     return None
 
 
+def _installed_cli() -> Optional[str]:
+    """Claude Code in a folder its installers use on macOS or Linux, or None.
+    Nothing from the environment is read, HOME included. None on Windows, where
+    the home folder is known only from the environment."""
+    if _WINDOWS:
+        return None
+    import pwd
+    probes = ["/root/.local/bin/claude", "/opt/claude-code/bin/claude"]
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        home = ""  # no account entry, as in some containers
+    if os.path.isabs(home):
+        probes.insert(0, os.path.join(home, ".local", "bin", "claude"))
+    return next((p for p in probes if os.path.isfile(p)), None)
+
+
+def _gateway_check_cli() -> Optional[str]:
+    """The CLI to ask about a gateway sign-in. With a key or token in the
+    environment, only _installed_cli() is asked, and nothing is asked when
+    SG_AGENTIC_CLI_PATH is set."""
+    if HAS_API_CREDENTIALS:
+        return None if "SG_AGENTIC_CLI_PATH" in os.environ else _installed_cli()
+    return _user_cli_path()
+
+
 def _windows_user_cli() -> Optional[str]:
     """Windows: the full path of the user's claude.exe, from the native
     installer's folder, else from PATH; None when neither has one. Skips any
@@ -1123,8 +1162,8 @@ def gateway_review_cli(session_id) -> Optional[str]:
     global _gateway_cli, _gateway_check_unanswered
     if _gateway_cli is not None:
         return _gateway_cli or None
-    cli = _user_cli_path()
-    if cli is None and _WINDOWS:
+    cli = _gateway_check_cli()
+    if cli is None and _WINDOWS and not HAS_API_CREDENTIALS:
         # The native installer's fixed path, as on macOS and Linux. Not PATH:
         # this check starts the program with no user action.
         native = os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe")
@@ -1134,7 +1173,10 @@ def gateway_review_cli(session_id) -> Optional[str]:
     # No skip for CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, as on Bedrock and Vertex:
     # the gateway docs suggest setting it, and the review goes through the
     # gateway like the session's own requests.
-    if not os.path.isabs(cli):
+    if not os.path.isabs(cli) and HAS_API_CREDENTIALS:
+        debug_log("gateway check: skipped, a key or token is set, and then only a Claude Code in "
+                  "the usual install folders is asked (none on Windows or with SG_AGENTIC_CLI_PATH set)")
+    elif not os.path.isabs(cli):
         debug_log("gateway check: skipped, SG_AGENTIC_CLI_PATH is not a full path"
                   if "SG_AGENTIC_CLI_PATH" in os.environ
                   else "gateway check: skipped, no claude at ~/.local/bin/claude or the other "
@@ -1161,6 +1203,9 @@ def can_review(session_id) -> bool:
     Claude apps gateway. Call it before reviewing: the review takes the
     gateway route only after it has said yes in this process."""
     global HAS_API_CREDENTIALS, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN
+    if ON_GOOGLE_CLOUD:
+        debug_log("no review: the session is on Claude Platform on Google Cloud")
+        return False
     if HAS_API_CREDENTIALS and not _may_be_behind_gateway_sign_in():
         return True
     if gateway_review_cli(session_id) is None:
@@ -1839,7 +1884,7 @@ A NEW security-gate parameter (group/role/tool/permission/scope) is safe only if
 
 **SSRF (Server-Side Request Forgery)**: A user-influenceable URL/host/path reaching an outbound fetch — `requests.get`/`httpx`/`aiohttp`/`urllib`/`fetch`/`axios`/`http.Get`, OAuth/OIDC discovery fields (`jwks_uri`, `token_endpoint`, `authServerMetadataUrl`), webhook dispatch, link-preview, or server-credentialed storage clients (`boto3.get_object`, `gcs.Blob.from_string`) on a bucket/key from an attacker-authored manifest. The taint source is NOT limited to HTTP params: URLs from project-local config (`.mcp.json`, `.vscode/settings.json`, `package.json`, workspace YAML in a cloned repo) and manifest/checkpoint files an attacker wrote earlier are attacker-controlled. A `validate_url`/`is_url_safe` that checks ONLY scheme/format (pydantic `HttpUrl`, `urlparse`, regex, zod `z.string()`) or consults only an operational denylist is NOT a defense — it MUST reject loopback (`127.0.0.0/8`, `::1`, `0.0.0.0`), RFC1918 private, and link-local `169.254.0.0/16` (cloud metadata) AFTER DNS resolution of ALL `getaddrinfo` results, with `host.rstrip('.').lower()` before any `.endswith()` compare (FQDN trailing-dot and `evilgoogle.com` bypasses). Redirect-following (`fetch` default, `requests` default, axios `maxRedirects>0`) re-introduces SSRF even when the first hop is allowlisted — attacker serves `302 Location: http://169.254.169.254/`; fix is `redirect: 'manual'` + re-validate each hop.
 
-**Argument Injection (argv flag smuggling)**: User input as a positional argv element — `spawn(bin,[...])`, `execFile`, `subprocess.run([...])`, `exec.Command(bin, args...)` — is NOT safe just because no shell runs: a value starting with `-` is parsed as a flag. Exec-capable flags: ripgrep `--pre=CMD`, git `--upload-pack=CMD`/`-c core.sshCommand=`, tar `--checkpoint-action=exec=`, rsync `-e`, ssh `-oProxyCommand=`, curl `-o`/`-K`, find `-exec`. Fix: insert `--` before the untrusted value, bind via explicit option (`['-e', pattern, '--', path]`), or reject `/^-/`.
+**Argument Injection (argv flag smuggling)**: User input as a positional argv element — `spawn(bin,[...])`, `execFile`, `subprocess.run([...])`, `exec.Command(bin, args...)` — is NOT safe just because no shell runs: a value starting with `-` is parsed as a flag. Exec-capable flags: ripgrep `--pre=CMD`, git `--upload-pack=CMD`/`-c core.sshCommand=`, tar `--checkpoint-action=exec=`, rsync `-e`, ssh `-oProxyCommand=`, curl `-o`/`-K`, find `-exec`. The two-element form `["--flag", untrusted]` is ALSO unsafe when `--flag` takes an OPTIONAL value (commander `.option('--flag [val]')`, argparse `nargs='?'`): the parser leaves a next element that starts with `-` unbound and reads it as a flag of its own. In LIBRARY/SDK code, an options field that reaches argv counts as user input when applications plausibly route outside data into it, such as a session or job id the library returns for the caller to pass back. Fix: use the equals form (`["--flag=" + untrusted]`), insert `--` before the untrusted value, bind via explicit option (`['-e', pattern, '--', path]`), or reject `/^-/`.
 
 **OAuth/OIDC Flow Weaknesses**: (a) **Forgeable state** — an OAuth callback's `state` is CSRF-protective ONLY if unguessable AND bound to the session (compared against a cookie/server-session, or HMAC-verified). A `state` decoded as plain base64 JSON (`JSON.parse(Buffer.from(state,'base64url'))`, `json.loads(b64decode(state))`) is attacker-forgeable; comparing a field extracted from it (`decoded.email === identity.email`) is a NO-OP because the attacker writes the victim's email into the forged state. Flag callbacks decoding `state` without `crypto.createHmac` verify, `cookies.get('oauth_state') === state`, or server-side nonce lookup — even when the diff IS adding the comparison as a "CSRF fix". (b) **Unauthenticated token-minting** — a handler returning a bearer credential (`res.json({sessionId / access_token / apiKey})`, `JSONResponse({'access_token': ...})`) that reads only `req.query`/`req.body` and never references `req.user`/`req.auth`/`Authorization`/auth middleware.
 
@@ -1915,7 +1960,7 @@ A NEW security-gate parameter (group/role/tool/permission/scope) is safe only if
 
 **Distrust safety claims**: Comments and docstrings that assert safety ("SSRF-safe", "validated upstream", "not user input", "sanitized above") are claims, not evidence. Verify the invariant holds in the visible code. A safety-named wrapper class guards one code path — check whether ALL paths to the dangerous operation go through it, or whether some bypass it. If you cannot verify the claim from the diff, treat the code as if the comment were absent.
 
-**Check for missing controls, not just added sinks**: A new handler, route, or auth path can be vulnerable because of what it LACKS, not what it adds. Compare it against sibling handlers in the same file: if they check membership/ownership/origin and this one doesn't, the omission is the vulnerability. For new download/file-serving endpoints, check whether Content-Disposition is set. For new WebSocket/connection handlers, check whether origin is validated. For new authz paths, check whether ALL verification steps from the established path are present.
+**Check for missing controls, not just added sinks**: A new handler, route, or auth path can be vulnerable because of what it LACKS, not what it adds. Compare it against sibling handlers in the same file: if they check membership/ownership/origin and this one doesn't, the omission is the vulnerability. For new download/file-serving endpoints, check whether Content-Disposition is set, and whether the route authenticates its caller when it returns files or objects that the service fetches with its own credentials from a bucket or file store that is not public: anyone who can reach such a route can read them. A comment or docstring saying that the content is public is a claim to check in code. Before flagging that check as missing, look for central authentication: an auth middleware, a router- or app-level dependency, or a gateway in front of the app. For new WebSocket/connection handlers, check whether origin is validated. For new authz paths, check whether ALL verification steps from the established path are present.
 
 **Keep scanning after the first finding**: A file can have multiple independent issues. A lesser finding (verbose error, quota bypass, missing header) does not mean the critical one (IDOR, authz-before-mutation ordering, injection) is absent — they often coexist in the same function. Report all HIGH/CRITICAL findings, not just the first.
 
@@ -2790,9 +2835,12 @@ def _agentic_review(
     # normalized whitespace; keep if any non-trivial token from the cited code
     # appears on a +-line (lenient — only drops obvious unchanged-context hits).
     if os.environ.get("SG_AGENTIC_DIFF_INTERSECT") != "0":
-        added = [ln[1:] for ln in diff_text.splitlines()
+        # Split at \n only: splitlines() also breaks at a form feed, U+2028 and other
+        # characters a source line can hold, and the rest of that line was lost.
+        diff_lines = diff_text.split("\n")
+        added = [ln[1:] for ln in diff_lines
                  if ln.startswith("+") and not ln.startswith("+++")]
-        removed = [ln[1:] for ln in diff_text.splitlines()
+        removed = [ln[1:] for ln in diff_lines
                    if ln.startswith("-") and not ln.startswith("---")]
 
         def _norm(s: str) -> str:

@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The turn baseline belongs to the checkout the prompt hook captured it in.
 A Stop review in another checkout (the session entered a worktree, or edited
 another repo) does not use it: commits count from that checkout's own HEAD at

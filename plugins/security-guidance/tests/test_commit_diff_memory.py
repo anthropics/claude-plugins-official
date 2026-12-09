@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The commit and push reviews read `git show` / `git diff` without holding it:
 a file keeps what the review sends of it, and a diff they give up on for its
 file count is only counted."""

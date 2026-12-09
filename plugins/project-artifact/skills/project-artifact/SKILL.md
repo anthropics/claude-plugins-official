@@ -118,7 +118,7 @@ the format is the same. Sections, all short:
 - **Artifact** — `url` (written after the first publish; every later publish passes it),
   `favicon`, `title`, `html` path (default `${CLAUDE_PLUGIN_DATA}/artifacts/<slug>/page.html`).
 - **Sources** — where live state comes from: repos with the `gh` query parameters
-  (author, head-branch prefix), the tracker project (Linear/Asana/issues), key docs and
+  (author, head-branch prefix), the tracker project (Linear/Jira/Asana/issues), key docs and
   channels, and how workstreams map onto those sources (for software see `swe.md`).
   Date-tag entries that were verified by a human ("verified 2026-06-17") and re-verify
   stale ones before relying on them.

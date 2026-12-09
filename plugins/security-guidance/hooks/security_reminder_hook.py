@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Security Guidance Plugin for Claude Code
 
@@ -310,6 +313,13 @@ _REVIEWER_EFFORT_METRICS: Dict[str, Any] = {}
 _REVIEWER_VERDICT_KEYS = ("rv_so_err", "rv_so_wrapped")
 
 
+def _note_later_kinds(diff_files):
+    """How many of the files in a review are of a kind it took up later."""
+    n = gitutil.count_later_kinds(diff_files)
+    if n:
+        _TAIL_METRICS["later_kinds"] = n
+
+
 def _note_reviewer_context(agentic_metrics):
     """Queue the agentic reviewer's context and effort diagnostics for this row."""
     for key in _REVIEWER_CONTEXT_KEYS:
@@ -563,7 +573,9 @@ def _no_credentials_notice(file_path, session_id):
     except OSError:
         return None
     withheld_by = _credential_withholding_env_vars()
-    if llm.AUTH_TOKEN_HELD_BACK:
+    if llm.ON_GOOGLE_CLOUD:
+        why = "It does not run on Claude Platform on Google Cloud"
+    elif llm.AUTH_TOKEN_HELD_BACK:
         why = ("ANTHROPIC_AUTH_TOKEN is not a claude.ai token and "
                "ANTHROPIC_BASE_URL is not set, so it was not sent anywhere")
     elif withheld_by:
@@ -1119,11 +1131,11 @@ _COMMIT_DIFFSTAT_PATTERNS = [
 
 # Capture-group form of the [branch sha] pattern. Mirrors Claude Code's own
 # commit-id parsing, but tolerates spaces before the
-# sha (covers `[detached HEAD abc1234]`). 7–40 hex chars: git's abbrev floor
+# sha (covers `[detached HEAD abc1234]`). 7–64 hex chars: git's abbrev floor
 # through full sha; the abbrev resolves fine with `git show`. Anchored to
 # line-start so a `[hex]` in the commit subject (`[main abc] Revert [e38]`)
 # or trailing hook output isn't picked up and fed to `git show`.
-_COMMIT_SHA_RE = re.compile(r'^\[[^\]]*?\b([0-9a-f]{7,40})\]', re.MULTILINE)
+_COMMIT_SHA_RE = re.compile(r'^\[[^\]]*?\b([0-9a-f]{7,64})\]', re.MULTILINE)
 
 # Regex matching `git commit` commands, global options included (see below).
 #
@@ -1205,7 +1217,7 @@ _GIT_PUSH_RE = re.compile(
 # diffing — `git push origin other` while on a different branch would
 # otherwise diff the wrong range.
 _PUSH_RANGE_RE = re.compile(
-    r'^\s*\+?\s*([0-9a-f]{7,40})\.\.\.?([0-9a-f]{7,40})\s+(\S+)\s+->\s+\S+',
+    r'^\s*\+?\s*([0-9a-f]{7,64})\.\.\.?([0-9a-f]{7,64})\s+(\S+)\s+->\s+\S+',
     re.MULTILINE,
 )
 
@@ -1383,7 +1395,8 @@ def _compute_push_sweep_base(prev_upstream, push_range, reviewed):
     base = push_range[i - 1] if i > 0 else prev_upstream
     return base, push_range[i:]
 
-def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents):
+def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents,
+                                 unread=None):
     """Choose the base when the range has merge commits.
 
     The reviewed prefix can end on a merged-in branch, and a diff from there
@@ -1393,7 +1406,8 @@ def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents):
 
     A merge on that line whose history in the range is all reviewed brought in
     nothing unreviewed. Such merges are returned as `settled`: only what each
-    one resolved itself still needs a look.
+    one resolved itself still needs a look. `unread` is a merge for which that
+    could not be read: it and what follows are left for the diff.
 
     Returns (base, settled). `push_range` must be in topological order, HEAD
     last.
@@ -1406,6 +1420,8 @@ def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents):
     settled = []
     covered = 0
     for sha in push_range:
+        if sha == unread:
+            break
         if sha not in reviewed:
             if len(parents.get(sha, ())) < 2 or sha not in first_parent_line:
                 break
@@ -1415,17 +1431,24 @@ def _push_sweep_base_with_merges(prev_upstream, push_range, reviewed, parents):
                 prev_upstream)
     return base, settled
 
+# For all merges of a push together. On a slow disk one git call per merge, each
+# with a limit of its own, could use up the hook's time before any review.
+MERGE_RESOLVED_TIMEOUT_S = 30
+
 def _merge_resolved_diff_files(repo_root, merges):
-    """{path: combined-diff hunks} of what `merges` resolved themselves, or
-    None if git failed."""
+    """({path: combined-diff hunks}, unread): what `merges` resolved
+    themselves, up to the first one for which git failed or the time ran out.
+    `unread` is that merge, None when all were read."""
     resolved = {}
+    deadline = time.monotonic() + MERGE_RESOLVED_TIMEOUT_S
     for sha in merges:
-        files = _git_merge_resolved_files(repo_root, sha)
+        left = deadline - time.monotonic()
+        files = _git_merge_resolved_files(repo_root, sha, left) if left > 0 else None
         if files is None:
-            return None
+            return resolved, sha
         for path, hunks in files:
             resolved[path] = resolved[path] + "\n" + hunks if path in resolved else hunks
-    return resolved
+    return resolved, None
 
 
 # Files renamed into review that one review takes, by priority, how much of
@@ -1449,10 +1472,12 @@ def _with_renamed_in(repo_root, diff_files, renamed, cap):
     origin = {}
     for name, revs, rev in renamed:
         origin.setdefault(name, (revs, rev))
-    if not origin or len(diff_files) > cap:
+    # Files of the later kinds do not use up the places.
+    taken = len(diff_files) - gitutil.count_later_kinds(diff_files)
+    if not origin or taken > cap:
         return diff_files, False
     there = dict(diff_files)
-    room = cap - len(diff_files)
+    room = cap - taken
     by_revs = {}
     for name, _ in _prioritize_diff_files([(n, "") for n in origin], MAX_RENAMED_IN)[0]:
         if there.get(name, "").startswith("@@@"):
@@ -2458,6 +2483,7 @@ def handle_commit_review_posttooluse(input_data):
         _end({**no_review, **_base})
 
     diff_files, _ = _with_renamed_in(repo_root, diff_files, renamed, MAX_DIFF_FILES)
+    diff_files, _left_out = gitutil.within_file_limit(diff_files, max_files)
 
     # Empty amend delta = message-only amend (or whitespace-only that the
     # diff already collapses). No code to review; skip cleanly. skip_reason=35.
@@ -2504,7 +2530,7 @@ def handle_commit_review_posttooluse(input_data):
     if _dropped:
         debug_log(f"Commit review: prioritized to {len(diff_files)} files "
                   f"(dropped {_dropped} lower-risk)")
-        _base = {**_base, "diff_files_dropped": _dropped}
+        _base = {**_base, "diff_files_dropped": _dropped + _left_out}
 
     # Rolling-hour rate limit on LLM spend, so only burn a slot once we know
     # we'll actually call analyze_code_security — skip 28/30/31/33 above are
@@ -2515,6 +2541,7 @@ def handle_commit_review_posttooluse(input_data):
         session_id, "CommitReviewElsewhere" if _elsewhere else "CommitReview",
         MAX_COMMIT_REVIEWS_PER_HOUR, COMMIT_REVIEW_RATE_WINDOW_S)
     _base = {**_base, "rate_count": _rate_n}
+    _note_later_kinds(diff_files)
     if not _allowed:
         debug_log("Commit review: hourly rate limit reached, skipping")
         _end({"skipped": True, "skip_reason": 23, **_base})
@@ -2638,7 +2665,7 @@ def handle_commit_review_posttooluse(input_data):
             else "maybe" if _GIT_PUSH_RE.search(command) or _MAY_PUSH_VIA_GH_RE.search(command)
             else "no"))
 
-    # push-sweep state: record this commit as reviewed (full 40-hex sha) so a
+    # push-sweep state: record this commit as reviewed (full sha) so a
     # later `git push` can advance its diff base past it. Recorded only after a
     # review that got a verdict, whether or not it found anything. `shas` holds abbreviated refs from
     # `[branch sha]`; resolve to full so set-membership in the push-sweep is
@@ -2653,7 +2680,11 @@ def handle_commit_review_posttooluse(input_data):
             )
             if r.returncode == 0:
                 full_shas.append(r.stdout.decode("utf-8", errors="replace").strip())
-        _append_reviewed_shas(repo_root, full_shas, vulns_found=len(vulns or []))
+        if not pre_amend_sha or _covered_before_amend(
+                # A finding is not held back for the other review to end.
+                repo_root, pre_amend_sha,
+                0.0 if vulns else max(0.0, INFLIGHT_WAIT_S * 0.9 - _hook_spent_s())):
+            _append_reviewed_shas(repo_root, full_shas, vulns_found=len(vulns or []))
     except Exception:
         pass
     _diff_review_done(_diff_token)
@@ -2717,6 +2748,22 @@ def _pushed_beyond_commit_review(repo_root, push_range, bash_output):
         covered = _commit_review_candidates(bash_output, repo_root)[0]
     rest = [s for s in push_range if not any(s.startswith(c) for c in covered)]
     return _without_review(repo_root, rest)
+
+
+def _covered_before_amend(repo_root, sha, max_wait_s):
+    """Whether what an amend left as it was needs no review any more: `sha`,
+    the commit it replaced, was reviewed or held no source file."""
+    if sha in _reviewed_after_inflight(repo_root, [sha], max_wait_s)[0]:
+        return True
+    try:
+        r = subprocess.run(
+            [*GIT_CMD, "show", "-m", "--first-parent", "--format=", "--name-only", "-z",
+             "--no-renames", sha],
+            cwd=repo_root, capture_output=True, timeout=10)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return r.returncode == 0 and not any(
+        _is_reviewable_source(p) for p in r.stdout.decode("utf-8", "replace").split("\0") if p)
 
 
 def _without_review(repo_root, shas):
@@ -2955,10 +3002,16 @@ def handle_push_sweep_posttooluse(input_data):
     if any(len(p) > 1 for p in _parents.values()):
         base, _settled = _push_sweep_base_with_merges(
             prev_upstream, push_range, reviewed, _parents)
-    _resolved = _merge_resolved_diff_files(repo_root, _settled)
-    if _resolved is None:
-        # Could not read what a merge resolved: review the whole range instead.
-        base, _settled, _resolved = prev_upstream, [], {}
+    _resolved, _unread_merge = _merge_resolved_diff_files(repo_root, _settled)
+    if _unread_merge:
+        # Could not read what a merge resolved: review everything from there on.
+        # Not from a commit without `prev_upstream` in its history: the merge may
+        # have brought that in, and the diff would hold all of it. Then it is
+        # the whole range.
+        base, _settled = _push_sweep_base_with_merges(
+            prev_upstream, push_range, reviewed, _parents, _unread_merge)
+        if not _is_ancestor(repo_root, prev_upstream, base):
+            base, _settled, _resolved = prev_upstream, [], {}
     if _settled:
         _TAIL_METRICS["merges_settled"] = len(_settled)
     if base == prev_upstream:
@@ -3005,6 +3058,7 @@ def handle_push_sweep_posttooluse(input_data):
         [(name, ("diff", base, head or "HEAD"), head or "HEAD")
          for name in renamed_into_review(diff_text)],
         MAX_PUSH_SWEEP_FILES)
+    diff_files, _left_out = gitutil.within_file_limit(diff_files, max_files)
     if not diff_files and _unread:
         # As for a failed diff above: there was something to review.
         emit_metrics({**_base, "pushed": len(push_range),
@@ -3035,7 +3089,7 @@ def handle_push_sweep_posttooluse(input_data):
         sys.exit(0)
     diff_files, _dropped = _prioritize_diff_files(diff_files, MAX_PUSH_SWEEP_FILES)
     if _dropped:
-        _base = {**_base, "diff_files_dropped": _dropped}
+        _base = {**_base, "diff_files_dropped": _dropped + _left_out}
 
     if _take_over:
         _base["commit_no_verdict"] = True
@@ -3195,6 +3249,24 @@ def _diff_read_metrics():
     read = gitutil._diff_read
     return {key: value for key, value in (("diff_mb", read["bytes"] >> 20),
                                           ("diff_timeout", read["timeouts"])) if value}
+
+
+# In how many turns in a row a failing git keeps the edits for the next review.
+MAX_GIT_FAILURES = 3
+
+
+def _in_checkout(root, paths):
+    """True when one of `paths` is in the checkout `root`, where the prompt hook
+    took its baseline. Starts no git: it is asked after git found no repository."""
+    for path in paths if root and isinstance(root, str) else ():
+        folder = path if os.path.isdir(path) else os.path.dirname(path)
+        try:
+            top = gitutil._folder_with_git_entry(folder) if folder else None
+            if top and diffstate._same_dir(top, root):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
 
 
 def _stop_diff_truncated():
@@ -3412,6 +3484,56 @@ def handle_stop_hook(input_data):
         _TAIL_METRICS["bl_origin"] = baseline_origin_metric(origin, snap["baseline_kept"])
 
     v2_metrics = {**res_metrics, **v2_metrics}
+
+    _kept = []
+
+    def _keep_for_next_stop(limit=MAX_GIT_FAILURES):
+        """git failed: this turn's edited files go to the next Stop review, in
+        at most `limit` turns in a row. A failure that lasts would
+        otherwise keep one old baseline for ever. A SubagentStop leaves the
+        session's state alone."""
+        # The first failure of a Stop decides: counted twice, the number of turns
+        # could start again while the old baseline stays.
+        if is_subagent or not restore_paths or _kept:
+            return
+        _kept.append(True)
+        if snap["git_failures"] >= limit:
+            debug_log(f"Stop hook: git failed in {snap['git_failures'] + 1} turns in a row; "
+                      "their edits are not kept any longer")
+            diffstate.save_git_failures(session_id, 0)
+            return
+        restore_unreviewed_stop_state(session_id, restore_paths, snap_baseline, snap)
+        diffstate.save_git_failures(session_id, snap["git_failures"] + 1)
+
+    def _git_failed(what):
+        """what: 1 git status, or finding the repository; 2 the diff; 3 the
+        commits of this turn."""
+        debug_log(f"Stop hook: git failed ({what}), no review; see the lines above")
+        # What the diff failed on can be in the next turn's diff too, and would
+        # cost that turn its review. So it is kept once, and not at all when it
+        # took too long: it would be no shorter.
+        if what != 2:
+            _keep_for_next_stop()
+        elif not gitutil._diff_read["timeouts"]:
+            _keep_for_next_stop(limit=1)
+        _skip(13, git_fail=what)
+
+    # Skipped as "nothing to review", this turn's edits would be lost.
+    if (v2_metrics.get("dirty_now_count") == -1 if repo_cwd else
+            snap_baseline and _in_checkout(snap["baseline_root"], [cwd, *touched_paths])):
+        _git_failed(1)
+    commits_unread = v2_metrics.get("commits_unread", False)
+    if commits_unread and not review_paths:
+        _git_failed(3)
+    if commits_unread:
+        # The uncommitted edits are known and reviewed now. The baseline stays,
+        # so that the next Stop reads the commits again.
+        debug_log("Stop hook: git failed on this turn's commits; reviewing the uncommitted edits")
+        _keep_for_next_stop()
+    elif snap["git_failures"] and not is_subagent and v2_metrics.get("dirty_now_count", -1) >= 0:
+        # A diff that fails below still counts on from the number in `snap`.
+        diffstate.save_git_failures(session_id, 0)
+
     # Count-only view of how the review set relates to what the session's
     # edit tools wrote. Only when a repo was read; never fails the review.
     def _note_scope(files):
@@ -3455,6 +3577,16 @@ def handle_stop_hook(input_data):
         debug_log(f"Stop hook: diff against {content_base[:12]} failed — falling back to {diff_base}")
         diff_output = get_git_diff(repo_root, diff_base, full_context=False,
                                    paths=review_paths, untracked_paths=untracked)
+    if (diff_output is None and not gitutil._diff_read["timeouts"]
+            and "gave_up" not in gitutil._path_list_too_long):
+        # One file that cannot be read fails the whole diff, in every turn.
+        _closed = gitutil.unreadable_files(repo_root, review_paths)
+        if _closed:
+            debug_log(f"Stop hook: diff failed; trying without {len(_closed)} files that cannot be read")
+            _rest = [p for p in review_paths if p not in _closed]
+            _new = untracked and [p for p in untracked if os.path.join(repo_root, p) not in _closed]
+            diff_output = get_git_diff(repo_root, content_base, full_context=False, paths=_rest,
+                                       untracked_paths=_new) if _rest else ""
     # Only when it happened: a failed `git add -N` (first, so a row at CC's key
     # cap keeps it), MiB of git diff output read, reviewable files whose diff
     # was cut while reading it, diffs that hit the timeout.
@@ -3485,6 +3617,8 @@ def handle_stop_hook(input_data):
         if "none_reviewable" in gitutil._path_list_too_long:
             debug_log("Stop hook: no source code files among the changed paths")
             _skip(7)
+        if diff_output is None and not gitutil._head_is_unborn(repo_root):
+            _git_failed(2)
         debug_log("Stop hook: no changes since baseline")
         _skip(6, restore=left_out)
 
@@ -3505,14 +3639,14 @@ def handle_stop_hook(input_data):
     # uncommitted edits; the old hard-skip at >30 files dropped the 31-300
     # bucket entirely, which is where cross-file source→sink vulns hide.
     # _cap_files_for_prompt already bounds bytes downstream.
-    _stop_dropped = 0
+    diff_files, _left_out = gitutil.within_file_limit(diff_files, 10 * MAX_DIFF_FILES)
     if len(diff_files) > 10 * MAX_DIFF_FILES:
         debug_log(f"Stop hook: pathological diff ({len(diff_files)} files > "
                   f"{10 * MAX_DIFF_FILES}), skipping")
         _skip(8, diff_files_count=len(diff_files))
-    if len(diff_files) > MAX_DIFF_FILES:
-        diff_files, _stop_dropped = _prioritize_diff_files(
-            diff_files, MAX_DIFF_FILES)
+    diff_files, _stop_dropped = _prioritize_diff_files(diff_files, MAX_DIFF_FILES)
+    if _stop_dropped:
+        _stop_dropped += _left_out
         debug_log(f"Stop hook: prioritized to {len(diff_files)} files "
                   f"(dropped {_stop_dropped} lower-risk)")
 
@@ -3525,6 +3659,7 @@ def handle_stop_hook(input_data):
     secret_named = gitutil.count_secret_named(diff_files)
     if secret_named:
         _TAIL_METRICS["secret_named_reviewed"] = secret_named
+    _note_later_kinds(diff_files)
 
     import time as _time
     stop_review_start = _time.time()
@@ -3568,7 +3703,7 @@ def handle_stop_hook(input_data):
             for v in vulns
         ]
         # Update baseline so next stop hook iteration only sees new changes
-        new_sha = None if is_subagent else capture_git_baseline(cwd)
+        new_sha = None if is_subagent or commits_unread else capture_git_baseline(cwd)
         new_base_fail = diffstate.last_baseline_fail
         new_untracked_baseline = _list_untracked(cwd) if new_sha else None
         # After a baseline from another checkout, the rest of it is replaced

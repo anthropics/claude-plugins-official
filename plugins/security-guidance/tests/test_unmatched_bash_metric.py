@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Bash hook starts that match no commit or push are counted; nothing changes."""
 import itertools
 import json

@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """sg-python.sh tells a broken interpreter from a missing one.
 
 Both used to end in the same "no working Python 3 interpreter found", so a
