@@ -86,13 +86,16 @@ _ABOUT_A_KEY = re.compile(
     r"(?i)secret|credential|(?:hard-?coded|exposed|leaked|api|access|private|live)[ _-](?:\w+[ _-])?(?:key|token|password)")
 # A key that is printed or sent somewhere is another problem than one in the code.
 _IN_OUTPUT = re.compile(r"(?i)\blog(?:s|ged|ging|ger)?\b|\bpii\b|\burls?\b|\berrors?\b")
+# What stands between the lines of a key: a line break, written out or not, or
+# the end of one string and the start of the next.
+_KEY_GAP = r"""(?:\s|\\[nr]|["'][\s+,.\\]+["'])"""
 # A whole key, or the start of one that was cut short. Code after that start is
 # not part of it, and the first line alone is no key.
 _PRIVATE_KEY = re.compile(
     r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:"
     r"[^()_{};]{0,8000}?-----END [A-Z0-9 ]{0,60}-----"
-    r"|(?=(?:\s|\\[nr])*[A-Za-z0-9+/.\u2026])"
-    r"(?:\s|\\[nr]|\.{3}|\u2026|[A-Z][A-Za-z-]{2,20}: [^\n\\]*|[A-Za-z0-9+/=]{16,}(?![A-Za-z0-9+/=]))*"
+    rf"|(?={_KEY_GAP}*[A-Za-z0-9+/.\u2026])"
+    rf"(?:{_KEY_GAP}|\.{{3}}|\u2026|[A-Z][A-Za-z-]{{2,20}}: [^\n\\]*|[A-Za-z0-9+/=]{{16,}}(?![A-Za-z0-9+/=]))*"
     r"(?:[A-Za-z0-9+/=]+(?=\Z|\.{3}|\u2026)(?:\.{3}|\u2026)?)?)")
 
 

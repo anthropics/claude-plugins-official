@@ -463,6 +463,9 @@ def test_code_after_a_private_key_that_was_cut_short():
     for start in (f"{head}\n{body}", f"{head}\nMIIE...", f"{head}...", f"{head}\\n{body}\\n{body[:30]}..."):
         assert key_scan.without_keys(f"K = '{start}'\nDB_PASSWORD = 'x'") == "K = '[key]'\nDB_PASSWORD = 'x'", start
     assert key_scan.without_keys(f"K = '{head}\n{body}\n{body[:9]}") == "K = '[key]"
+    for join in ('\\n" +\n    "', '",\n  "', '"\n"', '\\n" . "'):
+        assert key_scan.without_keys(f'K = "{join.join([head, body, body])}";\nrun(x)') == 'K = "[key]";\nrun(x)', join
+        assert key_scan.without_keys(f'K = "{join.join([head, body, body[:9]])}') == 'K = "[key]', join
     for code in (f"if pem.startswith('{head}'): os.system(cmd + user)", f"Reject what starts with {head}, and verify it.",
                  f"a.index('{head}') + f(b); c = a.index('{PEM_END % ''}')"):
         assert key_scan.without_keys(code) == code
@@ -516,8 +519,8 @@ def test_another_commit_made_before_the_message(env, gateway, workspace):
     assert rc == 2 and f"GitHub token on line 1, in commit {first}" in se and "a rebase" in se
 
 
-@pytest.mark.parametrize("branch", [False, True])
-def test_commit_replaced_by_the_same_command(env, gateway, workspace, branch):
+@pytest.mark.parametrize("branch, push, told", [(False, "", False), (True, "", True), (False, "git push && ", True)])
+def test_commit_replaced_by_the_same_command(env, gateway, workspace, branch, push, told):
     _, repo = workspace
     (repo / "app.py").write_text(f"T = '{GITHUB}'\n")
     git(repo, "add", "-A")
@@ -526,8 +529,25 @@ def test_commit_replaced_by_the_same_command(env, gateway, workspace, branch):
         git(repo, "branch", "kept")
     (repo / "app.py").write_text("T = load()\n")
     out += git(repo, "commit", "-a", "--amend", "-m", "one")
-    rc, m, se = run_hook(bash_payload(repo, "git commit -m one && git commit -a --amend -m one", out), env)
-    assert (rc, "GitHub token on line 1, in commit" in se) == ((2, True) if branch else (0, False))
+    rc, m, se = run_hook(bash_payload(repo, f"git commit -m one && {push}git commit -a --amend -m one", out), env)
+    assert (rc, "GitHub token on line 1, in commit" in se) == (2 if told else 0, told)
+
+
+def test_commits_rebased_by_the_same_command(env, gateway, workspace):
+    _, repo = workspace
+    start = git(repo, "rev-parse", "HEAD").strip()
+    branch = git(repo, "symbolic-ref", "--short", "HEAD").strip()
+    (repo / ".env").write_text(GITHUB)
+    git(repo, "add", "-A", "-f")
+    out = git(repo, "commit", "-m", "one")
+    _, out2 = commit_file(repo, "app.py", "x = 1\n", msg="two")
+    git(repo, "checkout", "-q", "-b", "theirs", start)
+    commit_file(repo, "other.py", "y = 1\n", msg="theirs")
+    git(repo, "checkout", "-q", branch)
+    git(repo, "rebase", "-q", "theirs")
+    rc, _, se = run_hook(bash_payload(
+        repo, "git commit -m one && git commit -m two && git rebase -q theirs", out + out2), env)
+    assert rc == 2 and "GitHub token on line 1, in commit" in se
 
 
 def test_keys_past_the_listed_ones_name_their_commits():
