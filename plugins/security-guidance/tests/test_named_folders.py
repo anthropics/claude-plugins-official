@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Where the repository read off a command does not have the commit, the other
 folders the command names are looked at (#7161)."""
 import os

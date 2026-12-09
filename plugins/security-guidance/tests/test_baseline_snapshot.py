@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The turn baseline is a commit of the tracked changes (#6854), where it used
 to be `git stash create`. These pin the states where the two could differ."""
 import os

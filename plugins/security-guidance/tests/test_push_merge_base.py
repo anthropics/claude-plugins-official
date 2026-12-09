@@ -1,11 +1,16 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A push whose tip is a merge reviews what the push added, not the rest of main."""
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 
-from conftest import GIT_ENV, bash_payload, commit_file, git, make_repo, metrics_of, run_hook
+from conftest import (GIT_ENV, HOOK_SCRIPT, bash_payload, commit_file, git, make_repo,
+                      metrics_of, run_hook)
 
 import diffstate
 import gitutil
@@ -102,7 +107,94 @@ def test_conflict_resolution_is_still_reviewed(tmp_path, hook_env, stub_api):
 
 def test_unreadable_merge_is_not_settled(tmp_path, monkeypatch):
     monkeypatch.setattr(hook, "_git_merge_resolved_files", lambda *a: None)
-    assert hook._merge_resolved_diff_files(str(tmp_path), ["x"]) is None
+    assert hook._merge_resolved_diff_files(str(tmp_path), ["x"]) == ({}, "x")
+
+
+def test_merges_share_one_time_limit(tmp_path, monkeypatch):
+    clock = [0.0]
+    limits = []
+
+    def slow(repo, sha, timeout):
+        limits.append(timeout)
+        clock[0] += 12
+        return [(sha + ".py", "@@@ hunk")]
+    monkeypatch.setattr(hook.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(hook, "_git_merge_resolved_files", slow)
+    resolved, unread = hook._merge_resolved_diff_files(str(tmp_path), list("ab"))
+    assert len(resolved) == 2 and unread is None
+    limits.clear()
+    resolved, unread = hook._merge_resolved_diff_files(str(tmp_path), list("abcdefgh"))
+    assert limits == [30, 18, 6]
+    # The three that were read are kept.
+    assert list(resolved) == ["a.py", "b.py", "c.py"] and unread == "d"
+
+
+def test_merges_read_before_an_unreadable_one_are_kept():
+    parents = _parents(r="o", M1="p r", c="M1", M2="c o", M3="M2 o")
+    range_ = ["r", "M1", "c", "M2", "M3"]
+    reviewed = {"r", "c"}
+    base = hook._push_sweep_base_with_merges
+    assert base("prev", range_, reviewed, parents) == ("M3", ["M1", "M2", "M3"])
+    assert base("prev", range_, reviewed, parents, "M3") == ("M2", ["M1", "M2"])
+    assert base("prev", range_, reviewed, parents, "M2") == ("c", ["M1"])
+    assert base("prev", range_, reviewed, parents, "M1") == ("prev", [])
+
+
+def _push_with_unreadable(repo, remote, env, tmp_path, sha):
+    """Push `fwd`, with a hook that cannot read what the merge `sha` resolved."""
+    wrapper = tmp_path / "unreadable.py"
+    wrapper.write_text(
+        "import runpy, sys\n"
+        f"sys.path.insert(0, {str(HOOK_SCRIPT.parent)!r})\n"
+        "import gitutil\n"
+        "real = gitutil._git_merge_resolved_files\n"
+        "gitutil._git_merge_resolved_files = (\n"
+        f"    lambda root, sha, *a: None if sha == {sha!r} else real(root, sha, *a))\n"
+        f"runpy.run_path({str(HOOK_SCRIPT)!r}, run_name='__main__')\n", encoding="utf-8")
+    git(repo, "push", "-q", "-u", "origin", "fwd")
+    out = f"To {remote}\n * [new branch]      fwd -> fwd\n"
+    r = subprocess.run([sys.executable, str(wrapper)], capture_output=True, text=True, timeout=120,
+                       input=json.dumps(bash_payload(repo, "git push -u origin fwd", out)), env=env)
+    assert r.returncode == 0
+    return metrics_of(r.stdout)
+
+
+def test_unreadable_second_merge_is_reviewed_by_the_diff(tmp_path, hook_env, stub_api):
+    """`release` is merged twice, the second time with a hand edit."""
+    repo, remote = _forward_repo(tmp_path)
+    _record_reviewed(repo, _on_release(repo, "fix.py"))
+    _merge_forward(repo)
+    git(repo, "switch", "-q", "release")
+    _record_reviewed(repo, _on_release(repo, "second.py"))
+    git(repo, "switch", "-q", "fwd")
+    git(repo, "merge", "-q", "--no-ff", "--no-edit", "origin/release")
+    (repo / "extra.py").write_text("added_in_merge = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--amend", "--no-edit")
+
+    m = _push_with_unreadable(repo, remote, hook_env, tmp_path, git(repo, "rev-parse", "HEAD").strip())
+
+    assert m["merges_settled"] == 1 and m["files_reviewed"] >= 1
+    sent = _reviewed_text(stub_api)
+    assert sent and all("added_in_merge" in t for t in sent)
+    assert not any("future.py" in t for t in sent)
+
+
+def test_unreadable_merge_of_main_does_not_bring_main_into_the_review(tmp_path, hook_env, stub_api):
+    """A branch from before main's last commits, all reviewed, that merged main."""
+    repo, remote = _forward_repo(tmp_path)
+    git(repo, "switch", "-q", "-c", "fwd", "release")
+    _record_reviewed(repo, commit_file(repo, "feature.py", "feature = 1\n")[0])
+    git(repo, "merge", "-q", "--no-ff", "--no-edit", "origin/main")
+    (repo / "extra.py").write_text("added_in_merge = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--amend", "--no-edit")
+
+    _push_with_unreadable(repo, remote, hook_env, tmp_path, git(repo, "rev-parse", "HEAD").strip())
+
+    sent = _reviewed_text(stub_api)
+    assert sent and all("added_in_merge" in t for t in sent)
+    assert not any("main_only" in t for t in sent)
 
 
 def test_edit_after_a_merge_keeps_both_diffs(tmp_path, hook_env, stub_api):

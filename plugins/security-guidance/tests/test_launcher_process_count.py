@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """sg-python.sh starts as few processes as it can before it runs the hook.
 
 Under Git Bash every command substitution is a new Windows process, and the

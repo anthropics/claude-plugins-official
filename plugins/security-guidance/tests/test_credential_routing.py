@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Which credential a review sends to the default API host. Made-up values."""
 import os
 import subprocess

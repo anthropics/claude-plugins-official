@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """SessionStart bootstrap: ensure claude_agent_sdk is importable for the
 agentic commit reviewer.
 

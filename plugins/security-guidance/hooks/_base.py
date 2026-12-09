@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Shared low-level helpers for the security-guidance hook modules.
 
@@ -175,6 +178,25 @@ def debug_log(message):
             f.write(f"[{timestamp}] {message}\n")
     except Exception:
         pass
+
+
+def env_number(name, default, kind=int, log=True):
+    """The environment variable `name` as a number, or `default` when it is
+    unset, empty or not a number `kind` takes.
+
+    Most callers read their setting while the hook's modules load, where an
+    exception would end every hook of the session: the pattern warnings and
+    the kill switch too, not only what the setting is for."""
+    raw = os.environ.get(name, "")
+    if not raw:
+        return default
+    try:
+        return kind(raw)
+    except ValueError:
+        if log:
+            what = "whole number" if kind is int else "number"
+            debug_log(f"Ignoring {name}={raw[:40]!r}: not a {what}")
+        return default
 
 
 # Provenance tag prepended to injected/emitted text so a reader (especially a

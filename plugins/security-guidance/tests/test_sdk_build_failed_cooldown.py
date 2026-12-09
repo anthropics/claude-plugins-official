@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A build that keeps failing is tried less and less often.
 
 Each attempt deletes and writes the whole venv again, and attempts come at

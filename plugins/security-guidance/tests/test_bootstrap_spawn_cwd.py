@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The SDK bootstrap's Python subprocesses must not import from the repository.
 
 `python -c` and `python -m` put the working directory first on the import

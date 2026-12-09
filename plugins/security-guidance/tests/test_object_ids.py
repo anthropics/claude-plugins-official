@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The hooks take commits from the reflog and from the state file by their
 full object id."""
 import pytest

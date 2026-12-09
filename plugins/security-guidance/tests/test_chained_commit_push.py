@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """A command that both commits and pushes can send out other commits too.
 
 The commit review sees only the commit the command made, and no later push
@@ -412,6 +415,79 @@ def test_message_only_amend_of_a_commit_whose_review_fails(repo, hook_env, stub_
     assert "skip_reason" not in push and push["unreviewed"] == 1
     assert _reviews(stub_api) == 3  # the review, its retry, the push review
     assert _head(repo) in _load_reviewed_shas(str(repo))
+
+
+def _amend_with_code(repo, env, tool_use_id="t2"):
+    (repo / "b.py").write_text("print('b')\n")
+    git(repo, "add", "-A")
+    out, err = _run(repo, "commit", "--amend", "-m", "more")
+    return metrics_of(run_hook(bash_payload(
+        str(repo), "git add -A && git commit --amend -m more", out, stderr=err,
+        tool_use_id=tool_use_id), env)[1])
+
+
+def _then_push(repo, env):
+    out, err = _run(repo, "push")
+    return metrics_of(run_hook(bash_payload(
+        str(repo), "git push", out, stderr=err, tool_use_id="t9"), env)[1])
+
+
+def test_code_amended_into_a_commit_whose_review_failed(repo, hook_env, stub_api):
+    """The amend's review reads only what it changed, so the rest of the
+    commit still has no review and the push covers it."""
+    _, made = commit_file(repo, "a.py", "print('a')\n", "a")
+    stub_api.fail_first = 2
+    run_hook(bash_payload(str(repo), "git commit -m a", made), hook_env)
+    amend = _amend_with_code(repo, hook_env)
+    assert "skip_reason" not in amend and "a.py" not in stub_api.bodies[-1]
+    assert _load_reviewed_shas(str(repo)) == set()
+    push = _then_push(repo, hook_env)
+    assert push["unreviewed"] == 1 and "skip_reason" not in push
+    assert "a.py" in stub_api.bodies[-1] and "b.py" in stub_api.bodies[-1]
+    assert _head(repo) in _load_reviewed_shas(str(repo))
+
+
+def test_code_amended_into_a_reviewed_commit_costs_no_push_review(repo, hook_env, stub_api):
+    _, made = commit_file(repo, "a.py", "print('a')\n", "a")
+    run_hook(bash_payload(str(repo), "git commit -m a", made), hook_env)
+    _amend_with_code(repo, hook_env)
+    assert _reviews(stub_api) == 2 and _head(repo) in _load_reviewed_shas(str(repo))
+    assert _then_push(repo, hook_env)["unreviewed"] == 0
+    assert _reviews(stub_api) == 2
+
+
+def test_code_amended_while_the_original_is_under_review(repo, hook_env, stub_api):
+    _, made = commit_file(repo, "a.py", "print('a')\n", "a")
+    stub_api.delay = 4
+    with _spawn(bash_payload(str(repo), "git commit -m a", made), hook_env) as orig:
+        _until(lambda: _reviews(stub_api) == 1, "the original's review")
+        _amend_with_code(repo, hook_env)
+        orig.communicate(timeout=60)
+    assert _head(repo) in _load_reviewed_shas(str(repo))
+
+
+def test_code_amended_into_a_commit_without_code_costs_no_push_review(repo, hook_env, stub_api):
+    _, made = commit_file(repo, "notes.txt", "notes\n", "notes")
+    run_hook(bash_payload(str(repo), "git commit -m notes", made), hook_env)
+    _amend_with_code(repo, hook_env)
+    assert _reviews(stub_api) == 1 and _head(repo) in _load_reviewed_shas(str(repo))
+    assert _then_push(repo, hook_env)["unreviewed"] == 0
+
+
+def test_finding_in_an_amend_does_not_wait_for_the_original(repo, hook_env, stub_api):
+    commit_file(repo, "a.py", "print('a')\n", "a")
+    marker = repo / ".git" / (diffstate._INFLIGHT_PREFIX + _head(repo))
+    marker.touch()
+    stub_api.vulns = [{"filePath": "b.py", "category": "x", "vulnerableCode": "print('b')",
+                       "explanation": "x", "fix": "x", "severity": "high"}]
+    diffstate.hold_until_exit(str(marker))
+    try:
+        start = time.time()
+        m = _amend_with_code(repo, {**hook_env, "SG_INFLIGHT_WAIT_S": "60"})
+        assert m["vulns_found"] == 1 and time.time() - start < 40
+    finally:
+        diffstate.release_hold(str(marker))
+    assert _load_reviewed_shas(str(repo)) == set()
 
 
 def _push_only(repo, env, tool_use_id, name):
