@@ -11,6 +11,8 @@ Security review for Claude-generated code. Three layers:
 2. **LLM diff review** — when Claude finishes a turn, the plugin sends the diff to a fast LLM call (the newest Opus by default) and feeds high-severity findings back to Claude so it can fix them before you see the response.
 3. **Agentic commit review** — on `git commit`, an SDK-driven reviewer reads related files (`Read`/`Grep`/`Glob`) to trace data flow across the codebase, catching multi-file vulnerabilities pattern matching misses (IDOR, auth bypass, cross-file SSRF).
 
+On `git commit` the plugin also looks for live keys in the lines the commit adds: access keys and tokens of about 20 providers, each with a format of its own, and private keys without a passphrase. This runs on your machine, without a model and without credentials, and covers files that are never sent for review, such as `.env`. It reads up to 256 KB of a line, 1 MB of what is added to a file and 5 MB of a commit. Claude is told the file, the line and the kind of key, never the key.
+
 Findings cover common web-vulnerability classes — injection, XSS, SSRF, hardcoded secrets, IDOR, auth bypass, unsafe deserialization, and path traversal among others.
 
 The two model reviews read source code in most languages, templates, scripts, build files, infrastructure as code, YAML, JSON and TOML, web server configuration (`nginx.conf`, `.htaccess`, `web.config` and the like) and dependency lists (`requirements.txt`, `go.mod`, `pom.xml`). They leave out plain text, documents, lock files, generated and vendored code, other `.conf`, `.ini` and `.xml` files, and files that hold secrets by convention: `.env*`, `.npmrc`, `.netrc`, `.pgpass`, `credentials`, SSH private keys and the like. A template is left out when the file it stands for is: `.env.j2`, `env.j2`, `wg0.conf.erb`. YAML, JSON and TOML files are read whatever their name, `secrets.yml` included.
@@ -67,11 +69,11 @@ The pattern warnings need no credentials. The LLM reviews (the diff review on St
 - **`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` in the environment** — used as is, against `ANTHROPIC_BASE_URL` if you set one. If `CLAUDE_CODE_USE_GATEWAY` is on and all three are set, only the token is used, as in Claude Code. With no base URL, the commit/push reviewer treats a claude.ai token (`sk-ant-oat`) the way it treats a sign-in, below.
 - **Signed in to Claude Code (`/login`)** — Claude Code passes your sign-in to the plugin's hooks, and reviews use that account. The commit/push reviewer's Claude Code runs on that token alone and does not renew the login you have stored.
 
-Claude Code does not pass your sign-in to plugins in a session started with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_TELEMETRY`, or `DO_NOT_TRACK` set. If no credentials reach the plugin, for that or any other reason, and the plugin cannot review through a Claude apps gateway sign-in, the LLM reviews are skipped and only the pattern warnings run. The plugin tells you so when Claude edits a file in a git repo, at most once a week. Set `ENABLE_CODE_SECURITY_REVIEW=0` if that is what you want; it also hides the notice.
+Claude Code does not pass your sign-in to plugins in a session started with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_TELEMETRY`, or `DO_NOT_TRACK` set. If no credentials reach the plugin, for that or any other reason, and the plugin cannot review through a Claude apps gateway sign-in, the LLM reviews are skipped and only the pattern warnings and the search of commits for live keys run. The plugin tells you so when Claude edits a file in a git repo, at most once a week. Set `ENABLE_CODE_SECURITY_REVIEW=0` if that is what you want; it also hides the notice.
 
 On the default API host, a claude.ai token (`sk-ant-oat`) that arrives as `ANTHROPIC_API_KEY`, for example from an `apiKeyHelper`, is sent as a bearer token. On hosts other than Claude Code, any other `ANTHROPIC_AUTH_TOKEN` is not used without a base URL, because it is meant for a gateway: set `ANTHROPIC_BASE_URL` to that gateway.
 
-On Claude Platform on Google Cloud the LLM reviews do not run, also when an API key or token is set. Only the pattern warnings do, and the plugin tells you so, as above.
+On Claude Platform on Google Cloud the LLM reviews do not run, also when an API key or token is set. Only the pattern warnings and the search of commits for live keys do, and the plugin tells you so, as above.
 
 ### Enabling/disabling layers
 
@@ -81,7 +83,8 @@ On Claude Platform on Google Cloud the LLM reviews do not run, also when an API 
 | `ENABLE_PATTERN_RULES=0` | on | Disable layer 1 (regex pattern warnings) |
 | `ENABLE_CODE_SECURITY_REVIEW=0` | on | Disable all LLM reviews (Stop hook + commit/push) |
 | `ENABLE_STOP_REVIEW=0` | on | Disable only the Stop-hook diff review, keeping commit/push reviews. Useful for multi-agent / shared-worktree setups where another agent can move HEAD between a worker's turns |
-| `ENABLE_COMMIT_REVIEW=0` | on | Disable layer 3 (agentic commit review) |
+| `ENABLE_COMMIT_REVIEW=0` | on | Disable layer 3 (agentic commit review) and the search for live keys |
+| `ENABLE_KEY_SCAN=0` | on | Disable only the search for live keys in commits |
 | `MAX_COMMIT_REVIEWS_PER_HOUR=<n>` | `20` | The most commit reviews, and separately the most push reviews, that one session runs in a rolling hour. Commits whose folder could not be read off the command, and which were found by what git printed, have a count of their own, with the same limit. A commit or push past the limit still goes through, without a review and without a message; a later push can still review the commit. A value that is not a whole number is ignored; `0` or less runs none. It counts reviews, not tokens or cost, and does not limit the Stop-hook diff review |
 | `SECURITY_GUIDANCE_PERSIST_SESSIONS=1` | unset | Keep the reviewer's own Claude Code runs as session transcripts (see [Privacy and data handling](#privacy-and-data-handling)) |
 
@@ -148,7 +151,7 @@ The agentic commit reviewer, and every review on a 3rd-party provider, runs an i
 
 The plugin's hooks report numbers and true/false values about their own work to Claude Code, in the `metrics` field of their output. The plugin sends them nowhere itself. Claude Code can add them to its [usage metrics](https://code.claude.com/docs/en/data-usage#telemetry-services); that page says who receives those. The values cover:
 
-- **Reviews:** whether a review ran or why it was skipped, how long it took, how many files it covered, how many findings and of which severity, tokens, estimated cost, and error codes. When a model call fails, also which network settings were in use (a proxy, a custom CA file, an empty certificate store).
+- **Reviews:** whether a review ran or why it was skipped, how long it took, how many files it covered, how many findings and of which severity, how many live keys a commit added, tokens, estimated cost, and error codes. When a model call fails, also which network settings were in use (a proxy, a custom CA file, an empty certificate store).
 - **Pattern warnings:** which built-in rules matched, and which were fixed or left at the end of the turn, as numbers. For your own rules, counts, timings and flags for how they are written, never their names or text.
 - **The repository and the turn:** counts, sizes and timings (for example commits, changed and untracked files, files whose name looks like a secret, index entries, size of a diff), how changes relate to Claude's own edits, which kinds of settings that name programs for git the repository has (for example Git LFS or nbstripout), and a sample of Bash calls without a commit or push in them (that there was one, not the command).
 - **The setup:** flags such as "no git repository", "no credentials", "reviews go through a gateway" or "on a WSL drive", the plugin's and Python's versions, other Pythons found, and how the hooks were started and the Agent SDK was installed (result codes, times, and a number from 0 to 999 computed from an install error line).
