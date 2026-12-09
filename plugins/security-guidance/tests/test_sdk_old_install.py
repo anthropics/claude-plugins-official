@@ -215,6 +215,19 @@ def test_install_that_cannot_be_renamed_stays_whole(dirs, monkeypatch):
     assert (_site(state, "agent-sdk-venv") / "claude_agent_sdk" / "__init__.py").is_file()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="elsewhere a folder in use can be renamed")
+def test_install_in_use_stays_whole_on_windows(dirs):
+    state, data = dirs
+    old = _put(state, "agent-sdk-venv", 100)
+    _put(data, "agent-sdk-libs", 15)
+    init = _site(state, "agent-sdk-venv") / "claude_agent_sdk" / "__init__.py"
+    with open(init, "rb"):
+        assert boot._remove_old_install(boot.NOOP_TARGET) == 2
+        assert old.is_dir() and init.is_file()
+    assert boot._remove_old_install(boot.NOOP_TARGET) == 1
+    assert _names(state) == ["log.txt", "other"]
+
+
 def test_install_that_another_session_deletes_first_is_no_failure(dirs, monkeypatch):
     state, data = dirs
     _put(state, "agent-sdk-venv", 100)
