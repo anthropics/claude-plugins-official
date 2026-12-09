@@ -1322,10 +1322,10 @@ def test_git_file_that_leads_out_of_its_folder(project, tmp_path, how, kept):
     elif how == "unused-submodule":
         outer = new_repo(project / "outer")
         git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", elsewhere.as_posix(), "lib")
-        kept = outer / ".git" / "modules" / "lib"
+        unused = outer / ".git" / "modules" / "lib"
         git(outer / "lib", "config", "--unset", "core.worktree")  # as `git submodule deinit` does
         other.mkdir()
-        (other / ".git").write_text(f"gitdir: {kept.as_posix()}\n")
+        (other / ".git").write_text(f"gitdir: {unused.as_posix()}\n")
     elif how == "separate":
         git(project, "clone", "-q", "--separate-git-dir", str(tmp_path / "lib.git"), elsewhere.as_posix(), "lib")
     elif how == "borrowed":
