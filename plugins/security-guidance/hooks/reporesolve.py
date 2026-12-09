@@ -30,7 +30,7 @@ SCAN_MAX_REPOS = int(os.environ.get("SG_REPO_SCAN_MAX_REPOS", "64"))
 SCAN_BUDGET_S = float(os.environ.get("SG_REPO_SCAN_BUDGET_S", "4"))
 
 _SEPARATORS = frozenset(";&|(){}\n")
-_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _PREFIX_WORDS = frozenset(("env", "time", "exec", "command", "nohup"))
 _CHANGE_DIR_WORDS = frozenset(("cd", "pushd", "set-location", "push-location"))

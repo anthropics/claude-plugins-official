@@ -756,7 +756,7 @@ def capture_git_baseline(cwd):
 # `.git/claude-trailers`) so it survives across sessions and is per-clone.
 #
 # Format: one line per reviewed sha, append-only:
-#   <40-hex-sha>\t<unix-ts>\t<pv>\t<vulns_found>
+#   <full-sha>\t<unix-ts>\t<pv>\t<vulns_found>
 #
 # The trailing columns are observability only — load reads just the sha set.
 # GC keeps the last _REVIEWED_SHAS_CAP entries; the file is small (~64 bytes
@@ -776,7 +776,7 @@ def capture_git_baseline(cwd):
 # `.git/claude-trailers`) so it survives across sessions and is per-clone.
 #
 # Format: one line per reviewed sha, append-only:
-#   <40-hex-sha>\t<unix-ts>\t<pv>\t<vulns_found>
+#   <full-sha>\t<unix-ts>\t<pv>\t<vulns_found>
 #
 # The trailing columns are observability only — load reads just the sha set.
 # GC keeps the last _REVIEWED_SHAS_CAP entries; the file is small (~64 bytes
@@ -832,7 +832,8 @@ def _open_own_file(path, flags, mode=0o666):
 
 
 def _is_full_sha(sha):
-    return len(sha) == 40 and all(c in "0123456789abcdef" for c in sha)
+    """True for a full commit id, also in a SHA-256 repository (64 digits)."""
+    return gitutil.is_object_id(sha)
 
 
 def _reviewed_shas_path(repo_root):
@@ -841,7 +842,7 @@ def _reviewed_shas_path(repo_root):
 
 
 def _load_reviewed_shas(repo_root, _gd=None):
-    """Set of full 40-hex shas previously reviewed in this clone."""
+    """Set of full-length shas previously reviewed in this clone."""
     p = (os.path.join(_gd, _REVIEWED_SHAS_BASENAME) if _gd
          else _reviewed_shas_path(repo_root))
     if not p or not os.path.exists(p):
@@ -1173,7 +1174,7 @@ _UNLINK_BEFORE_CLOSE = os.name != "nt"
 
 
 def _full_shas(repo_root, shas):
-    """Resolve abbreviated commit refs to full 40-hex shas; drops unresolved."""
+    """Resolve abbreviated commit refs to full-length shas; drops unresolved."""
     out = []
     for s in shas:
         try:
@@ -1310,7 +1311,7 @@ def _sweep_inflight(gd):
 
 
 def _mark_inflight(repo_root, shas):
-    """Claim `shas` (full 40-hex) for the review this process is about to
+    """Claim `shas` (full-length) for the review this process is about to
     run, until the process ends. Best-effort; never raises. A commit another
     live review holds stays with that review."""
     try:

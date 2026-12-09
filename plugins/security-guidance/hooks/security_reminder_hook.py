@@ -1116,11 +1116,11 @@ _COMMIT_DIFFSTAT_PATTERNS = [
 
 # Capture-group form of the [branch sha] pattern. Mirrors Claude Code's own
 # commit-id parsing, but tolerates spaces before the
-# sha (covers `[detached HEAD abc1234]`). 7–40 hex chars: git's abbrev floor
+# sha (covers `[detached HEAD abc1234]`). 7–64 hex chars: git's abbrev floor
 # through full sha; the abbrev resolves fine with `git show`. Anchored to
 # line-start so a `[hex]` in the commit subject (`[main abc] Revert [e38]`)
 # or trailing hook output isn't picked up and fed to `git show`.
-_COMMIT_SHA_RE = re.compile(r'^\[[^\]]*?\b([0-9a-f]{7,40})\]', re.MULTILINE)
+_COMMIT_SHA_RE = re.compile(r'^\[[^\]]*?\b([0-9a-f]{7,64})\]', re.MULTILINE)
 
 # Regex matching `git commit` commands, global options included (see below).
 #
@@ -1205,7 +1205,7 @@ _GIT_PUSH_RE = re.compile(
 # diffing — `git push origin other` while on a different branch would
 # otherwise diff the wrong range.
 _PUSH_RANGE_RE = re.compile(
-    r'^\s*\+?\s*([0-9a-f]{7,40})\.\.\.?([0-9a-f]{7,40})\s+(\S+)\s+->\s+\S+',
+    r'^\s*\+?\s*([0-9a-f]{7,64})\.\.\.?([0-9a-f]{7,64})\s+(\S+)\s+->\s+\S+',
     re.MULTILINE,
 )
 
@@ -2539,7 +2539,7 @@ def handle_commit_review_posttooluse(input_data):
             else "maybe" if _GIT_PUSH_RE.search(command) or _MAY_PUSH_VIA_GH_RE.search(command)
             else "no"))
 
-    # push-sweep state: record this commit as reviewed (full 40-hex sha) so a
+    # push-sweep state: record this commit as reviewed (full sha) so a
     # later `git push` can advance its diff base past it. Recorded only after a
     # review that got a verdict, whether or not it found anything. `shas` holds abbreviated refs from
     # `[branch sha]`; resolve to full so set-membership in the push-sweep is

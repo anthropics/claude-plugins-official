@@ -2832,9 +2832,12 @@ def _agentic_review(
     # normalized whitespace; keep if any non-trivial token from the cited code
     # appears on a +-line (lenient — only drops obvious unchanged-context hits).
     if os.environ.get("SG_AGENTIC_DIFF_INTERSECT") != "0":
-        added = [ln[1:] for ln in diff_text.splitlines()
+        # Split at \n only: splitlines() also breaks at a form feed, U+2028 and other
+        # characters a source line can hold, and the rest of that line was lost.
+        diff_lines = diff_text.split("\n")
+        added = [ln[1:] for ln in diff_lines
                  if ln.startswith("+") and not ln.startswith("+++")]
-        removed = [ln[1:] for ln in diff_text.splitlines()
+        removed = [ln[1:] for ln in diff_lines
                    if ln.startswith("-") and not ln.startswith("---")]
 
         def _norm(s: str) -> str:

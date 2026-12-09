@@ -1878,8 +1878,7 @@ def turn_commit_shas(repo_root, since, until, head_before=None):
     since = int(since)
     entries = []
     for line in r.stdout.decode("utf-8", errors="replace").split("\n"):
-        # 40 digits only: the reviewed record knows no SHA-256 ids.
-        m = re.match(r"([0-9a-f]{40}) HEAD@\{(\d+)\} commit(?! \((?:merge|cherry-pick)\))", line)
+        m = re.match(r"([0-9a-f]{40}(?:[0-9a-f]{24})?) HEAD@\{(\d+)\} commit(?! \((?:merge|cherry-pick)\))", line)
         if m and since <= int(m.group(2)) <= until:
             entries.append((m.group(1), int(m.group(2))))
     # Oldest match, as the turn itself can come back to where it started.
