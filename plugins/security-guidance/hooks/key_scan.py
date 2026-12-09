@@ -72,7 +72,10 @@ _TEST_PATH = re.compile(
     r"(?i)(?:^|[/_.-])(?:tests?|specs?|testdata|vectors?|fixtures?|mocks?|examples?|samples?|__tests__)(?:[/_.-]|$)")
 _THIRD_PARTY = re.compile(r"(?:^|/)(?:node_modules|vendor|third_party|\.venv|site-packages)/")
 # Google gives a Firebase app a key that its pages and apps are meant to carry.
-_FIREBASE = re.compile(r"(?i)firebase|google-services\.json|googleservice-info\.plist")
+_FIREBASE = re.compile(
+    r"(?i)firebase|google-services\.json|googleservice-info\.plist|messagingSenderId|measurementId|\.appspot\.com")
+# How many lines from such a key one of these can be.
+_FIREBASE_NEAR = 10
 
 
 def _is_placeholder(key):
@@ -81,9 +84,16 @@ def _is_placeholder(key):
 
 _ABOUT_A_KEY = re.compile(
     r"(?i)secret|credential|(?:hard-?coded|exposed|leaked|api|access|private|live)[ _-](?:\w+[ _-])?(?:key|token|password)")
-# To the end of the key, or of the text where that comes first.
+# A key that is printed or sent somewhere is another problem than one in the code.
+_IN_OUTPUT = re.compile(r"(?i)\blog(?:s|ged|ging|ger)?\b|\bpii\b|\burls?\b|\berrors?\b")
+# A whole key, or the start of one that was cut short. Code after that start is
+# not part of it, and the first line alone is no key.
 _PRIVATE_KEY = re.compile(
-    r"(?s)-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]{0,60}-----|\Z)")
+    r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:"
+    r"[^()_{};]{0,8000}?-----END [A-Z0-9 ]{0,60}-----"
+    r"|(?=(?:\s|\\[nr])*[A-Za-z0-9+/.\u2026])"
+    r"(?:\s|\\[nr]|\.{3}|\u2026|[A-Z][A-Za-z-]{2,20}: [^\n\\]*|[A-Za-z0-9+/=]{16,}(?![A-Za-z0-9+/=]))*"
+    r"(?:[A-Za-z0-9+/=]+(?=\Z|\.{3}|\u2026)(?:\.{3}|\u2026)?)?)")
 
 
 def without_keys(text):
@@ -94,30 +104,48 @@ def without_keys(text):
     return text
 
 
-def merge(key_vulns, vulns):
+def redact(vulns):
+    """The model's findings with `[key]` in place of each key they quote."""
+    return [{name: without_keys(value) if isinstance(value, str) and name != "filePath" else value
+             for name, value in v.items()} for v in vulns]
+
+
+# One value given to one name, or the value alone: `const token: string = "[key]";  // prod`.
+_ONLY_A_KEY = re.compile(
+    r"""[\s+{("'`]*(?:return[ \t]+|(?:[\w.$-]+[ \t]+){0,5}[\w.$-]+(?:\[["'\w-]{1,80}\])?["'`]*"""
+    r"""(?:[ \t]*:[ \t]*[\w.]{1,30}(?=[ \t]*=))?[ \t]*(?::=|=>|[:=])[ \t]*)?"""
+    r"""["'`]*\[key\][\s"'`;,)}]*(?:(?:#|//)[\w \t]{0,40})?\s*""")
+
+
+def _says_the_same(v, told):
+    """Whether a finding of the model is only about a key that this scan tells
+    of. Any other code in it can hold another secret or another flaw."""
+    code = str(v.get("vulnerableCode") or "")
+    kinds = {kind for kind, pattern in _FORMATS if pattern.search(code)}
+    if _PRIVATE_KEY.search(code):
+        kinds.add("Private key")
+    category = str(v.get("category") or "")
+    return (bool(kinds) and all((v.get("filePath"), kind) in told for kind in kinds)
+            and bool(_ABOUT_A_KEY.search(category)) and not _IN_OUTPUT.search(category)
+            and bool(_ONLY_A_KEY.fullmatch(without_keys(code)[:400])))
+
+
+def merge(findings, vulns, last=None):
     """What to say of a commit where this scan and the model both found
     something: a key once, without the key, and all else the model found."""
-    files = {v["filePath"] for v in key_vulns}
-    merged = list(key_vulns)
-    for v in vulns:
-        if v.get("filePath") in files:
-            code = without_keys(v.get("vulnerableCode"))
-            if code != str(v.get("vulnerableCode") or ""):
-                if _ABOUT_A_KEY.search(str(v.get("category") or "")):
-                    continue
-                v = {**v, "vulnerableCode": code}
-        merged.append(v)
-    return merged
+    told = {(f["path"], f["kind"]) for f in findings[:MAX_FINDINGS]}
+    return as_vulns(findings, last) + redact([v for v in vulns if not _says_the_same(v, told)])
 
 
 class KeyScan:
     """Takes `git show` or `git diff` output as it arrives and notes the keys in
     added lines. Call start() before each commit's output. `findings` is a list
     of {"commit", "path", "line", "kind", "count"}, one for each commit, file and
-    kind of key."""
+    kind of key. `cut` says that something was too large to read whole."""
 
     def __init__(self):
         self.findings = []
+        self.cut = False
         self._found_at = {}
         self.start("")
 
@@ -154,7 +182,8 @@ class KeyScan:
         self._lineno = 0
         self._read = 0
         self._firebase = bool(path and _FIREBASE.search(path))
-        self._google = []
+        self._firebase_line = -_FIREBASE_NEAR  # the last line that names it
+        self._google = []  # lines with a Google key and no such name near
         self._key = None  # a private key whose body is still to come: [line, kind, lines left]
 
     def _end_file(self):
@@ -198,14 +227,22 @@ class KeyScan:
             # Not new in this commit, or not against every parent of a merge.
             self._context(lineno, text.decode("utf-8", "replace"))
         elif self._read < _MAX_FILE and self._total < _MAX_COMMIT:
+            self.cut = self.cut or len(raw) > _MAX_LINE
             self._read += len(raw)
             self._total += len(raw)
             self._added(lineno, text.decode("utf-8", "replace"))
+        else:
+            self.cut = True
+
+    def _note_firebase(self, lineno, text):
+        if _FIREBASE.search(text):
+            self._firebase_line = lineno
+            while self._google and lineno - self._google[-1] <= _FIREBASE_NEAR:
+                self._google.pop()
 
     def _context(self, lineno, text):
         """What an unchanged line says about the added ones near it."""
-        if not self._firebase and _FIREBASE.search(text):
-            self._firebase = True
+        self._note_firebase(lineno, text)
         start = _KEY_START.search(text)
         if start:
             self._open_key(lineno, start.group(1).strip())
@@ -216,15 +253,15 @@ class KeyScan:
             self._key = [self._key[0], "", _MAX_KEY_HEAD] if text.startswith(_OPENSSH_OPEN) else None
 
     def _added(self, lineno, text):
-        if not self._firebase and _FIREBASE.search(text):
-            self._firebase = True
+        self._note_firebase(lineno, text)
         if _HINT.search(text):
             for kind, pattern in _FORMATS:
                 for m in pattern.finditer(text):
                     if _is_placeholder(m.group(1)):
                         continue
                     if kind == "Google API key":
-                        self._google.append(lineno)
+                        if lineno - self._firebase_line > _FIREBASE_NEAR:
+                            self._google.append(lineno)
                     else:
                         self._found(lineno, kind)
         start = _KEY_START.search(text)
@@ -294,32 +331,42 @@ class WithKeyScan:
 
 _FIX = (
     "Take the key out of the commit and read it from the environment or a secret store; keep a file that "
-    "holds keys in .gitignore. If the commit is not pushed, amend it so that the key is not in the history. "
+    "holds keys in .gitignore. If the commit is not pushed, {undo} "
     "If it is pushed, or the key was shared in any other way, tell the user to replace the key: removing it "
     "from the code is not enough. Ignore this only if the value is clearly made up.")
 
 
-def as_vulns(findings):
-    """The findings in the shape the model reviews give theirs."""
+_AMEND = "amend it so that the key is not in the history."
+_REWRITE = ("take the key out of the commit that is named here, for example with a fixup commit and a rebase: "
+            "a new commit, or an amend of the last one, leaves it in the history.")
+
+
+def as_vulns(findings, last=None):
+    """The findings in the shape the model reviews give theirs. `last` is the
+    commit that an amend would change, as it would be given to start()."""
     vulns = []
     for f in findings[:MAX_FINDINGS]:
         more = f"; {f['count'] - 1} more in this file" if f["count"] > 1 else ""
+        earlier = last is not None and f["commit"] != last  # or on another branch
         vulns.append({
             "filePath": f["path"],
             "category": "Hardcoded Secrets",
             "severity": "critical",
-            "vulnerableCode": f"{f['kind']} on line {f['line']}{more}",
-            "fix": _FIX,
+            "vulnerableCode": f"{f['kind']} on line {f['line']}{more}"
+                              + (f", in commit {f['commit']}" if earlier else ""),
+            "fix": _FIX.format(undo=_REWRITE if earlier else _AMEND),
         })
     rest = findings[MAX_FINDINGS:]
     if rest:
         files = list(dict.fromkeys(f["path"] for f in rest))
+        commits = list(dict.fromkeys(f["commit"] for f in rest if last is not None and f["commit"] != last))
         vulns.append({
             "filePath": f"{len(files)} more files" if len(files) > 1 else files[0],
             "category": "Hardcoded Secrets",
             "severity": "critical",
             "vulnerableCode": f"{sum(f['count'] for f in rest)} more keys, in "
-                              + ", ".join(files[:40]) + (" and others" if len(files) > 40 else ""),
-            "fix": "As above.",
+                              + ", ".join(files[:40]) + (" and others" if len(files) > 40 else "")
+                              + (f"; some in commit {', '.join(commits)}" if commits else ""),
+            "fix": _FIX.format(undo=_REWRITE) if commits else "As above.",
         })
     return vulns

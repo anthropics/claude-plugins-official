@@ -424,8 +424,145 @@ def test_another_problem_in_the_key_s_line_is_still_told(env, gateway, workspace
         {**STUB_VULN, "filePath": "app.py", "category": "Hardcoded API Token", "vulnerableCode": line}]})
     rc, m, se, _ = commit(repo, env, {"app.py": "import subprocess\n" + line + "\n"})
     assert rc == 2 and m["keys_found"] == 1 and f"{kind} on line 2" in se
-    assert "Command Injection" in se and "Bearer [key]" in se and "Hardcoded API Token" not in se
+    assert "Command Injection" in se and se.count("Bearer [key]") == 2
     assert KEYS[kind] not in se
+
+
+@pytest.mark.parametrize("code, category, kept", [
+    ("T = '{k}'", "Hardcoded Secrets", False),
+    ("+  const token = \"{k}\";", "Hardcoded API Token", False),
+    ("private static final String TOKEN = \"{k}\";", "Exposed Credentials", False),
+    ('{{"token": "{k}"}}', "Hardcoded Secrets", False),
+    ("{k}", "Hardcoded Secrets", False),
+    ("const t: string = \"{k}\";", "Hardcoded Secrets", False),
+    ("os.environ['T'] = '{k}'", "Hardcoded Secrets", False),
+    ("    return '{k}'", "Hardcoded Secrets", False),
+    ("T = '{k}'  # prod", "Hardcoded Login Credentials", False),
+    ("T = '{k}'; DB_PASSWORD = 'hunter2'", "Hardcoded Secrets", True),
+    ("T = '{k}'\nDB_PASSWORD = 'hunter2'", "Hardcoded Secrets", True),
+    ("DB_PASSWORD = 'hunter2'\nT = '{k}'", "Hardcoded Secrets", True),
+    ("log.info('token {k}')", "Secrets/PII in Logs, URLs, or Errors", True),
+    ("T = '{k}'", "Secrets/PII in Logs, URLs, or Errors", True),
+    ("T = '{k}'", "Command Injection", True),
+    ("T = '{other}'", "Hardcoded Secrets", True),
+])
+def test_only_the_same_finding_is_left_out(code, category, kept):
+    found = scan(diff_of("app.py", GITHUB))
+    code = code.format(k=GITHUB, other=KEYS["Slack token"])
+    v = {**STUB_VULN, "filePath": "app.py", "category": category, "vulnerableCode": code,
+         "fix": f"Remove {GITHUB} and read it from the environment"}
+    rest = key_scan.merge(found, [v])[1:]
+    assert len(rest) == int(kept)
+    assert GITHUB not in str(rest) and KEYS["Slack token"] not in str(rest)
+    assert all(v["filePath"] == "app.py" and "hunter2" in v["vulnerableCode"] or "hunter2" not in code for v in rest)
+
+
+def test_code_after_a_private_key_that_was_cut_short():
+    head = PEM % ""
+    body = rnd(B64, 64, seed=1)
+    for start in (f"{head}\n{body}", f"{head}\nMIIE...", f"{head}...", f"{head}\\n{body}\\n{body[:30]}..."):
+        assert key_scan.without_keys(f"K = '{start}'\nDB_PASSWORD = 'x'") == "K = '[key]'\nDB_PASSWORD = 'x'", start
+    assert key_scan.without_keys(f"K = '{head}\n{body}\n{body[:9]}") == "K = '[key]"
+    for code in (f"if pem.startswith('{head}'): os.system(cmd + user)", f"Reject what starts with {head}, and verify it.",
+                 f"a.index('{head}') + f(b); c = a.index('{PEM_END % ''}')"):
+        assert key_scan.without_keys(code) == code
+
+
+def test_key_in_a_file_past_the_listed_ones_is_not_repeated():
+    found = scan("".join(diff_of(f"e{i:02}.env", GITHUB) for i in range(14)))
+    said = key_scan.merge(found, [{**STUB_VULN, "filePath": "e13.env", "vulnerableCode": f"T = '{GITHUB}'"}])
+    assert GITHUB not in str(said) and said[-1]["vulnerableCode"] == "T = '[key]'"
+
+
+def test_later_reviews_know_the_key_and_nothing_more(hook_env, stub_api, workspace):
+    _, repo = workspace
+    rc, *_ = commit(repo, hook_env, {"app.py": f"T = '{GITHUB}'\n"})
+    assert rc == 2
+    stub_api.vulns = [{**STUB_VULN, "filePath": "app.py", "category": "Hardcoded Secrets", "vulnerableCode": "PASSWORD = 'x'"}]
+    rc, _, se, _ = commit(repo, hook_env, {"app.py": f"T = '{GITHUB}'\nPASSWORD = 'x'\n"})
+    assert rc == 2 and "PASSWORD = 'x'" in se
+    assert "app.py [Hardcoded GitHub token]: only the GitHub token on line 1" in stub_api.bodies[-1]
+    assert "app.py [Hardcoded Secrets]" not in stub_api.bodies[-1]
+
+
+def test_key_told_before_is_not_quoted_later(hook_env, stub_api, workspace):
+    _, repo = workspace
+    commit(repo, hook_env, {"app.py": f"T = '{GITHUB}'\n"})
+    stub_api.vulns = [{**STUB_VULN, "filePath": "app.py", "category": "Hardcoded Secrets", "vulnerableCode": f"T = '{GITHUB}'"}]
+    rc, m, se, _ = commit(repo, hook_env, {"app.py": f"T = '{GITHUB}'\nx = 1\n"})
+    assert rc == 2 and "keys_found" not in m and "T = '[key]'" in se
+
+
+def test_key_in_an_earlier_commit_of_the_command(env, gateway, workspace):
+    _, repo = workspace
+    (repo / ".env").write_text(GITHUB)
+    git(repo, "add", "-A", "-f")
+    out = git(repo, "commit", "-m", "one")
+    first = git(repo, "rev-parse", "HEAD").strip()[:7]
+    _, out2 = commit_file(repo, "app.py", "x = 1\n", msg="two")
+    rc, _, se = run_hook(bash_payload(repo, "git commit -m one && git commit -m two", out + out2), env)
+    assert rc == 2 and f"GitHub token on line 1, in commit {first}" in se
+    assert "a rebase" in se and "amend it so" not in se
+
+
+def test_another_commit_made_before_the_message(env, gateway, workspace):
+    _, repo = workspace
+    (repo / ".env").write_text(GITHUB)
+    git(repo, "add", "-A", "-f")
+    out = git(repo, "commit", "-m", "one")
+    first = git(repo, "rev-parse", "HEAD").strip()[:7]
+    commit_file(repo, "app.py", "x = 1\n", msg="two")
+    rc, _, se = run_hook(bash_payload(repo, "git commit -m one", out), env)
+    assert rc == 2 and f"GitHub token on line 1, in commit {first}" in se and "a rebase" in se
+
+
+@pytest.mark.parametrize("branch", [False, True])
+def test_commit_replaced_by_the_same_command(env, gateway, workspace, branch):
+    _, repo = workspace
+    (repo / "app.py").write_text(f"T = '{GITHUB}'\n")
+    git(repo, "add", "-A")
+    out = git(repo, "commit", "-m", "one")
+    if branch:
+        git(repo, "branch", "kept")
+    (repo / "app.py").write_text("T = load()\n")
+    out += git(repo, "commit", "-a", "--amend", "-m", "one")
+    rc, m, se = run_hook(bash_payload(repo, "git commit -m one && git commit -a --amend -m one", out), env)
+    assert (rc, "GitHub token on line 1, in commit" in se) == ((2, True) if branch else (0, False))
+
+
+def test_keys_past_the_listed_ones_name_their_commits():
+    s = key_scan.KeyScan()
+    for sha, names in (("last", [f"e{i:02}.env" for i in range(10)]), ("first", ["old.env"])):
+        s.start(sha)
+        s.feed("".join(diff_of(n, GITHUB) for n in names).encode())
+        s.close()
+    rest = key_scan.as_vulns(s.findings, "last")[-1]
+    assert rest["vulnerableCode"] == "1 more keys, in old.env; some in commit first" and "a rebase" in rest["fix"]
+
+
+def test_google_key_far_from_firebase():
+    key = KEYS["Google API key"]
+    gap = "x = 1\n" * 12
+    assert kinds(diff_of("a.ts", f"import 'firebase/app'\n{gap}KEY = '{key}'")) == ["Google API key"]
+    assert kinds(diff_of("a.ts", f"KEY = '{key}'\n{gap}import 'firebase/app'")) == ["Google API key"]
+    found = scan(diff_of("a.ts", f"GEMINI = '{key}'\n{gap}const firebaseConfig = {{\n  apiKey: '{key}',\n}}"))
+    assert [(f["line"], f["count"]) for f in found] == [(1, 1)]
+    assert scan(diff_of("a.ts", f"import 'firebase/app'\n{gap}const c = {{\n  apiKey: '{key}',\n  authDomain: 'a.b',\n"
+                                "  messagingSenderId: '1',\n}")) == []
+
+
+def test_says_when_it_did_not_read_all():
+    for diff, cut in ((diff_of("a.txt", "x = 1"), False),
+                      (diff_of("a.txt", "y" * 99 + "\n" + ("x" * 999 + "\n") * 1200), True),
+                      (diff_of("a.txt", "x" * (key_scan._MAX_LINE * 2)), True),
+                      (diff_of("a.txt", "x" * (key_scan._MAX_LINE + 900)), True),
+                      (diff_of("a.txt", "x = 1").replace("+x", "-" + "x" * (key_scan._MAX_LINE * 2) + "\n+x"), False)):
+        s = key_scan.KeyScan()
+        s.start("c")
+        for i in range(0, len(diff), 65536):
+            s.feed(diff[i:i + 65536].encode())
+        s.close()
+        assert s.cut is cut
 
 
 def test_without_keys():

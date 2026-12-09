@@ -583,8 +583,10 @@ def _no_credentials_notice(file_path, session_id):
                + " or ".join(withheld_by) + " is set")
     else:
         why = "No Anthropic credentials were passed to the plugin's hooks"
-    rest = (", so only the pattern warnings on edits are active"
-            if ENABLE_PATTERN_RULES else "")
+    active = (["the pattern warnings on edits"] if ENABLE_PATTERN_RULES else []) + (
+        ["the search of commits for live keys"] if ENABLE_KEY_SCAN and COMMIT_REVIEW_ENABLED else [])
+    rest = (f", so only {' and '.join(active)} {'are' if ENABLE_PATTERN_RULES else 'is'} active"
+            if active else "")
     return (
         "security-guidance: the AI security review of your changes is not "
         f"running. {why}{rest}. See \"Credentials\" in the plugin README. "
@@ -2008,7 +2010,36 @@ def _search_other_commits(keys, repo_root, shas, reviewed):
                 [*GIT_CMD, "show", "-p", "--no-color", "--no-ext-diff", "--no-textconv", sha, "--"],
                 10, key_scan.WithKeyScan(None, keys), cwd=repo_root)
         except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
+            keys.cut = True
             debug_log(f"Key scan: git show {sha} error: {e}")
+
+
+def _in_history(repo_root, findings, last):
+    """Without the keys of a commit that the same command replaced, by an amend
+    for example: nothing leads to that commit any more."""
+    gone = set()
+    for sha in {f["commit"] for f in findings} - {last}:
+        try:
+            if gitutil._ancestry(repo_root, sha, "HEAD") is not False:
+                continue
+            r = subprocess.run(
+                [*GIT_CMD, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", sha],
+                cwd=repo_root, capture_output=True, timeout=5)
+            if r.returncode == 0 and not r.stdout.strip():
+                gone.add(sha)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            debug_log(f"Key scan: refs of {sha} error: {e}")
+    return [f for f in findings if f["commit"] not in gone]
+
+
+def _remember_keys(session_id, findings):
+    """So that a later review does not tell of the same key. Each has a category
+    of its own: by file and category, as reviews leave findings out, it stands
+    for this key and not for another secret in the file."""
+    _remember_findings(session_id, [
+        {"filePath": f["path"], "category": f"Hardcoded {f['kind']}",
+         "vulnerableCode": f"only the {f['kind']} on line {f['line']}; other secrets in this file were not told"}
+        for f in findings[:key_scan.MAX_FINDINGS]])
 
 
 def _key_told_as(finding):
@@ -2422,6 +2453,8 @@ def handle_commit_review_posttooluse(input_data):
         except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
             _cmd = "git diff" if pre_amend_sha else "git show"
             debug_log(f"Commit review: {_cmd} {sha} error: {e}")
+            if keys:
+                keys.cut = True
             continue
         if result.returncode != 0:
             # SHA not in this repo (cross-repo commit) or already gc'd. Better
@@ -2457,21 +2490,29 @@ def handle_commit_review_posttooluse(input_data):
 
     if keys and resolved and not _reflog_shas:
         _search_other_commits(keys, repo_root, all_shas, shas)
-    key_findings = _keys_not_told(session_id, keys.findings if keys else [])
-    key_vulns = key_scan.as_vulns(key_findings)
-    if key_vulns:
+    key_findings = _in_history(
+        repo_root, _keys_not_told(session_id, keys.findings if keys else []), shas[0][:7])
+    if keys and keys.cut:
+        debug_log("Commit review: not searched whole for live keys")
+        _base = {**_base, "keys_cut": True}
+    if key_findings:
         debug_log(f"Commit review: live keys in {len(key_findings)} place(s)")
         _base = {**_base, "keys_found": sum(f["count"] for f in key_findings)}
 
+    def _amendable():
+        # Another commit can have been made while the review ran.
+        return (_git_rev_parse_head(repo_root) or shas[0])[:7]
+
     def _end(row, note=""):
         """End without a finding of the model review. A live key is still told."""
-        if not key_vulns:
+        if not key_findings:
             emit_metrics(row)
             sys.exit(0)
         if not _elsewhere:
-            _remember_findings(session_id, key_vulns)
+            _remember_keys(session_id, key_findings)
         _mark_keys_told(session_id, key_findings)
-        emit_metrics(row, **_commit_findings_output(key_vulns, repo_root, _elsewhere, note))
+        emit_metrics(row, **_commit_findings_output(
+            key_scan.as_vulns(key_findings, _amendable()), repo_root, _elsewhere, note))
         sys.exit(2)
 
     if resolved == 0:
@@ -2637,7 +2678,7 @@ def handle_commit_review_posttooluse(input_data):
         else {}
     )
 
-    if review_failed and key_vulns:
+    if review_failed and key_findings:
         # Not marked reviewed, as below. One message says both.
         _end({"review_failed": True, **({"api_error": api_status} if api_status is not None else {}),
               **_base, **_agentic_m, "files_reviewed": len(diff_files), "review_ms": review_ms,
@@ -2713,9 +2754,10 @@ def handle_commit_review_posttooluse(input_data):
             "files_reviewed": len(diff_files), "review_ms": review_ms,
         })
 
-    shown = key_scan.merge(key_vulns, new_vulns)
+    shown = key_scan.merge(key_findings, new_vulns, _amendable()) if keys else new_vulns
     if not _elsewhere:
-        _remember_findings(session_id, shown)
+        _remember_keys(session_id, key_findings)
+        _remember_findings(session_id, key_scan.redact(new_vulns) if keys else new_vulns)
     _mark_keys_told(session_id, key_findings)
 
     sev = {"critical": 0, "high": 0, "medium": 0}

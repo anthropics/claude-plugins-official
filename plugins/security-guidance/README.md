@@ -11,7 +11,7 @@ Security review for Claude-generated code. Three layers:
 2. **LLM diff review** — when Claude finishes a turn, the plugin sends the diff to a fast LLM call (the newest Opus by default) and feeds high-severity findings back to Claude so it can fix them before you see the response.
 3. **Agentic commit review** — on `git commit`, an SDK-driven reviewer reads related files (`Read`/`Grep`/`Glob`) to trace data flow across the codebase, catching multi-file vulnerabilities pattern matching misses (IDOR, auth bypass, cross-file SSRF).
 
-On `git commit` the plugin also looks for live keys in the lines the commit adds: access keys and tokens of about 20 providers, each with a format of its own, and private keys without a passphrase. This runs on your machine, without a model and without credentials, and covers files that are never sent for review, such as `.env`. Claude is told the file, the line and the kind of key, never the key.
+On `git commit` the plugin also looks for live keys in the lines the commit adds: access keys and tokens of about 20 providers, each with a format of its own, and private keys without a passphrase. This runs on your machine, without a model and without credentials, and covers files that are never sent for review, such as `.env`. It reads up to 256 KB of a line, 1 MB of what is added to a file and 5 MB of a commit. Claude is told the file, the line and the kind of key, never the key.
 
 Findings cover common web-vulnerability classes — injection, XSS, SSRF, hardcoded secrets, IDOR, auth bypass, unsafe deserialization, and path traversal among others.
 
@@ -73,7 +73,7 @@ Claude Code does not pass your sign-in to plugins in a session started with `CLA
 
 On the default API host, a claude.ai token (`sk-ant-oat`) that arrives as `ANTHROPIC_API_KEY`, for example from an `apiKeyHelper`, is sent as a bearer token. On hosts other than Claude Code, any other `ANTHROPIC_AUTH_TOKEN` is not used without a base URL, because it is meant for a gateway: set `ANTHROPIC_BASE_URL` to that gateway.
 
-On Claude Platform on Google Cloud the LLM reviews do not run, also when an API key or token is set. Only the pattern warnings do, and the plugin tells you so, as above.
+On Claude Platform on Google Cloud the LLM reviews do not run, also when an API key or token is set. Only the pattern warnings and the search of commits for live keys do, and the plugin tells you so, as above.
 
 ### Enabling/disabling layers
 
