@@ -22,7 +22,21 @@ def test_a_session_in_the_root_folder_does_not_lend_its_files(tmp_path, monkeypa
     assert boot._spawn_cwd() == str(tmp_path / "state")
 
 
-def test_a_toolchain_file_above_the_build_is_not_used(tmp_path, monkeypatch):
+def test_nor_does_one_that_moved_into_a_subfolder(tmp_path, monkeypatch):
+    monkeypatch.setattr(boot, "_resolve_state_dir", lambda: str(tmp_path / "state"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", "/")
+    assert boot._spawn_cwd() == str(tmp_path / "state")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    assert boot._spawn_cwd() == "/"
+    # Started in a subfolder of a repository that is the root folder.
+    there = os.path.lexists
+    monkeypatch.setattr(boot.os.path, "lexists", lambda p: p == "/.git" or there(p))
+    assert boot._spawn_cwd() == str(tmp_path / "state")
+
+
+@pytest.mark.parametrize("in_root", [False, True])
+def test_a_toolchain_file_above_the_build_is_not_used(tmp_path, monkeypatch, in_root):
     """A stand-in for rustup: it starts the toolchain that a rust-toolchain
     file here or above names, unless RUSTUP_TOOLCHAIN does."""
     ran = tmp_path / "ran"
@@ -51,6 +65,8 @@ echo "rustc 1.80.0 (x)"
     monkeypatch.setattr(boot, "_resolve_state_dir", lambda: str(state))
     monkeypatch.setattr(boot, "_sdk_on_syspath", lambda: False)
     monkeypatch.setattr(boot, "llm_reviews_switched_off", lambda: False)
+    if in_root:
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", "/")
     outcome, _, _ = boot._bootstrap()
     if not (tmp_path / "ran.asked").exists():
         pytest.skip("this pip does not ask for rustc")

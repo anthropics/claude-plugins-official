@@ -42,10 +42,17 @@ from _base import (
 
 
 def _session_in_root() -> bool:
-    try:
-        return os.path.samefile(os.getcwd(), "/")
-    except OSError:  # the folder is gone
-        return False
+    """Whether the files in the root folder may be the repository's. The hook
+    can run in a subfolder of it, after a `cd`."""
+    if os.path.lexists("/.git"):
+        return True
+    for folder in (os.environ.get("CLAUDE_PROJECT_DIR"), os.curdir):
+        try:
+            if folder and os.path.samefile(folder, "/"):
+                return True
+        except OSError:  # the folder is gone
+            pass
+    return False
 
 
 def _spawn_cwd() -> str:
@@ -793,6 +800,9 @@ def _run_pip_install(cmd, state_dir):
         env = {**os.environ, "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp}
     except OSError:
         pass
+    if os.name != "nt" and _session_in_root():
+        # Every folder is below the repository's then (see _spawn_cwd).
+        env = {**(env or os.environ), "RUSTUP_TOOLCHAIN": "none"}
     try:
         return subprocess.run(
             cmd, capture_output=True, timeout=_PIP_TIMEOUT_SEC, check=True,
