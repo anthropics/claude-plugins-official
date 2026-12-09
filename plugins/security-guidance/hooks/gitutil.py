@@ -1785,9 +1785,9 @@ def _git_range_parents(repo_root, base, head="HEAD"):
         return {}
 
 
-def _git_merge_resolved_files(repo_root, merge_sha):
+def _git_merge_resolved_files(repo_root, merge_sha, timeout=30):
     """(path, combined-diff hunks) for each source file a merge changed itself,
-    or None on error.
+    or None on error, also when git takes longer than `timeout` seconds.
 
     The combined diff shows only lines that match none of the merge's parents:
     conflict resolutions and hand edits. A clean merge has none, and neither
@@ -1797,7 +1797,7 @@ def _git_merge_resolved_files(repo_root, merge_sha):
         r = subprocess.run(
             [*GIT_CMD, "diff-tree", "--cc", "-M", "--no-commit-id", "-r", "--no-color",
              "--no-ext-diff", "--no-textconv", merge_sha],
-            cwd=repo_root, capture_output=True, timeout=30,
+            cwd=repo_root, capture_output=True, timeout=timeout,
         )
         if r.returncode != 0:
             return None
