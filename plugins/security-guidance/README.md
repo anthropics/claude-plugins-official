@@ -132,6 +132,8 @@ Built-in rules cover common web-vulnerability classes without it — `claude-sec
 
 The plugin sends data to a model endpoint to perform its reviews. Specifically, each Stop-hook diff review transmits the changed file paths, the diff hunks, and the relevant file contents in the diff; each agentic commit review additionally transmits any files the reviewer pulls in via `Read`/`Grep`/`Glob` while tracing data flow. Your `claude-security-guidance.md` contents (user, project, and local) are appended to the prompt on every review, so don't put secrets in it.
 
+Files whose name says that they hold secrets, such as `.env` or a private key, are left out. So is, in the Stop-hook diff review, a file that the last commit holds encrypted (git-crypt, transcrypt, Ansible Vault, age or ASCII-armored PGP) while you have it in plaintext. While such a file is deleted or moved and that is not committed, this also goes for new files with its name, or with its extension in its folder. The agentic commit review can still open any file in the repository. Any other file is sent whatever it holds, `secrets.yaml` for example.
+
 Where that data goes depends on your Claude Code configuration:
 - **Default (Anthropic API / subscription):** sent to `api.anthropic.com` and handled under Anthropic's [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) and [Privacy Policy](https://www.anthropic.com/legal/privacy).
 - **LLM gateway** (`ANTHROPIC_BASE_URL` set to a URL): sent to your gateway URL instead, with the headers in `ANTHROPIC_CUSTOM_HEADERS` (except `anthropic-beta`). The gateway operator's terms apply.
