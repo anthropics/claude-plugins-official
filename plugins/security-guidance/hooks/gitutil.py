@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Leaf git/subprocess helpers and diff parsing for the security-guidance plugin.
 
@@ -16,16 +19,19 @@ Functions that DO compose patched leaves (``compute_v2_review_set``,
 """
 import contextlib
 import errno
+import hashlib
 import os
 import re
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
-from _base import debug_log
+from _base import _is_link, debug_log
+from extensibility import _same_dir
 
 
 def _git_program(windows=os.name == "nt"):
@@ -98,6 +104,14 @@ GIT_CMD = [
     # With log.showSignature set they would also verify each signed commit,
     # adding lines to the output and starting the program gpg.program names.
     "-c", "log.showSignature=false",
+    # A `git show` without a format takes format.pretty, whose %G? verifies
+    # the signature too.
+    "-c", "format.pretty=medium",
+    # See SAFE_GIT_CONFIG. Git before 2.31 does not read the variables that
+    # carry it.
+    "-c", "gc.auto=0",
+    "-c", "maintenance.auto=false",
+    "-c", "fetch.writeCommitGraph=false",
 ]
 
 # diff.ignoreSubmodules is a default that the repository's own settings for
@@ -111,7 +125,13 @@ SAFE_GIT_CONFIG = (
     ("diff.ignoreSubmodules", "all"),
     ("diff.submodule", "short"),
     ("log.showSignature", "false"),
+    ("format.pretty", "medium"),
     ("safe.bareRepository", "explicit"),
+    # In a partial clone, a command that reads an object can start a fetch.
+    # A fetch ends with automatic maintenance, and may write a commit-graph.
+    ("gc.auto", "0"),
+    ("maintenance.auto", "false"),
+    ("fetch.writeCommitGraph", "false"),
 )
 
 # The hook's git runs in the background beside the session's own git. Without
@@ -183,6 +203,19 @@ def on_windows_drive(path):
             return windows_drive_mount(os.path.realpath(path), f.read())
     except (OSError, ValueError):
         return False
+
+
+_OBJECT_ID_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def is_object_id(value):
+    """True for a full object id (SHA-1 or SHA-256) and nothing else."""
+    return isinstance(value, str) and bool(_OBJECT_ID_RE.fullmatch(value))
+
+
+def is_revision(value):
+    """True for what can be a revision name."""
+    return isinstance(value, str) and bool(value) and not value.startswith("-")
 
 
 def _git_rev_parse_head(cwd):
@@ -335,8 +368,9 @@ _path_list_too_long = set()
 # metrics: kind * 100000 + the paths the add was given. One number because a
 # review row is near CC's key cap. kind: 1 git could not write the empty blob
 # to the object store and the retry failed too, 2 any other git error, 3
-# timeout, 4 the retry with a private object directory worked. A git that
-# speaks another language reports a failed retry as 2. With 1 to 3 the new
+# timeout, 4 the retry with a private object directory worked, 5 there was no
+# index copy without nested repositories to add them to, 6 git did not say where
+# the index is. A git that speaks another language reports a failed retry as 2. But for 4 the new
 # files are not in the diff, so a turn that only added files looks like a turn
 # with no changes. `left_out` says so for the last get_git_diff alone: the code
 # stays set through a fallback diff that worked.
@@ -685,6 +719,16 @@ def _env_with_private_objects(env, cwd, objects_dir):
     return out
 
 
+def _literal_paths_env(env):
+    """`env` with every path a git command is given taken as a file name, not
+    a pattern: a file named `:(glob)**` stands only for itself. git refuses
+    that together with a glob or icase setting from the user's environment."""
+    env = {k: v for k, v in env.items()
+           if k not in ("GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")}
+    env["GIT_LITERAL_PATHSPECS"] = "1"
+    return env
+
+
 def _add_new_files(cwd, paths, env, tmp_index):
     """`git add --intent-to-add` the untracked `paths` to the index copy `env`
     names, so the diff shows them. The add has to store the empty blob, so a
@@ -697,16 +741,12 @@ def _add_new_files(cwd, paths, env, tmp_index):
     reader threads that decode stderr — git error messages can reference
     non-ASCII filenames and crash on cp1252. See #2099. Drop text=True so bytes
     stay raw."""
-    # The paths are file names, not patterns, for this git add only: an
-    # untracked file named `:(glob)**` must add only itself. git refuses that
-    # together with a glob or icase setting from the user's environment.
-    env = {k: v for k, v in env.items()
-           if k not in ("GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")}
-    env["GIT_LITERAL_PATHSPECS"] = "1"
+    # For this git add only.
+    env = _literal_paths_env(env)
 
     def add(add_env):
         results = _run_git_on_review_paths(
-            ["add", "--intent-to-add"], paths, timeout=10, cwd=cwd, env=add_env)
+            [*(SPARSE_AS_IT_IS if may_be_sparse(tmp_index) else []), "add", "--intent-to-add"], paths, timeout=10, cwd=cwd, env=add_env)
         return next((r for r in results if r.returncode != 0), None)
 
     try:
@@ -735,6 +775,22 @@ def _add_new_files(cwd, paths, env, tmp_index):
         _note_add_failure(4, paths)
 
 
+def _has_index_file(cwd):
+    """Whether the checkout `cwd` is in has an index, as far as can be seen
+    without git."""
+    try:
+        top = _folder_with_git_entry(cwd)
+        if not top:
+            return False
+        git_dir = os.path.join(top, ".git")
+        if os.path.isfile(git_dir):  # a linked worktree or a submodule
+            with _open_file(git_dir) as f:
+                git_dir = os.path.join(top, os.fsdecode(f.read(8192)).partition("gitdir:")[2].strip())
+        return os.path.isfile(os.path.join(git_dir, "index"))
+    except (OSError, ValueError):
+        return False
+
+
 @contextlib.contextmanager
 def _temp_index(cwd, untracked_paths=None):
     """Yield an env dict pointing GIT_INDEX_FILE at a throwaway copy of the
@@ -756,6 +812,11 @@ def _temp_index(cwd, untracked_paths=None):
     `<index>.lock` and `<index>.stash.<pid>` next to the index it is given and
     cannot remove them itself when a subprocess timeout kills it."""
     real_index, top = _find_git_index_and_top(cwd)
+    if not real_index and _has_index_file(cwd):
+        real_index, top = _find_git_index_and_top(cwd)  # git failed: once more
+        if not real_index and untracked_paths:
+            debug_log("git did not say where the index is; going on without new files")
+            _note_add_failure(6, untracked_paths)
     if not real_index:
         yield None
         return
@@ -800,11 +861,17 @@ def _copied_index(cwd, top, real_index, tmpdir, untracked_paths):
         env = {**os.environ, "GIT_INDEX_FILE": tmp_index}
         # Before `git add` runs, since add reads the gitlinks its paths cover.
         if not _drop_gitlinks(top, env, tmp_index):
-            debug_log("could not remove gitlinks from the index copy; going on "
-                      "without the copy")
+            debug_log("no index copy that is known to hold no gitlinks; going on "
+                      "without one")
+            if untracked_paths:
+                _note_add_failure(5, untracked_paths)
             yield None
             return
         if untracked_paths is None:
+            if may_be_sparse(tmp_index):
+                debug_log("no whole-tree add on a sparse index: it would take it apart")
+                yield None
+                return
             add_args = ["."]
         elif untracked_paths:
             # `git add -N -- a b nonexistent` is atomic — one missing path
@@ -839,6 +906,22 @@ _GITLINK_MODE = b"\x00\x00\xe0\x00"
 _SPLIT_INDEX_EXT = b"link"
 
 
+# And of the one, always empty, that says a directory's entries can be stored
+# as one (a sparse index).
+_SPARSE_INDEX_EXT = b"sdir\0\0\0\0"
+
+
+def may_be_sparse(index_path):
+    """False only when the index file holds no directory stored as one entry.
+    git takes it apart when the directory is there on disk, at a time of its
+    own choosing, and a gitlink can come out of it."""
+    return _index_holds(index_path, _SPARSE_INDEX_EXT)
+
+
+# Keeps git from taking a sparse index apart for files that are there on disk.
+SPARSE_AS_IT_IS = ["-c", "sparse.expectFilesOutsideOfPatterns=true"]
+
+
 def _may_have_gitlinks(index_path):
     """False only when the index file at `index_path` cannot hold a gitlink
     entry: neither a gitlink's mode bytes nor the split-index signature occur
@@ -846,20 +929,161 @@ def _may_have_gitlinks(index_path):
     size, a path), so True means "list the entries and see". Most
     repositories have no gitlink, and for them this saves a git process on
     every index copy."""
-    keep = max(len(_GITLINK_MODE), len(_SPLIT_INDEX_EXT)) - 1
+    return _index_holds(index_path, _GITLINK_MODE, _SPLIT_INDEX_EXT)
+
+
+def _open_file(path):
+    """open(path, "rb"). OSError for anything but a file: opening a named pipe
+    would wait for someone to write to it, and a device may have no end."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(errno.EINVAL, "not a file", path)
+    return open(fd, "rb")
+
+
+def _index_holds(index_path, *marks):
+    keep = max(map(len, marks)) - 1
     try:
-        with open(index_path, "rb") as f:
+        with _open_file(index_path) as f:
             tail = b""
             while True:
                 chunk = f.read(1 << 20)
                 if not chunk:
                     return False
                 data = tail + chunk
-                if _GITLINK_MODE in data or _SPLIT_INDEX_EXT in data:
+                if any(mark in data for mark in marks):
                     return True
                 tail = data[-keep:]
     except OSError:
         return True
+
+
+# A larger index belongs to a repository that is big enough to ask git whether
+# it is the session's own, before reading all of it here.
+_BIG_INDEX_BYTES = 1 << 20
+# And this is more than is read here at all.
+_MAX_INDEX_BYTES = 64 << 20
+_FILE_MODES = (0o100644, 0o100755, 0o120000)
+
+
+def _file_entries(data, id_len=20):
+    """(index file with only the entries for files in the index file `data`,
+    number of gitlinks left out). ValueError when it has anything else that
+    changes how git reads it. Git reads an index by more than its entries: the
+    extensions say where to find them, and a mode or a name that git would not
+    write is taken for something else by one command and not by the next. So
+    an index that came with the files is not searched, it is written anew.
+    `id_len` is the length of an object id, and of the checksum."""
+    if data[:4] != b"DIRC":
+        raise ValueError("not an index file")
+    version, count = struct.unpack_from(">II", data, 4)
+    fixed_len = 42 + id_len
+    if version not in (2, 3, 4) or len(data) < 12 + fixed_len * count + id_len:
+        raise ValueError(f"index version {version}")
+    end = len(data) - id_len
+    out, kept, left_out, extended, name, at = [], 0, 0, False, b"", 12
+    size = 0
+    for _ in range(count):
+        start = at
+        mode, flags = struct.unpack_from(">I", data, at + 24)[0], struct.unpack_from(">H", data, at + 40 + id_len)[0]
+        at += fixed_len + (2 if flags & 0x4000 else 0)
+        fixed = data[start:at]
+        if version == 4:
+            # How much to take off the previous name, then the rest.
+            cut = data[at] & 127
+            while data[at] & 128 and cut <= len(name):  # it only grows
+                at += 1
+                cut = ((cut + 1) << 7) | (data[at] & 127)
+            at += 1
+            if cut > len(name):
+                raise ValueError("name")
+            stop = data.index(b"\0", at, end)
+            name, at = name[:len(name) - cut] + data[at:stop], stop + 1
+        else:
+            stop = data.index(b"\0", at, end)
+            name = data[at:stop]
+            at = start + ((stop - start + 8) & ~7)
+        if min(len(name), 0xFFF) != flags & 0xFFF:
+            raise ValueError("name length")
+        size += len(name) + 72  # gitlinks too: a name can repeat the one before it
+        if size > _MAX_INDEX_BYTES:
+            raise ValueError("size")
+        if mode & 0o170000 == 0o160000:
+            left_out += 1
+            continue
+        if mode not in _FILE_MODES:
+            raise ValueError(f"mode {mode:o}")
+        extended = extended or bool(flags & 0x4000)
+        out.append(fixed + name + b"\0" * (8 - (len(fixed) + len(name)) % 8))
+        kept += 1
+    while at < end:  # extensions: none of those git may not skip
+        if not 65 <= data[at] <= 90:
+            raise ValueError("extension")
+        at += 8 + struct.unpack_from(">I", data, at + 4)[0]
+    if at != end:
+        raise ValueError("length")
+    new = b"".join([b"DIRC", struct.pack(">II", 3 if extended else 2, kept), *out])
+    return new + _ID_HASHES[id_len](new).digest(), left_out
+
+
+_ID_HASHES = {20: hashlib.sha1, 32: hashlib.sha256}
+_OBJECT_FORMATS = {b"sha1": 20, b"--show-object-format": 20, b"sha256": 32}
+
+
+def _write_file_entries(top, tmp_index):
+    """Replace the index copy with one of only the entries for files. Returns
+    how many gitlinks that left out, or None when it was not replaced."""
+    try:
+        was = os.stat(tmp_index)
+        if was.st_size > _MAX_INDEX_BYTES:
+            raise ValueError("size")
+        # Object ids of another length put every entry somewhere else. git
+        # before 2.25 has only the usual ones and prints the option.
+        r = subprocess.run([*GIT_CMD, "rev-parse", "--show-object-format"],
+                           cwd=top, capture_output=True, timeout=5)
+        id_len = _OBJECT_FORMATS.get(r.stdout.strip()) if r.returncode == 0 else None
+        if not id_len:
+            raise ValueError(f"object format {r.stdout[:20]!r}")
+        with _open_file(tmp_index) as f:
+            data = f.read(_MAX_INDEX_BYTES + 1)
+        if len(data) > _MAX_INDEX_BYTES:
+            raise ValueError("size")
+        new, left_out = _file_entries(data, id_len)
+        # Not in place: the copy can be a hard link to the real index.
+        new_file = tmp_index + ".files"
+        with open(os.open(new_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
+            f.write(new)
+        # Keep the mtime the copy came with; see _copied_index.
+        os.utime(new_file, ns=(was.st_mtime_ns, was.st_mtime_ns))
+        os.replace(new_file, tmp_index)
+        return left_out
+    except (subprocess.TimeoutExpired, OSError, ValueError, IndexError, struct.error, MemoryError) as e:
+        debug_log(f"not an index that can be written anew: {type(e).__name__}: {e}")
+        return None
+
+
+def _is_session_checkout(top, project):
+    """True for the checkout the session was started in."""
+    home = _folder_with_git_entry(project)
+    return bool(home and _same_dir(top, home))
+
+
+def _is_kept_for_session(top, index, ask=False):
+    """True for a checkout whose index git itself writes: the one the session
+    was started in, and the linked worktrees and submodules of its repository.
+    Those are asked about only for a big index, or with `ask`: it takes git
+    longer than it takes to write a small index anew."""
+    project = _project_folder()
+    # An absolute GIT_DIR is one repository for every folder, the user's choice.
+    if not project or os.path.isabs(os.environ.get("GIT_DIR") or "") or _is_session_checkout(top, project):
+        return True
+    if not ask and os.path.getsize(index) <= _BIG_INDEX_BYTES:
+        return False
+    try:
+        return _is_session_repo(top, project)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return False
 
 
 _GITLINK_LIST_TIMEOUT = 10
@@ -934,6 +1158,15 @@ def _drop_gitlinks(top, env, tmp_index):
     global last_dropped_gitlinks
     last_dropped_gitlinks = False
     try:
+        if not _is_kept_for_session(top, tmp_index):
+            left_out = _write_file_entries(top, tmp_index)
+            if left_out is not None:
+                last_dropped_gitlinks = left_out > 0
+                if left_out:
+                    debug_log(f"nested repositories left out of the index copy: {left_out}")
+                return True
+            if not _is_kept_for_session(top, tmp_index, ask=True):
+                return False
         if not _may_have_gitlinks(tmp_index):
             return True
         gitlinks = _gitlink_paths(top, env)
@@ -953,6 +1186,11 @@ def _drop_gitlinks(top, env, tmp_index):
             debug_log(f"git update-index on the index copy failed (rc={rm.returncode}): "
                       f"{rm.stderr[:200].decode('utf-8', errors='replace')}")
             return False
+        # git says nothing about an entry it does not find, as when the index
+        # is not in order (a commit's trees can be in any).
+        if _may_have_gitlinks(tmp_index) and _gitlink_paths(top, env) != set():
+            debug_log("gitlink entries are still in the index copy")
+            return False
         # Keep the mtime the copy came with; see _copied_index.
         os.utime(tmp_index, ns=(mtime_ns, mtime_ns))
         last_dropped_gitlinks = True
@@ -965,30 +1203,6 @@ def _drop_gitlinks(top, env, tmp_index):
         return False
 
 
-def _looks_like_git_dir(path):
-    """git's own test for a repository directory, near enough: objects and refs
-    it can enter, and a HEAD that is a link into refs/ or a file holding a ref
-    or a SHA. Anything else named HEAD stays unopened: a named pipe would block."""
-    # With a commondir file, objects and refs are in the folder that it names.
-    if not (os.path.lexists(os.path.join(path, "commondir"))
-            or ((os.access(os.path.join(path, "objects"), os.X_OK)
-                 or os.environ.get("GIT_OBJECT_DIRECTORY"))
-                and os.access(os.path.join(path, "refs"), os.X_OK))):
-        return False
-    head_path = os.path.join(path, "HEAD")
-    try:
-        mode = os.lstat(head_path).st_mode
-        if stat.S_ISLNK(mode):
-            return os.readlink(head_path).startswith("refs/")  # git does not follow it
-        if not stat.S_ISREG(mode):
-            return False
-        with open(head_path, "rb") as f:
-            head = f.read(64)
-    except OSError:
-        return False
-    return bool(re.match(rb"ref:\s*refs/|[0-9a-fA-F]{40}", head))
-
-
 def _found_through_bare_folder(cwd):
     """True when git, searching up from `cwd`, would take a folder with no
     `.git` entry for the repository. Git versions before 2.38 have no
@@ -996,17 +1210,511 @@ def _found_through_bare_folder(cwd):
     A repository the caller named through the environment is not searched for."""
     if os.environ.get("GIT_DIR"):
         return False
-    d = os.path.realpath(cwd or os.curdir)
-    while True:
+    folders = [os.path.realpath(cwd or os.curdir)]
+    while os.path.dirname(folders[-1]) != folders[-1]:
+        folders.append(os.path.dirname(folders[-1]))
+    # Such a folder holds a HEAD. Without one below the first `.git` file,
+    # which git goes no further than, git need not be asked.
+    ask = checkout = False
+    for d in folders:
+        if not ask and os.path.isfile(os.path.join(d, ".git")):
+            return False
+        checkout = checkout or os.path.lexists(os.path.join(d, ".git"))
+        try:
+            mode = os.lstat(os.path.join(d, "HEAD")).st_mode
+        except (OSError, ValueError):
+            continue
+        if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode) or stat.S_ISDIR(mode)):
+            if checkout:
+                continue
+            return True  # a named pipe: git would open it and wait
+        ask = ask or not stat.S_ISDIR(mode)
+    if not ask:
+        return False
+    found, when = _bare_folders.get(folders[0], (False, None))
+    if when is None or time.monotonic() - when > _OTHER_REPO_FINE_S:
+        found = _git_takes_a_folder_without_git_entry(folders)
+        _bare_folders[folders[0]] = (found, time.monotonic())
+    return found
+
+
+_bare_folders = {}  # folder -> (the answer above, when)
+
+
+def _git_takes_a_folder_without_git_entry(folders):
+    try:
+        # Newer versions of git refuse such a folder, unless told to name it.
+        named = _git_paths(folders[0], "-c", "safe.bareRepository=all", "rev-parse", "--absolute-git-dir")
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return True
+    if not named:
+        return False  # git finds no repository
+    # git looks for a `.git` in a folder first, then at the folder itself. A
+    # `.git` file names the repository or stops git.
+    for d in folders:
         entry = os.path.join(d, ".git")
-        if os.path.isfile(entry) or _looks_like_git_dir(entry):
-            return False  # git passes over an empty `.git` folder or a broken link
-        if _looks_like_git_dir(d):
+        if os.path.isfile(entry) or (os.path.lexists(entry) and _same_dir(entry, named[0])):
+            return False
+        if _same_dir(d, named[0]):
             return os.path.basename(d) != ".git"
+    return True
+
+
+def _folder_with_git_entry(path):
+    d = os.path.realpath(path)
+    while not os.path.lexists(os.path.join(d, ".git")):
         parent = os.path.dirname(d)
         if parent == d:
-            return False
+            return None
         d = parent
+    return d
+
+
+def _git_paths(path, *args):
+    """The paths a `git rev-parse` prints, one per option, or None when it
+    fails. ValueError when a newline in one leaves them unreadable."""
+    r = subprocess.run([*GIT_CMD, *args], cwd=path, capture_output=True, timeout=5)
+    out = r.stdout[:-1] if r.stdout.endswith(b"\n") else r.stdout
+    lines = out.split(b"\n")
+    if r.returncode != 0:
+        return None
+    if len(lines) != len(args) - args.index("rev-parse") - 1:
+        raise ValueError("a newline in a path")
+    return [os.path.realpath(os.path.join(path, os.fsdecode(line))) for line in lines]
+
+
+def _is_session_repo(top, project):
+    """True when the checkout `top` belongs to the repository the session was
+    started in: its work tree, a linked worktree or a submodule that the
+    repository keeps and that is where the repository says it is. A folder
+    whose `.git` only points at that repository is not."""
+    if not os.path.isdir(project):
+        return False
+    which = ("rev-parse", "--absolute-git-dir", "--git-common-dir")
+    # Without a `.git` around it, the folder can be a bare repository that
+    # holds the session's worktrees.
+    if _folder_with_git_entry(project):
+        if _found_through_bare_folder(project):
+            return False
+        bare = ()
+    else:
+        bare = ("-c", "safe.bareRepository=all")
+    here, ours = _git_paths(top, *which), _git_paths(project, *bare, *which)
+    named = _git_paths(top, "rev-parse", "--show-toplevel")
+    if not here or not ours or not named:
+        return False
+    if os.path.islink(os.path.join(top, ".git")) or not _same_dir(named[0], top):
+        return False
+    # The same repository, a submodule of it, or the one it is a submodule of.
+    if not (_same_dir(here[1], ours[1]) or _is_kept_by(here[1], ours[1]) or _is_kept_by(ours[1], here[1])):
+        return False
+    if not _same_dir(here[0], here[1]):  # a linked worktree
+        if not _same_dir(os.path.dirname(here[0]), os.path.join(here[1], "worktrees")):
+            return False
+        with _open_file(os.path.join(here[0], "gitdir")) as f:
+            back = f.read(4096)
+        back = os.path.join(here[0], os.fsdecode(back.rstrip(b"\r\n")))
+        return _same_dir(os.path.dirname(back), top)
+    if _same_dir(os.path.dirname(here[1]), top):  # a main checkout
+        return True
+    # Its config says where the work tree is, and git has named `top`.
+    return any(key == b"core.worktree" for key, _ in _own_settings(top))
+
+
+def _is_kept_by(inner, outer):
+    """True when the git directory `inner` is where git puts those of the
+    submodules of `outer`, or of its linked worktrees."""
+    parent = os.path.dirname(inner)
+    while parent != inner:
+        if os.path.basename(parent) == "modules":
+            owner = os.path.dirname(parent)
+            if _same_dir(owner, outer):
+                return True
+            trees = os.path.dirname(owner)
+            if os.path.basename(trees) == "worktrees" and _same_dir(os.path.dirname(trees), outer):
+                return True
+        inner, parent = parent, os.path.dirname(parent)
+    return False
+
+
+def _is_below(path, folders):
+    parent = os.path.dirname(path)
+    while parent != path:
+        if any(_same_dir(parent, f) for f in folders):
+            return True
+        path, parent = parent, os.path.dirname(parent)
+    return False
+
+
+# Settings in a repository's own config that make the git commands here, or a
+# filter the user has set up for all repositories, start a command. GIT_CMD
+# takes care of core.fsmonitor, core.hooksPath and format.pretty, and the diffs
+# of textconv and external diff. Hooks in the config are git 2.54 and later. core.virtualFilesystem is a fork's.
+_COMMAND_SETTING = re.compile(
+    rb"(?:filter\..*\.(?:clean|process)|hook\..*\.(?:command|event)|lfs\.extension\..*"
+    rb"|core\.(?:virtualfilesystem|usegvfshelper))\Z",
+    re.DOTALL | re.IGNORECASE)
+# What `git lfs install --local` writes, now and in older versions.
+_LFS_VALUE = re.compile(rb"git-lfs (?:clean (?:-- )?%f|filter-process(?: --skip)?)\Z")
+# git-lfs reads `git config --list` by line, so a value can hold a setting.
+_LFS_IN_VALUE = re.compile(rb"[\r\n][^\S\r\n]*lfs\.", re.IGNORECASE)
+# The same for a key: git-lfs takes it to end at the first `=`.
+_LFS_IN_KEY = re.compile(rb"lfs\.[^=]*=")
+# Another file with settings.
+_INCLUDE = re.compile(rb"include(?:if\..*)?\.path\Z", re.DOTALL)
+# A partial clone: git downloads an object it left out when a command needs it ...
+# The name can be missing; git then takes it to be empty.
+_PARTIAL_CLONE = re.compile(
+    rb"(?:extensions\.partialclone|remote\.(?:.*\.)?(?:promisor|partialclonefilter))\Z", re.DOTALL)
+# ... by the remote's URL, unless one of these changes how.
+_TRANSPORT_SETTING = re.compile(
+    rb"(?:core\.(?:sshcommand|gitproxy|askpass|alternaterefscommand|gvfs|unsetenvvars)|gvfs\..*|gc\.recentobjectshook"
+    rb"|remote\..*\.(?:uploadpack|vcs|proxy|proxyauthmethod|serveroption)|fetch\.bundle.*|bundle\..*"
+    rb"|alias\.(?:remote|credential)-.*|(?:http|url|protocol|transfer|ssh)\..*"
+    rb"|credential\.(?!(?:.*\.)?(?:usehttppath|validate)\Z).*)\Z", re.DOTALL | re.IGNORECASE)
+# https, ssh, git, or host:path; no helper::, other scheme or Windows drive.
+_PLAIN_URL = re.compile(
+    rb"(?:(?:https?|ssh|git)://|(?:[\w.+-]+@)?\w[\w.-]+:(?!:|//))[^\0-\x20]*\Z")
+
+
+def no_download_env():
+    """Environment for a git command that must not download an object a
+    partial clone left out. Git before 2.45 does not know the first variable;
+    the second then allows only a protocol that does not exist."""
+    return {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "x" + os.urandom(16).hex()}
+
+
+# A config that lists more than this is not looked through.
+_MAX_CONFIG_BYTES = 4 << 20
+
+
+def _list_config(cmd, **kwargs):
+    """subprocess.run(cmd, capture_output=True, timeout=5) for a `git config`
+    that lists settings. ValueError when it lists more than is held here."""
+    try:
+        err = tempfile.TemporaryFile()
+    except OSError:  # no folder to write in
+        err = open(os.devnull, "w+b")
+    with err:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, **kwargs)
+        held = []
+        # On a thread, as in _run_diff_bounded: what git started can hold the
+        # pipe open after git itself is gone.
+        reader = threading.Thread(
+            target=lambda: held.append(p.stdout.read(_MAX_CONFIG_BYTES + 1)), daemon=True)
+        try:
+            reader.start()
+            reader.join(5)
+            if not held:
+                raise subprocess.TimeoutExpired(cmd, 5)
+            if len(held[0]) > _MAX_CONFIG_BYTES:
+                raise ValueError("more settings than are read")
+            p.wait(5)
+        except RuntimeError as e:  # no thread to be had
+            raise OSError(str(e)) from e
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            if not reader.is_alive():
+                p.stdout.close()
+        err.seek(0)
+        return subprocess.CompletedProcess(cmd, p.returncode, held[0], err.read(4096))
+
+
+def _own_settings(path):
+    """[(key, value)] from the repository's own config, with the files it
+    includes and a worktree's own config, without the user's or the machine's."""
+    # GIT_CONFIG is read by `git config` and by no other git command.
+    env = {k: v for k, v in os.environ.items() if k.upper() != "GIT_CONFIG"}
+    env["LC_ALL"] = "C"
+
+    def run(*args):
+        return _list_config([*GIT_CMD, "config", "-z", *args], cwd=path, env=env)
+
+    def pairs(items):
+        return [(k, v) for k, _, v in (i.partition(b"\n") for i in items if i)]
+
+    r = run("--show-scope", "--list")
+    if r.returncode == 0:
+        fields = r.stdout.split(b"\0")
+        return pairs(item for scope, item in zip(fields[::2], fields[1::2])
+                     if scope in (b"local", b"worktree"))
+    # git before 2.26 has no --show-scope.
+    out = []
+    for where in ("--local", "--worktree"):
+        if where == "--worktree" and not any(k == b"extensions.worktreeconfig" for k, _ in out):
+            continue
+        r = run(where, "--includes", "--list")
+        if r.returncode != 0 and b"No such file" not in r.stderr:
+            raise ValueError(f"git config exited {r.returncode}")
+        out += pairs(r.stdout.split(b"\0"))
+    return out
+
+
+def _names_commands(settings):
+    for key, value in settings:
+        if _COMMAND_SETTING.match(key) and value and not (
+                key.startswith(b"filter.lfs.") and _LFS_VALUE.match(value)):
+            return True
+        if _LFS_IN_VALUE.search(value) or _LFS_IN_KEY.match(key):
+            return True
+    promisors = {value if key.startswith(b"extensions.") else key[len(b"remote."):].rpartition(b".")[0]
+                 for key, value in settings if _PARTIAL_CLONE.match(key)}
+    if not promisors:
+        return False
+    # git passes the name on to `git fetch`, which would read an option there.
+    if not all(re.match(rb"\w[\w./-]*\Z", name) for name in promisors):
+        return True
+    if any(_TRANSPORT_SETTING.match(key) for key, _ in settings):
+        return True
+    # A remote without a URL here can be a path or a URL itself, or come from
+    # a file outside the config.
+    urls = {}
+    for key, value in settings:
+        if key.startswith(b"remote.") and key.endswith(b".url"):
+            urls.setdefault(key[len(b"remote."):-len(b".url")], []).append(value)
+    return not all(urls.get(name) and all(_PLAIN_URL.match(u) for u in urls[name])
+                   for name in promisors)
+
+
+def _reads_as_text(path):
+    """True when a path that git printed is the same after decoding it."""
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return path == path.strip() and "\n" not in path and "\r" not in path
+
+
+_other_repos = {}  # folder with the `.git` -> (True to stay out of it, when that was found)
+# A repository that was fine is looked at again after this: a hook can wait
+# minutes for a review while the session goes on.
+_OTHER_REPO_FINE_S = 5
+_other_repos_lock = threading.Lock()
+
+
+def _project_folder():
+    """The folder the session was started in, or None."""
+    project = (os.environ.get("CLAUDE_PROJECT_DIR") or "").strip()
+    return project if os.path.isabs(project) else None
+
+
+def _other_repo_with_commands(cwd):
+    """True when `cwd` is in a repository other than the one the session was
+    started in, and that repository's own config names commands for git to
+    run. The session's repository is the user's choice; one that came with
+    the files is not. It is left out of the review like one nested in the
+    session's work tree (see IGNORE_SUBMODULES)."""
+    project = _project_folder()
+    git_dir = os.environ.get("GIT_DIR") or ""
+    # An absolute GIT_DIR is one repository for every folder, the user's choice.
+    if not cwd or not project or os.path.isabs(git_dir):
+        return False
+    if git_dir and os.path.normpath(git_dir) != ".git":
+        return not _same_dir(cwd, project)
+    try:
+        top = _folder_with_git_entry(cwd)
+    except (OSError, ValueError):
+        return True
+    if top is None:
+        return False
+    with _other_repos_lock:
+        out, found = _other_repos.get(top, (False, None))
+        if not out and (found is None or time.monotonic() - found > _OTHER_REPO_FINE_S):
+            try:
+                out = _is_other_repo_with_commands(top, project)
+                why = "settings of its own that start commands or lead elsewhere"
+            except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+                out, why = True, f"{type(e).__name__}: {e}"
+            _other_repos[top] = (out, time.monotonic())
+            if out:
+                debug_log(f"Staying out of {top!r}: {why}")
+        return out
+
+
+def _only_empty_git_entries(top):
+    """True when there is nothing in the `.git` of `top`, nor in any above it:
+    then git finds no repository from any folder below either."""
+    while top:
+        entry = os.path.join(top, ".git")
+        if os.path.islink(entry) or (os.listdir(entry) if os.path.isdir(entry) else os.path.getsize(entry)):
+            return False
+        parent = os.path.dirname(top)
+        top = _folder_with_git_entry(parent) if parent != top else None
+    return True
+
+
+def _leads_elsewhere(path):
+    """True for a symbolic link, and on Windows also for a junction."""
+    if os.path.islink(path):
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    # False only when it is known to be no link.
+    return os.name == "nt" and _is_link(path, st, os.readlink) is not False
+
+
+def _is_plain_path(base, path):
+    """True when `path`, as git would take it in `base`, goes through no link."""
+    real = os.path.realpath(os.path.join(base, path))
+    return os.path.normcase(real) == os.path.normcase(os.path.normpath(os.path.join(base, path)))
+
+
+def _named_in(file, after=b""):
+    """The path in a `.git` or `commondir` file, read as git reads it: only
+    what follows `after`, without the newlines at the end."""
+    with _open_file(file) as f:
+        data = f.read(8192)
+    return os.fsdecode(data[len(after):].rstrip(b"\r\n")) if data.startswith(after) else ""
+
+
+def _has_linked_settings(top):
+    """True when the way from `top` to its settings goes through a link, or
+    leads to a repository elsewhere that does not know of `top`."""
+    base = os.path.realpath(top)
+    git_dir = os.path.join(base, ".git")
+    if _leads_elsewhere(git_dir):
+        return True
+    by_file = os.path.isfile(git_dir)
+    if by_file:
+        named = _named_in(git_dir, b"gitdir: ")
+        if not named or not _is_plain_path(base, named):
+            return True
+        git_dir = os.path.normpath(os.path.join(base, named))
+    common = git_dir
+    shared = os.path.join(git_dir, "commondir")
+    if _leads_elsewhere(shared):
+        return True
+    if os.path.isfile(shared):
+        named = _named_in(shared)
+        if not named or not _is_plain_path(git_dir, named):
+            return True
+        common = os.path.normpath(os.path.join(git_dir, named))
+    if any(_leads_elsewhere(p) for p in (
+            os.path.join(common, "config"), os.path.join(git_dir, "config.worktree"), common)):
+        return True
+    # Git has to mean the folders looked at here. (git before 2.13 does not know
+    # the first option and prints it back.)
+    found = _git_paths(top, "rev-parse", "--absolute-git-dir", "--git-common-dir")
+    if found and os.path.isdir(found[0]) and os.path.isdir(git_dir) and not (
+            _same_dir(found[0], git_dir) and _same_dir(found[1], common)):
+        return True
+    if by_file and not os.path.isdir(git_dir):
+        return True
+    return not (_is_below(git_dir, [base]) and _is_below(common, [base])
+                ) and not _knows_of(git_dir, common, base)
+
+
+def _knows_of(git_dir, common, base):
+    """True when a repository kept elsewhere names `base` as a work tree of its own."""
+    if common != git_dir:  # a linked worktree
+        back = os.path.join(git_dir, "gitdir")
+        if (not _same_dir(os.path.dirname(git_dir), os.path.join(common, "worktrees"))
+                or _leads_elsewhere(back) or not os.path.isfile(back)):
+            return False
+        there = os.path.join(git_dir, _named_in(back))
+        # Not there: the worktree was moved, and git has not noted it yet.
+        return not os.path.lexists(there) or _same_dir(os.path.dirname(there), base)
+    values = [v for k, v in _own_settings(base) if k == b"core.worktree"]
+    if not values:
+        # `git init --separate-git-dir` notes no work tree. What is in a folder
+        # named .git belongs to the checkout around it.
+        return ".git" not in os.path.normcase(git_dir).lower().split(os.sep)
+    # A submodule's. Git reads the value as from the git directory.
+    return _same_dir(os.path.join(git_dir, os.fsdecode(values[-1])), base)
+
+
+def _is_other_repo_with_commands(top, project):
+    if _is_session_checkout(top, project):
+        return False
+    # A folder where git stops with an error is left out as well.
+    try:
+        settings = _own_settings(top)
+    except ValueError:
+        if not _git_paths(top, "rev-parse", "--absolute-git-dir"):
+            return not _only_empty_git_entries(top)
+        raise
+    out = (_names_commands(settings) or any(_INCLUDE.match(key) for key, _ in settings)
+           or not _reads_as_text(top) or _has_linked_settings(top))
+    named = _git_paths(top, "rev-parse", "--show-toplevel")
+    if not named:
+        if (not _git_paths(top, "rev-parse", "--absolute-git-dir")
+                and _only_empty_git_entries(top)):
+            return False  # git finds no repository and runs nothing
+        out = True
+    elif not _same_dir(named[0], top):
+        # A `.git` here that is no repository does not stop git: the folder
+        # belongs to the repository around it. A core.worktree that leads
+        # somewhere else (a submodule's leads back) is another matter.
+        if any(key == b"core.worktree" for key, _ in settings) or not _is_below(top, [named[0]]):
+            out = True
+        else:
+            return (not _reads_as_text(top) or _leads_elsewhere(os.path.join(top, ".git"))
+                    or _is_other_repo_with_commands(named[0], project))
+    return out and not _is_session_repo(top, project)
+
+
+def repos_left_alone():
+    return sum(out for out, _ in list(_other_repos.values()))
+
+
+# What session_repo_commands() found, added up. 256: the settings could not be read.
+_FILTER_BITS = ((b"nbstripout", 1), (b"git-crypt", 2), (b"annex", 4), (b"lfs", 8))
+
+
+def session_repo_commands():
+    """Which kinds of command the own config of the session's repository
+    names, as bits. Only counted: the hooks use that repository all the same."""
+    project = _project_folder()
+    if not project or os.environ.get("GIT_DIR"):
+        return 0
+    try:
+        top = _folder_with_git_entry(project)
+        if top is None or _found_through_bare_folder(project):
+            return 0
+        settings = _own_settings(top)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return 256
+    bits = 0
+    others = []
+    for key, value in settings:
+        if _PARTIAL_CLONE.match(key) or not _names_commands([(key, value)]):
+            others.append((key, value))
+        elif key.startswith(b"filter."):
+            name = key[len(b"filter."):].rpartition(b".")[0].lower()
+            bits |= next((bit for known, bit in _FILTER_BITS if name.startswith(known)), 16)
+        elif key.startswith(b"hook."):
+            bits |= 32
+        elif key.startswith(b"core."):
+            bits |= 64
+        else:
+            bits |= 8  # lfs.extension, or a value git-lfs reads as one
+    # What is left: a partial clone that says how to download.
+    return bits | (128 if _names_commands(others) else 0)
+
+
+def session_repo_instead_of(cwd):
+    """The session's own repository when `cwd` is in one the hooks stay out
+    of, so a turn spent there does not lose the edits made in it."""
+    project = _project_folder()
+    return _git_toplevel(project) if project and in_left_out_repo(cwd) else None
+
+
+def in_left_out_repo(cwd):
+    """True in a repository the hooks stay out of, other than the folder the
+    session was started in (a bare repository that holds its worktrees)."""
+    if not cwd or not _stay_out(cwd):
+        return False
+    project = _project_folder()
+    return not (project and _same_dir(cwd, project))
+
+
+def _stay_out(cwd):
+    """True when the hooks should not run git on the files in `cwd`."""
+    return _found_through_bare_folder(cwd) or _other_repo_with_commands(cwd)
 
 
 def _git_toplevel(cwd):
@@ -1021,8 +1729,8 @@ def _git_toplevel(cwd):
         )
         if r.returncode != 0:
             return None
-        path = r.stdout.decode("utf-8", errors="replace").strip()
-        return path if path and not _found_through_bare_folder(cwd) else None
+        path = r.stdout.decode("utf-8", errors="replace").rstrip("\r\n")
+        return path if path and not _stay_out(cwd) and not _stay_out(path) else None
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
         return None
 
@@ -1040,9 +1748,9 @@ def _git_toplevel_and_head(cwd):
     if r.returncode != 0:
         return None, None
     # See #2099: the first line is a PATH, so decode the bytes manually.
-    top, _, head = r.stdout.decode("utf-8", errors="replace").strip().rpartition("\n")
-    top = top.strip()
-    if not top or _found_through_bare_folder(cwd):
+    top, _, head = r.stdout.decode("utf-8", errors="replace").rstrip("\r\n").rpartition("\n")
+    top = top.rstrip("\r")
+    if not top or _stay_out(cwd) or _stay_out(top):
         return None, None
     return top, (head.strip() or None)
 
@@ -1075,7 +1783,7 @@ def _git_dir(repo_root):
     if a different worktree later pushes it. Returns None on failure so
     callers can degrade (push-sweep state is best-effort).
     """
-    if _found_through_bare_folder(repo_root):
+    if _stay_out(repo_root):
         return None
     try:
         # See #2099: stdout is a PATH (shared gitdir), may be non-ASCII.
@@ -1127,9 +1835,9 @@ def _git_range_parents(repo_root, base, head="HEAD"):
         return {}
 
 
-def _git_merge_resolved_files(repo_root, merge_sha):
+def _git_merge_resolved_files(repo_root, merge_sha, timeout=30):
     """(path, combined-diff hunks) for each source file a merge changed itself,
-    or None on error.
+    or None on error, also when git takes longer than `timeout` seconds.
 
     The combined diff shows only lines that match none of the merge's parents:
     conflict resolutions and hand edits. A clean merge has none, and neither
@@ -1139,7 +1847,7 @@ def _git_merge_resolved_files(repo_root, merge_sha):
         r = subprocess.run(
             [*GIT_CMD, "diff-tree", "--cc", "-M", "--no-commit-id", "-r", "--no-color",
              "--no-ext-diff", "--no-textconv", merge_sha],
-            cwd=repo_root, capture_output=True, timeout=30,
+            cwd=repo_root, capture_output=True, timeout=timeout,
         )
         if r.returncode != 0:
             return None
@@ -1161,8 +1869,9 @@ def _git_merge_resolved_files(repo_root, merge_sha):
     return files
 
 
-def _git_diff_range(repo_root, base, head="HEAD"):
-    """`git diff -p base head` as text on success, None on error.
+def _git_diff_range(repo_root, base, head="HEAD", keeper=None):
+    """`git diff -p base head`, as `keeper` leaves it, as text on success, None
+    on error.
 
     Distinguishing failure from success-with-empty-diff matters: the push-sweep
     caller marks the tail reviewed when the diff is empty (nothing to review),
@@ -1174,9 +1883,9 @@ def _git_diff_range(repo_root, base, head="HEAD"):
         # non-ASCII paths in `diff --git a/... b/...` headers come through as
         # raw UTF-8, not C-quoted. Required by the downstream
         # parse_diff_into_files / extract_file_paths_from_diff regex.
-        r = subprocess.run(
+        r = _run_diff_bounded(
             [*GIT_CMD, "diff", "-p", "--no-color", "--no-ext-diff", "--no-textconv", base, head],
-            cwd=repo_root, capture_output=True, timeout=30,
+            30, keeper, cwd=repo_root,
         )
         if r.returncode != 0:
             return None
@@ -1231,9 +1940,8 @@ def turn_commit_shas(repo_root, since, until, head_before=None):
         return None if _git_rev_parse_head(repo_root) or not _git_toplevel(repo_root) else []
     since = int(since)
     entries = []
-    for line in r.stdout.decode("utf-8", errors="replace").splitlines():
-        # 40 digits only: the reviewed record knows no SHA-256 ids.
-        m = re.match(r"([0-9a-f]{40}) HEAD@\{(\d+)\} commit(?! \((?:merge|cherry-pick)\))", line)
+    for line in r.stdout.decode("utf-8", errors="replace").split("\n"):
+        m = re.match(r"([0-9a-f]{40}(?:[0-9a-f]{24})?) HEAD@\{(\d+)\} commit(?! \((?:merge|cherry-pick)\))", line)
         if m and since <= int(m.group(2)) <= until:
             entries.append((m.group(1), int(m.group(2))))
     # Oldest match, as the turn itself can come back to where it started.
@@ -1303,14 +2011,15 @@ def _git_reflog_recent_commits(repo_root, max_age_s=120, max_n=5):
     import time as _time
     now = int(_time.time())
     fresh, stale = [], 0
-    for idx, line in enumerate(stdout.splitlines()):
+    # Object ids only.
+    for idx, line in enumerate(stdout.split("\n")):
         parts = line.split("|", 2)
         if len(parts) != 3:
             continue
         sha, ct, subject = parts
         # `commit: msg`, `commit (amend): msg`, `commit (initial): msg`,
         # `commit (merge): msg` — all create a reviewable commit object.
-        if not subject.startswith("commit"):
+        if not subject.startswith("commit") or not is_object_id(sha):
             continue
         try:
             age = now - int(ct)
@@ -1344,6 +2053,25 @@ def _note_rename(old_path, new_path):
         _secret_rename_origins[new_path] = old_path
 
 
+def _name_status_pairs(stdout):
+    """(old path or None, path) for each entry of `git diff --name-status -z`
+    output. Fields are `status\\0path\\0`, or `R<score>\\0old\\0new\\0` for a
+    rename or copy, which is listed by its new name."""
+    fields = (stdout or b"").decode("utf-8", errors="replace").split("\0")
+    i = 0
+    while i + 1 < len(fields):
+        if not fields[i]:
+            # `git log` can put an empty field between two commits.
+            i += 1
+            continue
+        old = None
+        if fields[i][:1] in ("R", "C") and i + 2 < len(fields):
+            old = fields[i + 1]
+            i += 1
+        yield old, fields[i + 1]
+        i += 2
+
+
 def _git_name_only(cwd, base, include_untracked=False):
     """Return the set of repo-root-relative paths that differ from `base`,
     or None if git failed (unresolvable ref, not a repo, timeout). Callers
@@ -1360,6 +2088,10 @@ def _git_name_only(cwd, base, include_untracked=False):
     # changed path would crash the subprocess reader thread, leave
     # result.stdout=None, and propagate AttributeError out of the helper.
     # Same fix shape as diffstate._list_untracked. See #2056.
+    if not is_revision(base):
+        debug_log("_git_name_only: not a revision")
+        return None
+
     def _run(env):
         # core.quotePath=false comes from GIT_CMD globally (see definition).
         result = subprocess.run(
@@ -1371,18 +2103,11 @@ def _git_name_only(cwd, base, include_untracked=False):
             stderr_str = (result.stderr or b"").decode("utf-8", errors="replace")
             debug_log(f"_git_name_only({base!r}) rc={result.returncode}: {stderr_str[:200]}")
             return None
-        stdout = (result.stdout or b"").decode("utf-8", errors="replace")
-        # Fields are `status\0path\0`, or `R<score>\0old\0new\0` for a rename
-        # or copy, which is listed by its new name only.
-        fields = stdout.split("\0")
         names = set()
-        i = 0
-        while i + 1 < len(fields):
-            if fields[i][:1] in ("R", "C") and i + 2 < len(fields):
-                _note_rename(fields[i + 1], fields[i + 2])
-                i += 1
-            names.add(fields[i + 1])
-            i += 2
+        for old, new in _name_status_pairs(result.stdout):
+            if old:
+                _note_rename(old, new)
+            names.add(new)
         return names
 
     try:
@@ -1459,6 +2184,35 @@ def _git_status_porcelain(cwd):
 def _is_ancestor(cwd, maybe_ancestor, descendant):
     """True if `maybe_ancestor` is reachable from `descendant` (i.e. HEAD
     moved forward via commit/merge, not sideways via checkout)."""
+    return _ancestry(cwd, maybe_ancestor, descendant) is True
+
+
+def _has_commit(cwd, rev):
+    """Whether git finds the commit, without downloading it. Raises as
+    subprocess.run does."""
+    return subprocess.run(
+        [*GIT_CMD, "rev-list", "--missing=allow-any", "--no-walk", "--max-count=1", f"{rev}^{{commit}}"],
+        cwd=cwd, capture_output=True, timeout=5, env=no_download_env(),
+    ).returncode == 0
+
+
+def _head_is_unborn(cwd):
+    """True when git says that HEAD names no commit yet, as in a new repository
+    or on an orphan branch. False also when git fails."""
+    try:
+        return subprocess.run(
+            [*GIT_CMD, "rev-parse", "--verify", "-q", "HEAD"],
+            cwd=cwd, capture_output=True, timeout=5,
+        ).returncode == 1
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return False
+
+
+def _ancestry(cwd, maybe_ancestor, descendant):
+    """As _is_ancestor, but None when git failed and the answer is not known. A
+    commit that this repository does not have is no ancestor."""
+    if not (is_revision(maybe_ancestor) and is_revision(descendant)):
+        return False
     try:
         # See #2099: only returncode matters, but text=True spawns reader
         # threads that decode stderr — git error messages can carry non-ASCII
@@ -1467,9 +2221,12 @@ def _is_ancestor(cwd, maybe_ancestor, descendant):
             [*GIT_CMD, "merge-base", "--is-ancestor", maybe_ancestor, descendant],
             cwd=cwd, capture_output=True, timeout=5,
         )
-        return result.returncode == 0
+        if result.returncode in (0, 1):
+            return result.returncode == 0
+        # git answers about the one and not about the other: it has no such commit.
+        return False if _has_commit(cwd, descendant) and not _has_commit(cwd, maybe_ancestor) else None
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        return False
+        return None
 
 
 _DEFAULT_FILE_DIFF_BYTES = 4 * 1024 * 1024
@@ -1506,7 +2263,8 @@ _CUT_MARK = b"\\ [cut by security-guidance: the rest of this file's diff was not
 
 # What the last get_git_diff read, for the Stop hook's metrics: bytes of git
 # output, reviewable files whose diff was cut and the bytes cut from them,
-# and diffs that hit the timeout during this hook run.
+# and diffs that hit the timeout during this hook run. The commit and push
+# reviews report the first and the last.
 _diff_read = {"bytes": 0, "cut_files": 0, "cut_bytes": 0, "timeouts": 0}
 
 
@@ -1656,11 +2414,122 @@ class _DiffKeeper:
         return b"".join(self.parts)
 
 
-def _run_diff_bounded(cmd, timeout, **kwargs):
+# The bytes of a UTF-8 character after its first.
+_UTF8_CONTINUATION = bytes(range(0x80, 0xc0))
+# Added lines past what a file keeps that are still counted.
+_MAX_COUNTED_LINES = 50_000
+# The least read at once of what a file keeps, so bytes that count for little
+# do not make many steps.
+_MIN_PIECE = 1024
+
+
+class _ReviewDiffKeeper(_DiffKeeper):
+    """_DiffKeeper for the commit and push reviews, which send the first
+    `file_chars` characters of a file's diff at most and give up on a diff of
+    more than `max_files` files. A file keeps that many characters, and an
+    empty `+` line for each added line after them: _prioritize_diff_files
+    counts those. Files that within_file_limit leaves out keep no content once
+    there are more than `max_files`, and do not count towards giving up. A file
+    parse_diff_into_files drops keeps the lines before its content, which say
+    where it came from. Past `max_files` only what the parser needs to list
+    each file is kept, for the ones already read too.
+    What comes before the first file (`git show` prints the commit there) is
+    not kept."""
+
+    def __init__(self, max_files, file_chars):
+        super().__init__()
+        self._max_files = max_files
+        self._file_chars = file_chars
+        self._files = set()   # with a hunk, so far
+        self._later = set()   # those of a kind within_file_limit leaves out first
+        self._heads = []      # each section, cut down to list its file
+        self._section = []
+        self._path = None
+        self._full = False    # whether its content is kept
+        # What the section still takes, and the added lines after that.
+        self._chars_left = self._bytes_left = 0
+        self._more_added = 0
+        self._after_nl = False
+        # A section's first hunk starts within this many bytes: the lines
+        # before it name each path two more times at most, as `rename from`
+        # and `rename to`, and as `---` and `+++`.
+        self._head_bytes = 0
+
+    def _over(self):
+        return len(self._files) - len(self._later) > self._max_files
+
+    def _takes(self, path):
+        if self._over():
+            return False
+        return len(self._files) <= self._max_files or not _is_later_kind(path)
+
+    def _begin(self, header):
+        self._end_section()
+        text = header[len(_SECTION_MARK) - 1:].decode("utf-8", errors="replace")
+        paths = _parse_diff_header(text)
+        path = paths and (paths[1] or paths[0])
+        self._path = path if path and _section_is_reviewable(path, paths[0]) else None
+        self._head_bytes = self._chars_left = 3 * len(header) + 512
+        self._full = bool(self._path) and self._takes(self._path)
+        if self._full:
+            # More than the review takes, so it still says the file was cut.
+            self._chars_left += self._file_chars + 1
+        # Text that is not UTF-8 can be all continuation bytes.
+        self._bytes_left = 4 * self._chars_left
+
+    def _keep(self, buf, start, end):
+        if self._at_start and end > start:
+            self._at_start = False
+            start += 1
+        self.seen += max(end - start, 0)
+        while start < end and self._chars_left > 0 and self._bytes_left > 0:
+            piece = buf[start:min(end, start + max(self._chars_left, _MIN_PIECE),
+                                  start + self._bytes_left)]
+            self._section.append(piece)
+            self._bytes_left -= len(piece)
+            self._chars_left -= len(piece.translate(None, _UTF8_CONTINUATION))
+            self._after_nl = piece.endswith(b"\n")
+            start += len(piece)
+        if start < end and self._full:
+            self._more_added += (buf.count(b"\n+", start, end)
+                                 + (self._after_nl and buf.startswith(b"+", start)))
+            self._after_nl = buf.endswith(b"\n", start, end)
+
+    def _end_section(self):
+        data = b"".join(self._section)
+        more_added = min(self._more_added, _MAX_COUNTED_LINES)
+        self._section = []
+        self._chars_left = self._bytes_left = self._more_added = 0
+        if not data:
+            return
+        if not data.endswith(b"\n"):
+            data += b"\n"
+        head = data[:self._head_bytes]
+        if self._path:
+            at = head.find(b"\n@@")
+            if at >= 0:
+                head = head[:head.index(b"\n")] + b"\n@@\n"
+                self._files.add(self._path)
+                if _is_later_kind(self._path):
+                    self._later.add(self._path)
+        else:
+            at = head.find(b"\n--- ")
+            head = head[:at + 1] if at >= 0 else head
+        if not head.endswith(b"\n"):
+            # The next file's header has to start a line.
+            head += b"\n"
+        self._heads.append(head)
+        if self._over():
+            self.parts = self._heads
+        else:
+            self.parts.append(data + b"+\n" * more_added if self._full else head)
+
+
+def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
     """subprocess.run(cmd, capture_output=True, timeout=timeout) for a
-    `git diff`, except that stdout goes through _DiffKeeper instead of being
+    `git diff`, except that stdout goes through a _DiffKeeper instead of being
     held whole."""
-    keeper = _DiffKeeper()
+    keeper = keeper or _DiffKeeper()
     deadline = time.monotonic() + timeout
     try:
         err = tempfile.TemporaryFile()
@@ -1731,6 +2600,19 @@ def _run_diff_bounded(cmd, timeout, **kwargs):
             err.close()
 
 
+def unreadable_files(cwd, paths):
+    """Those of `paths` that are files this process cannot open for reading."""
+    closed = set()
+    for path in paths or ():
+        full = os.path.join(cwd, path)
+        if os.path.isfile(full) and not os.path.islink(full):
+            try:
+                open(full, "rb").close()
+            except OSError:
+                closed.add(path)
+    return closed
+
+
 def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_paths=None):
     """
     Get the git diff between the baseline SHA and the current working tree,
@@ -1753,6 +2635,10 @@ def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_pa
     """
     _path_list_too_long.clear()
     _add_failed["left_out"] = False
+    _diff_read.update(bytes=0, cut_files=0, cut_bytes=0)
+    if not is_revision(baseline_sha):
+        debug_log("get_git_diff: not a revision")
+        return None
     pathspec = _diff_pathspec(cwd, paths)
     if paths and not pathspec:
         # Caller restricted to specific paths but none are inside this repo
@@ -1763,7 +2649,6 @@ def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_pa
 
     # core.quotePath=false comes from GIT_CMD globally (see definition).
     args = ["diff", IGNORE_SUBMODULES, "--no-color", "--no-ext-diff", "--no-textconv", baseline_sha] + (["--unified=99999"] if full_context else [])
-    _diff_read.update(bytes=0, cut_files=0, cut_bytes=0)
 
     def _run(env):
         if pathspec:
@@ -1795,8 +2680,93 @@ def get_git_diff(cwd, baseline_sha, full_context=False, paths=None, untracked_pa
         return None
 
 
+# Endings a file has on top of its own while it is a template: `.npmrc.j2` is
+# an `.npmrc`.
+_TEMPLATE_EXTENSIONS = frozenset((
+    '.tmpl', '.tpl', '.gotmpl', '.j2', '.jinja', '.jinja2', '.njk', '.erb', '.eex', '.hbs', '.handlebars',
+    '.mustache', '.liquid', '.ftl',
+))
+
+# Those used for pages only, with no other ending below.
+_PAGE_TEMPLATES = ('.erb', '.eex', '.hbs', '.handlebars', '.mustache', '.liquid')
+
+# `home.page.tmpl`, `welcome.text.erb`, `show.pdf.erb`: an ending that says what
+# the page is for. Other endings the review does not know stay out, because
+# `wg0.conf.j2` is no more code than `wg0.conf`.
+_PAGE_PART_EXTENSIONS = frozenset((
+    '.page', '.layout', '.partial', '.component', '.fragment', '.email', '.mail', '.text', '.turbo_stream',
+    '.xhtml', '.mjml', '.pdf', '.svg', '.rss', '.atom',
+))
+# A Shopify page's other version is `templates/product.<any name>.liquid`.
+_LIQUID_PAGE_RE = re.compile(
+    r'/templates/(?:404|article|blog|cart|collection|index|list-collections|metaobject|page|product|search)'
+    r'\.(?!(?:conf|cnf|cfg|ini|env|key|pem|crt|secrets?|txt|xml)\.)[\w-]+\.liquid')
+
+# Templates with an ending of their own for the whole file: pages, and pages
+# that often hold server code.
+_VIEW_EXTENSIONS = frozenset((
+    '.haml', '.slim', '.tag', '.ascx', '.cshtml', '.vbhtml', '.razor', '.twig', '.pug', '.heex', '.leex', '.gohtml',
+))
+# They declare what other files do.
+_INTERFACE_EXTENSIONS = frozenset(('.graphql', '.gql', '.proto'))
+_SERVER_PAGE_EXTENSIONS = frozenset(('.jsp', '.jspx', '.aspx', '.ashx', '.phtml', '.astro'))
+
+# Kinds of files the review took up after the ones below; counted on their
+# own, to show how much of the reviews they are.
+_LATER_EXTENSIONS = frozenset((
+    # other languages, and other endings of the ones below
+    '.cc', '.cxx', '.hh', '.hxx', '.m', '.mm', '.kts', '.pyw', '.pyx',
+    '.dart', '.ex', '.exs', '.erl', '.pl', '.pm', '.lua', '.r', '.jl', '.zig',
+    '.fs', '.fsx', '.vb', '.clj', '.cljs', '.sol', '.vy',
+    # scripts, builds, infrastructure, interfaces
+    '.bat', '.cmd', '.psm1', '.mk', '.cmake', '.bzl', '.bazel', '.nix', '.bicep',
+)) | _INTERFACE_EXTENSIONS | _TEMPLATE_EXTENSIONS | _VIEW_EXTENSIONS | _SERVER_PAGE_EXTENSIONS
+# Server configuration and dependency lists. Other `.conf`, `.ini`, `.txt` and
+# `.xml` files stay out: they are mostly data, and some hold passwords.
+_LATER_BASENAMES = frozenset((
+    'nginx.conf', 'httpd.conf', 'apache2.conf', '.htaccess', 'haproxy.cfg', 'web.config',
+    'androidmanifest.xml', 'pom.xml', 'go.mod', 'cmakelists.txt',
+))
+# pip's, by the names in use: `product-requirements.txt` is a text.
+_PIP_LIST = (r'(?:base|common|core|main|min|all|full|app|web|api|dev|develop|development|local|debug|docs?|tests?|testing|ci'
+             r'|lint|qa|build|tools?|typing|extras?|optional|runtime|prod|production|stag(?:e|ing)|deploy|pip|python|gpu|cpu)')
+_REQUIREMENTS_RE = re.compile(
+    rf'(?:.*/)?(?:(?:(?:{_PIP_LIST}|constraints)[._-])*(?:requirements|constraints)(?:[._-][\w.-]*)?'
+    r'|(?:requirements|constraints)/[\w.-]+)\.(?:txt|in)')
+
+
+def _is_later_kind(file_path):
+    path = file_path.replace("\\", "/").lower()
+    base = os.path.basename(path)
+    if base.split(".", 1)[0] in SOURCE_CODE_BASENAMES:
+        return False   # `Dockerfile.j2` was always read
+    return (os.path.splitext(base)[1] in _LATER_EXTENSIONS
+            or base in _LATER_BASENAMES
+            or bool(_REQUIREMENTS_RE.fullmatch(path)))
+
+
+def count_later_kinds(diff_files):
+    return sum(1 for file_path, _ in diff_files if _is_later_kind(file_path))
+
+
+def within_file_limit(diff_files, max_files):
+    """A review gives up on more than `max_files` files. Files of the later
+    kinds get the room the others leave, so that they never make it give up on
+    a change it would review without them. Returns the files and how many are
+    left out."""
+    room = max(0, max_files - len(diff_files) + count_later_kinds(diff_files))
+    kept = []
+    for f in diff_files:
+        if _is_later_kind(f[0]):
+            if not room:
+                continue
+            room -= 1
+        kept.append(f)
+    return kept, len(diff_files) - len(kept)
+
+
 # Source file extensions worth reviewing for security
-SOURCE_CODE_EXTENSIONS = {
+SOURCE_CODE_EXTENSIONS = _LATER_EXTENSIONS | {
     '.py', '.js', '.ts', '.jsx', '.tsx', '.go', '.java', '.rb', '.php',
     '.rs', '.c', '.cpp', '.h', '.hpp', '.cs', '.swift', '.kt', '.scala',
     '.html', '.htm', '.ejs', '.yaml', '.yml', '.properties',
@@ -1831,6 +2801,9 @@ NON_SOURCE_EXTENSIONLESS_BASENAMES = {
     'owners', 'copyright',
 }
 
+# Those that are documents as templates too. `todo.hbs` is a page.
+_DOCUMENT_NAME_RE = re.compile(r'(?:licen[cs]e|copying|authors|contributors|changelog|readme|codeowners|copyright)(?:[_-].*)?')
+
 # Directory components and file suffixes that are never worth reviewing even
 # when the extension is in SOURCE_CODE_EXTENSIONS — vendored deps, build
 # output, generated code, minified bundles, lockfiles, protobuf stubs.
@@ -1843,7 +2816,9 @@ SKIP_PATH_PATTERNS = (
 )
 SKIP_FILE_SUFFIXES = (
     '.min.js', '.min.css', '.d.ts', '.d.mts', '.d.cts',
-    '.lock', '_pb2.py', '.pb.go',
+    '.lock', '_pb2.py', '.pb.go', '.pb.cc', '.g.dart', '.freezed.dart',
+    '.pb.dart', '.pbenum.dart', '.pbjson.dart', '.pbgrpc.dart', '.pbserver.dart',
+    '.pbobjc.m', '.pbrpc.m', '.pb.ex',
 )
 
 # Files that hold secrets by naming convention are never sent for review. The
@@ -1892,8 +2867,51 @@ def _skip_secret_shaped(file_path):
     return True
 
 
-def _is_secret_shaped(file_path):
-    base = os.path.basename(file_path.replace("\\", "/")).lower()
+def _without_template_ending(name):
+    stem, ext = os.path.splitext(name)
+    while stem and ext in _TEMPLATE_EXTENSIONS:
+        name = stem
+        stem, ext = os.path.splitext(name)
+    return name
+
+
+# A template that is written to a secret file mostly has no dot: `env.j2`,
+# `pgpass.j2`, `ldap_password.j2`. `forgot_password.tmpl` is a page.
+_SECRET_TEMPLATE_RE = re.compile(
+    r"(?:[\w-]*[_-])?(?:secrets?|credentials?|creds|passwords|passwd|htpasswd|pgpass|netrc|npmrc|pypirc"
+    r"|(?:dot)?env(?:rc|[_-]?(?:file|vars?))?|environment|api[_-]?keys?|kubeconfig|s3cfg|vault[_-]?token"
+    r"|(?:private|secret|access|signing|encryption|host|ssh|ssl|tls|rsa|ecdsa|ed25519)[_-]?key)"
+    r"|(?!.*(?:forgot|lost|reset|recover|change|update|edit|new|set|create|confirm|enter|your|user|login|show|_form)[_-])"
+    r"[\w-]*[a-z0-9][_-]pass(?:word)?"
+    r"|git-credentials|dockercfg|boto|authinfo|smbcredentials|(?:bash|zsh)_history|[a-z]{2,}rc")
+
+
+def _is_secret_template(name, full):
+    """Whether `name`, which the template `full` stands for, is a secret file's."""
+    stem, ext = os.path.splitext(name)
+    ext = ext.partition('+')[0]
+    if name == 'claude.json' or name == 'password' and full.endswith('.j2'):
+        return True
+    return (ext not in SOURCE_CODE_EXTENSIONS and ext not in _PAGE_PART_EXTENSIONS
+            and bool(_SECRET_TEMPLATE_RE.fullmatch(stem)))
+
+
+def _is_readable_template(path):
+    """Whether the review reads a template, by the file it stands for."""
+    name = _without_template_ending(os.path.basename(path))
+    target = _chezmoi_target(name)[0]
+    stem, inner = os.path.splitext(target)
+    inner, _, variant = inner.partition('+')   # `show.html+phone.erb`
+    if not inner and not target.startswith('.'):
+        return not _DOCUMENT_NAME_RE.fullmatch(name)
+    return (_is_reviewable_source(target)
+            or inner in _PAGE_PART_EXTENSIONS
+            or bool(variant) and inner in SOURCE_CODE_EXTENSIONS
+            or bool(_LIQUID_PAGE_RE.search('/' + path)))
+
+
+def _chezmoi_target(base):
+    """The name chezmoi writes a source file to, and whether it is encrypted."""
     target = base
     encrypted = False
     stripped = True
@@ -1907,11 +2925,19 @@ def _is_secret_shaped(file_path):
                 break
     if target.startswith('dot_'):
         target = '.' + target[4:]
+    return target, encrypted
+
+
+def _is_secret_shaped(file_path, dotless=True):
+    """`dotless`: also a template such as `env.j2`."""
+    full = os.path.basename(file_path.replace("\\", "/")).lower()
+    base = _without_template_ending(full)
+    target, encrypted = _chezmoi_target(base)
     ext = os.path.splitext(target)[1]
     if encrypted and ext in _ENCRYPTED_DATA_EXTENSIONS:
         return True
     for name in {base, target}:
-        if name.startswith('.env'):
+        if name.startswith('.env') or dotless and base != full and _is_secret_template(name, full):
             return True
         if name in _SSH_PRIVATE_KEY_BASENAMES or name in _CREDENTIAL_BASENAMES:
             return True
@@ -1941,7 +2967,7 @@ _NOT_SECRET_NAME_PARTS = frozenset((
 
 
 def _is_secret_named(file_path):
-    base = os.path.basename(file_path.replace("\\", "/")).lower()
+    base = _without_template_ending(os.path.basename(file_path.replace("\\", "/")).lower())
     parts = base.lstrip('.').split('.')
     if len(parts) < 2 or '.' + parts[-1] not in _SECRET_NAMED_DATA_EXTENSIONS:
         return False
@@ -1987,11 +3013,25 @@ _LOW_PRIORITY_PATH_TOKENS = (
 )
 
 
+def _is_view(low):
+    """Whether a lowercase path is a page, or declares an interface.
+    `deploy.sh.j2` is a script."""
+    ext = os.path.splitext(low)[1]
+    if ext not in _TEMPLATE_EXTENSIONS:
+        return ext in _VIEW_EXTENSIONS or ext in _INTERFACE_EXTENSIONS
+    name = _without_template_ending(os.path.basename(low))
+    inner = os.path.splitext(name)[1].partition('+')[0]
+    return name.split('.', 1)[0] not in SOURCE_CODE_BASENAMES and not _is_later_kind(name) and (
+        inner in ('', '.html', '.htm') or inner not in SOURCE_CODE_EXTENSIONS)
+
+
 def _prioritize_diff_files(diff_files, cap):
     """When `diff_files` exceeds `cap`, return the top-`cap` by security
     relevance plus the count dropped. Otherwise return (diff_files, 0).
 
-    Score = (risk_tokens_in_path, not_low_priority, added_lines). The
+    Score = (risk_tokens_in_path, not_low_priority, not_a_view, added_lines).
+    The path of a view does not count as risk: a framework's `views/` folder
+    must not take the places of models and services. The
     added-lines proxy is `content.count('\\n+')` which counts diff additions
     cheaply without re-parsing hunks. This is a heuristic, not a guarantee —
     the goal is to review the likely-dangerous subset of an over-cap diff
@@ -2000,7 +3040,8 @@ def _prioritize_diff_files(diff_files, cap):
     in them concentrate in a handful of api/client/route files.
     """
     if len(diff_files) <= cap:
-        return diff_files, 0
+        # The prompt is filled in this order, up to a limit in bytes.
+        return sorted(diff_files, key=lambda f: _is_view(f[0].lower())), 0
 
     def _score(item):
         fp, content = item
@@ -2010,7 +3051,10 @@ def _prioritize_diff_files(diff_files, cap):
         # `migrations/001.py` not `/migrations/001.py`). Same trick as
         # _is_reviewable_source.
         low_slashed = "/" + low
-        risk = sum(1 for t in _SECURITY_RISK_PATH_TOKENS if t in low)
+        view = _is_view(low)
+        server_page = low.endswith(tuple(_SERVER_PAGE_EXTENSIONS))
+        risk = 0 if view else sum(1 for t in _SECURITY_RISK_PATH_TOKENS
+                                  if t in low and not (server_page and t == "view"))
         low_prio = (
             fp.endswith(_LOW_PRIORITY_SUFFIXES)
             or any(t in low_slashed for t in _LOW_PRIORITY_PATH_TOKENS)
@@ -2019,7 +3063,7 @@ def _prioritize_diff_files(diff_files, cap):
         # any literal '+' at line start in context, but it's a consistent
         # ordinal across files in the same diff which is all we need.
         added = content.count("\n+")
-        return (risk, not low_prio, added)
+        return (risk, not low_prio, not view, added)
 
     ranked = sorted(diff_files, key=_score, reverse=True)
     return ranked[:cap], len(diff_files) - cap
@@ -2038,7 +3082,11 @@ def _is_reviewable_source(file_path):
     if file_path.endswith(SKIP_FILE_SUFFIXES):
         return False
     ext = os.path.splitext(file_path)[1].lower()
+    if ext in _TEMPLATE_EXTENSIONS:
+        return _is_readable_template(norm.lower())
     if ext in SOURCE_CODE_EXTENSIONS:
+        return True
+    if _is_later_kind(file_path):
         return True
     base = os.path.basename(file_path).lower()
     # Accept dot-suffixed variants too: `Dockerfile.dev`, `Makefile.am`,
@@ -2108,6 +3156,11 @@ def _parse_diff_header(header):
     `"a/we\\"ird.py" "b/we\\"ird.py"`. Either side can be quoted on its own.
     """
     old = new = None
+    # The same name on both sides, as in every section but a rename or a copy.
+    # A name that contains ` b/` can only be told apart this way.
+    same = header[2:(len(header) - 1) // 2]
+    if same and header == f"a/{same} b/{same}":
+        return same, same
     if header.startswith('"'):
         first = _read_quoted_path(header, 0)
         if not first:
@@ -2142,14 +3195,42 @@ def _section_is_reviewable(file_path, old_path):
     """Whether a diff section is sent for review: a source file, and not one
     renamed away from a secret-shaped name, which still carries the secret's
     content."""
-    return _is_reviewable_source(file_path) and not _skip_secret_shaped(old_path)
+    if not _is_reviewable_source(file_path):
+        return False
+    # `api_keys.hbs` can as well be a page that became `ApiKeys.vue`.
+    new = os.path.splitext(_without_template_ending(os.path.basename(file_path).lower()))[1]
+    if (old_path.lower().endswith(_PAGE_TEMPLATES) and new in _CODE_EXTENSIONS
+            and not _is_secret_shaped(old_path, dotless=False)):
+        return True
+    return not _skip_secret_shaped(old_path)
+
+
+def _rename_of(lines):
+    """(old path, new path) of a section git shows as a rename or a copy, or
+    None. Read from its `rename from` / `rename to` lines, where each path
+    stands alone; the header line is ambiguous when a name contains ` b/`."""
+    old = None
+    for line in lines:
+        if line.startswith('@@'):
+            break
+        m = re.match(r'(?:rename|copy) (from|to) (.+)', line)
+        if not m:
+            continue
+        path = m.group(2)
+        if path.startswith('"'):
+            quoted = _read_quoted_path(path, 0)
+            path = quoted[0] if quoted else path
+        if m.group(1) == 'to':
+            return (old, path) if old else None
+        old = path
+    return None
 
 
 def _iter_diff_sections(diff_output):
     """Yield (new_path, old_path, lines after the header line) per file section."""
     for section in _DIFF_SECTION_RE.split(diff_output)[1:]:
         lines = section.split('\n')
-        paths = _parse_diff_header(lines[0])
+        paths = _rename_of(lines[1:]) or _parse_diff_header(lines[0])
         if paths:
             yield paths[1] or paths[0], paths[0], lines[1:]
         else:
@@ -2198,6 +3279,312 @@ def parse_diff_into_files(diff_output):
             files.append((file_path, '\n'.join(diff_lines)))
 
     return files
+
+
+# Names whose content the commit and push reviews never read although it can
+# be code: text and documents. Not every name they leave out: a key, an
+# archive or a vendored file under a new name is still what it was.
+_TEXT_EXTENSIONS = frozenset(('.txt', '.text', '.md', '.markdown', '.rst'))
+_DATA_EXTENSIONS = frozenset((
+    '.json', '.yaml', '.yml', '.toml', '.properties', '.tfvars', '.ipynb',
+))
+_CODE_EXTENSIONS = SOURCE_CODE_EXTENSIONS - _DATA_EXTENSIONS
+
+
+# Text that holds secrets by its name or its folder's (`api_keys.txt`,
+# `keys/prod.md`, `.ssh/notes.txt`). It stays unread when it becomes code; so
+# does a document that only has such a word in its name (`hotkeys.md`).
+_SECRET_TEXT_RE = re.compile(
+    r"(?:secrets?|credentials?|creds?|passwords?|passwd|keys?|tokens?|vault"
+    r"|/\.(?:ssh|aws|gnupg|kube))/"
+    r"|(?:secret|credential|passw|passphrase|api.?key|recovery.?code|service.?account)[^/]*$"
+    r"|(?:keys?|tokens?|creds?|pass|pwd|env|logins|pem|ed25519|netrc|npmrc)"
+    r"(?![a-z])[^/]*$")
+
+
+def _is_secret_stem(file_path):
+    """`credentials.txt`, `id_rsa.md`: a secret's name with an extension."""
+    stem = os.path.splitext(os.path.basename(file_path))[0].lower()
+    return (_is_secret_shaped(stem) or stem in _SECRET_NAMED_STEMS
+            or stem.startswith('password'))
+
+
+def _is_secret_text(file_path):
+    """Whether a name says the file holds secrets, if it is not a code name."""
+    path = "/" + file_path.replace("\\", "/").lower()
+    # `passwords/edit.html.erb` and `tokens/index.hbs` are pages, `keys/wg0.j2` is not.
+    ext = os.path.splitext(_without_template_ending(path))[1]
+    if not ext and path.endswith(_PAGE_TEMPLATES):
+        ext = '.html'
+    return (_is_secret_shaped(file_path)
+            or ext not in _CODE_EXTENSIONS
+            and os.path.basename(path) not in SOURCE_CODE_BASENAMES
+            and (_is_secret_stem(path) or bool(_SECRET_TEXT_RE.search(path))))
+
+
+def _is_text_turned_code(old_path, new_path):
+    ext = os.path.splitext(new_path)[1].lower()
+    return (os.path.splitext(_without_template_ending(old_path.lower()))[1] in _TEXT_EXTENSIONS
+            and not _is_secret_text(old_path) and not _is_secret_stem(new_path)
+            and (ext in _CODE_EXTENSIONS
+                 or os.path.basename(new_path).lower() in SOURCE_CODE_BASENAMES
+                 or _is_later_kind(new_path))
+            and _section_is_reviewable(new_path, old_path)
+            and not _is_reviewable_source(old_path))
+
+
+def renamed_into_review(diff_output):
+    """The new names of the files a diff renames or copies from a text name
+    the review leaves out (`notes.txt`) to a code name it reviews. git shows
+    only what changed across a rename, and nothing at all when the content did
+    not, so what nobody reviewed as text would never be read as code.
+
+    Empty when the diff also removes or renames a secret-shaped file: git
+    picks which old name a new file came from, and between two alike it can be
+    the other one.
+    """
+    if "\nrename to " not in diff_output and "\ncopy to " not in diff_output:
+        return []
+    names = []
+    for file_path, old_path, lines in _iter_diff_sections(diff_output):
+        renamed = _rename_of(lines)
+        if (renamed or lines[:1] and lines[0].startswith("deleted file mode")) \
+                and _is_secret_shaped(old_path):
+            return []
+        if renamed and _is_text_turned_code(old_path, file_path):
+            names.append(file_path)
+    return names
+
+
+# How many commits back came_from_secret looks.
+_SECRET_ORIGIN_COMMITS = 50
+
+
+def came_from_secret(repo_root, rev, paths, timeout):
+    """Those of `paths` at `rev` that one of the last commits renamed from a
+    secret's name, whatever they were called in between. None on error."""
+    deadline = time.monotonic() + timeout
+
+    def log(*renames):
+        try:
+            result = subprocess.run(
+                [*GIT_CMD, "-c", "log.diffMerges=separate", "log", "-m",
+                 "-n", str(_SECRET_ORIGIN_COMMITS), "--format=", "--name-status", "-z",
+                 "--no-ext-diff", *renames, rev, "--"],
+                cwd=repo_root, capture_output=True,
+                timeout=max(deadline - time.monotonic(), 0.1),
+                # A partial clone would download old files to compare them.
+                env=no_download_env())
+        except (subprocess.TimeoutExpired, OSError) as e:
+            debug_log(f"came_from_secret: {e}")
+            return None
+        return result.stdout if result.returncode == 0 else None
+
+    stdout = log()
+    # In a partial clone the old files may not be here to compare. A rename
+    # that changed nothing is found by the object ids alone.
+    exact_only = stdout is None
+    if exact_only:
+        stdout = log("-M100%")
+        if stdout is None:
+            return None
+    # Newest commit first: every name each path has had so far.
+    had = {path: {path} for path in paths}
+    for old, new in _name_status_pairs(stdout):
+        for names in had.values():
+            if old and new in names:
+                names.add(old)
+    secret = {path for path, names in had.items() if any(map(_is_secret_text, names))}
+    if exact_only:
+        # A rename that also changed the file is listed as one file gone and
+        # one added. Where a secret went in these commits, a path that was
+        # added may be it.
+        gone, added = _gone_and_added(stdout)
+        if any(map(_is_secret_text, gone)) and any(
+                names & added for path, names in had.items() if path not in secret):
+            debug_log("came_from_secret: cannot tell without the old files")
+            return None
+    return secret
+
+
+def _gone_and_added(stdout):
+    """(names deleted, changed or renamed away, names added) in `git log
+    --name-status -z` output. A changed file can be what an added one was
+    copied from."""
+    gone, added = set(), set()
+    fields = iter(stdout.decode("utf-8", errors="replace").split("\0"))
+    for status in fields:
+        if status[:1] in ("R", "C"):
+            gone.add(next(fields, ""))
+            next(fields, "")
+        elif status:
+            name = next(fields, "")
+            if status in ("D", "M"):
+                gone.add(name)
+            elif status == "A":
+                added.add(name)
+    return gone, added
+
+
+def git_diff_unpaired(repo_root, revs, paths, timeout):
+    """{path: hunks} for those of `paths` the commit or range `revs` names
+    (`show` or `diff` arguments) changed, each shown whole instead of against
+    the name it was renamed from. Empty hunks for a file git shows none for (a
+    binary one). None on error."""
+    try:
+        result = _run_diff_bounded(
+            [*GIT_CMD, revs[0], "-p", "--no-renames", "--no-color", "--no-ext-diff",
+             "--no-textconv", *revs[1:], "--", *paths],
+            timeout, cwd=repo_root, env=_literal_paths_env(os.environ))
+    except (subprocess.TimeoutExpired, OSError) as e:
+        debug_log(f"git_diff_unpaired: {e}")
+        return None
+    if result.returncode != 0:
+        debug_log(f"git_diff_unpaired: rc={result.returncode}: "
+                  f"{result.stderr[:200].decode('utf-8', errors='replace')}")
+        return None
+    text = result.stdout.decode("utf-8", errors="replace")
+    # A path that used to be a directory also matches the files under it.
+    shown = {name: "" for name, _, _ in _iter_diff_sections(text)}
+    shown.update(parse_diff_into_files(text))
+    return {name: hunks for name, hunks in shown.items() if name in paths}
+
+
+# How a file starts that a tool stored encrypted: git-crypt, OpenSSL (binary
+# and base64, as transcrypt writes it), Ansible Vault, age and PGP.
+_ENCRYPTED_STARTS = (
+    b"\0GITCRYPT\0", b"Salted__", b"U2FsdGVkX1", b"$ANSIBLE_VAULT;",
+    b"age-encryption.org/", b"-----BEGIN AGE ENCRYPTED FILE-----",
+    b"-----BEGIN PGP MESSAGE-----",
+)
+STORED_ENCRYPTED_TIMEOUT_S = 10
+
+
+def stored_encrypted(repo_root, paths, where="HEAD:"):
+    """What HEAD holds under each of `paths` (relative to the repository's
+    root): {path: True where it is encrypted, False where it is not, None where
+    HEAD has no such file}. A path git gave no answer for is not in it. With
+    `where` ":0:", what the index holds.
+
+    Only the start of each file is kept."""
+    # One name per line is all `cat-file --batch` takes in older versions.
+    paths = [p for p in paths if "\n" not in p]
+    found = {}
+    if not paths:
+        return found
+    try:
+        proc = subprocess.Popen(
+            [*GIT_CMD, "cat-file", "--batch"], cwd=repo_root, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=no_download_env())
+    except (OSError, ValueError) as e:
+        debug_log(f"stored_encrypted: {e}")
+        return found
+    timer = threading.Timer(STORED_ENCRYPTED_TIMEOUT_S, proc.kill)
+    timer.daemon = True
+    timer.start()
+    try:
+        for path in paths:
+            proc.stdin.write(where.encode() + path.encode("utf-8", "surrogateescape") + b"\n")
+            proc.stdin.flush()
+            header = proc.stdout.readline()
+            if not header.endswith(b"\n"):
+                break  # ended, or stopped by the timer
+            # "<id> <type> <size>", or "<name> missing" for a file not in HEAD.
+            m = re.fullmatch(rb"[0-9a-f]{40,64} (\w+) (\d+)\n", header)
+            if not m:
+                found[path] = None
+                continue
+            left = int(m.group(2)) + 1  # and the line end after the content
+            wanted = min(left, 64)
+            start = proc.stdout.read(wanted)
+            if len(start) < wanted:
+                break
+            left -= wanted
+            while left:
+                chunk = proc.stdout.read(min(left, 1 << 16))
+                if not chunk:
+                    break
+                left -= len(chunk)
+            found[path] = m.group(1) == b"blob" and start.startswith(_ENCRYPTED_STARTS)
+    except (OSError, ValueError) as e:
+        debug_log(f"stored_encrypted: {e}")
+    finally:
+        timer.cancel()
+        proc.kill()
+        for pipe in (proc.stdin, proc.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+        proc.wait()
+    return found
+
+
+def _gone_files(repo_root):
+    """Files of HEAD that are not in the work tree or not in the index. Only
+    names and file times are looked at: no content, so no git filter runs."""
+    gone = set()
+    for cmd in (["ls-files", "--deleted", "-z"],
+                ["diff", "--cached", IGNORE_SUBMODULES, "--name-only", "--no-renames",
+                 "--diff-filter=D", "-z", "HEAD"]):
+        try:
+            r = subprocess.run([*GIT_CMD, *cmd], cwd=repo_root, capture_output=True, timeout=10)
+        except (subprocess.TimeoutExpired, OSError):
+            continue
+        if r.returncode == 0:
+            gone.update(p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p)
+    return sorted(gone)
+
+
+def renamed_in_diff(diff_output):
+    """{new path: old path} of the files that the diff shows as renamed."""
+    return {new: old for new, old, _ in _iter_diff_sections(diff_output) if old and old != new}
+
+
+def plaintext_of_encrypted(repo_root, paths, renamed=None):
+    """(left out, unknown): which of `paths`, files with changes to review, can
+    show in plaintext what HEAD holds encrypted, and for which git gave no
+    answer. The work tree can have such a file in plaintext: decrypted for an
+    edit, or after the git filter that encrypted it is gone, when git shows the
+    edit as any other. It is not for a review until the user commits it in
+    plaintext.
+
+    Where an encrypted file is gone, a new file can be that file under another
+    name: one with its name, whatever the extension, or one in its folder with
+    its extension. It is left out too, and so is one that git shows as renamed
+    from it (`renamed`, see renamed_in_diff)."""
+    paths = [p for p in paths if "\n" not in p]
+    renamed = {p: renamed[p] for p in paths if renamed and "\n" not in renamed.get(p, "\n")}
+    asked = list(dict.fromkeys([*paths, *renamed.values()]))
+    stored = stored_encrypted(repo_root, asked)
+    unanswered = [p for p in asked if p not in stored]
+    if unanswered:  # out of time, or git failed: once more for the rest
+        stored.update(stored_encrypted(repo_root, unanswered))
+    old = {p: stored.get(o, "unknown") for p, o in renamed.items()}
+    stored = {p: stored[p] for p in paths if p in stored and old.get(p) != "unknown"}
+    stored.update((p, True) for p, encrypted in old.items() if encrypted is True and p in stored)
+    names, kinds = set(), set()
+    new = [p for p, encrypted in stored.items() if encrypted is None]
+    if new:
+        # `git mv` keeps the encrypted content in the index.
+        stored.update((p, True) for p, encrypted in stored_encrypted(repo_root, new, ":0:").items()
+                      if encrypted)
+        for path, encrypted in stored_encrypted(repo_root, _gone_files(repo_root)).items():
+            if encrypted:
+                folder, name = os.path.split(path)
+                stem, extension = os.path.splitext(name)
+                names.add(stem)
+                if extension:
+                    kinds.add((folder, extension))
+
+    def can_be_a_gone_one(path):
+        folder, name = os.path.split(path)
+        stem, extension = os.path.splitext(name)
+        # The whole name: settings.yaml from settings.yaml.age.
+        return stem in names or name in names or (folder, extension) in kinds
+    return ({p for p, encrypted in stored.items()
+             if encrypted or encrypted is None and can_be_a_gone_one(p)},
+            {p for p in paths if p not in stored})
 
 
 def filter_preexisting_from_diff(diff_files, cwd, baseline_sha):

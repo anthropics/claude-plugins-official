@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """
 LLM-based security analysis for the security-guidance plugin.
 
@@ -40,8 +43,9 @@ except ImportError:  # a Python built without TLS
 
 import extensibility
 import review_api
-from _base import debug_log, _record_usage, _record_http_error, _record_net_error, _clear_net_error, _PV, PROVENANCE_TAG, state_dir as _resolve_state_dir, agent_sdk_site_dirs, make_state_dir, other_host  # noqa: F401
+from _base import debug_log, _record_usage, _record_http_error, _record_net_error, _clear_net_error, _PV, PROVENANCE_TAG, state_dir as _resolve_state_dir, agent_sdk_site_dirs, make_state_dir, other_host, env_number  # noqa: F401
 from session_state import load_state, with_locked_state
+from _base import agent_sdk_dir, agent_sdk_installed
 from gitutil import git_config_env, SAFE_GIT_CONFIG
 
 
@@ -112,10 +116,19 @@ _CLAUDE_AI_TOKEN_PREFIX = "sk-ant-oat"
 _API_HOST = "api.anthropic.com"
 
 
+def _key_next_to_gateway(env) -> bool:
+    """Whether the environment sets Claude Code to a gateway and has an API
+    key too. As in Claude Code, that takes the switch, an address and a token."""
+    return (_provider_switch_on("CLAUDE_CODE_USE_GATEWAY", env) and not _HAS_3P_PROVIDER_AT_LOAD
+            and all(env.get(v, "").strip(_JS_WHITESPACE) for v in (
+                "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")))
+
+
 def _route_credentials(env, on_other_host: bool) -> bool:
     """Put the credentials in `env` where the default API host can use them.
-    Returns whether a token was held back. Does nothing for another API host
-    or a cloud provider: what those take is their own business.
+    Returns whether a token was held back. Does nothing for a cloud provider
+    or, but for a key next to CLAUDE_CODE_USE_GATEWAY, for another API host:
+    what those take is their own business.
 
     - Claude Code hands an apiKeyHelper's output over as ANTHROPIC_API_KEY,
       also when it is a claude.ai token. The API takes that only as a
@@ -125,6 +138,12 @@ def _route_credentials(env, on_other_host: bool) -> bool:
       it is not sent there. Claude Code passes both, so its sessions are left
       alone."""
     base = env.get("ANTHROPIC_BASE_URL", "").strip()
+    if _key_next_to_gateway(env):
+        # Set to a gateway this way, Claude Code sends only the token, so an
+        # exported key is not meant for the gateway's host.
+        del env["ANTHROPIC_API_KEY"]
+        debug_log("ANTHROPIC_API_KEY not used: CLAUDE_CODE_USE_GATEWAY is on, with "
+                  "ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN")
     try:
         api_host = (urllib.parse.urlsplit(base).hostname or "").lower() if base else _API_HOST
     except ValueError:
@@ -147,23 +166,43 @@ def _route_credentials(env, on_other_host: bool) -> bool:
     return held_back
 
 
-# On 3P providers (Bedrock/Vertex/Foundry/Mantle), credentials live in the
-# provider env (AWS_PROFILE, GOOGLE_APPLICATION_CREDENTIALS, etc.) — not in
-# ANTHROPIC_*. Treat presence of any 3P provider flag as "has credentials"
-# so the Stop-hook / commit-review entry gates don't short-circuit before
-# _call_claude can route to the SDK path. Same env-var list as
-# _is_3p_provider() below; duplicated inline to avoid a forward reference
-# at module-load time.
-_HAS_3P_PROVIDER_AT_LOAD = any(
-    os.environ.get(v, "").strip().lower() in ("1", "true", "yes", "on")
-    for v in (
-        "CLAUDE_CODE_USE_BEDROCK",
-        "CLAUDE_CODE_USE_VERTEX",
-        "CLAUDE_CODE_USE_FOUNDRY",
-        "CLAUDE_CODE_USE_MANTLE",
-        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    )
+# Every switch with which Claude Code is set to a cloud provider, except the one
+# for Claude Platform on Google Cloud (ON_GOOGLE_CLOUD below).
+_PROVIDER_ENV_VARS = (
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
 )
+
+
+# What JavaScript's trim() takes off, as Claude Code does before it compares a
+# switch. Python's strip() with no argument takes off a slightly different set.
+_JS_WHITESPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+                  "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
+
+
+def _provider_switch_on(var: str, env=os.environ) -> bool:
+    """Whether Claude Code takes this provider switch as on."""
+    return env.get(var, "").strip(_JS_WHITESPACE).lower() in ("1", "true", "yes", "on")
+
+
+def _is_3p_provider() -> bool:
+    """True iff a 3P provider env var is set to a truthy value.
+
+    Mirrors how the CC harness itself decides 1P vs 3P at startup. Cheap to
+    call — no network, no file I/O.
+    """
+    return any(_provider_switch_on(var) for var in _PROVIDER_ENV_VARS)
+
+
+# On 3P providers credentials live in the provider env (AWS_PROFILE,
+# GOOGLE_APPLICATION_CREDENTIALS, etc.) — not in ANTHROPIC_*. Treat presence
+# of any 3P provider flag as "has credentials" so the Stop-hook / commit-review
+# entry gates don't short-circuit before _call_claude can route to the SDK path.
+_HAS_3P_PROVIDER_AT_LOAD = _is_3p_provider()
+_GATEWAY_WITHOUT_ITS_KEY = _key_next_to_gateway(os.environ)
 # In os.environ itself, so the CLI a review starts gets the same credentials.
 AUTH_TOKEN_HELD_BACK = _route_credentials(os.environ, other_host())
 
@@ -172,7 +211,10 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 # OAuth access token — Claude Code passes this for /login users.
 # The Anthropic API accepts it as `Authorization: Bearer <token>` instead of `x-api-key`.
 ANTHROPIC_AUTH_TOKEN = os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
-HAS_API_CREDENTIALS = bool(
+# No LLM review runs on Claude Platform on Google Cloud, whatever is exported:
+# a key or token in the environment need not be meant for the API host.
+ON_GOOGLE_CLOUD = _provider_switch_on("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD")
+HAS_API_CREDENTIALS = not ON_GOOGLE_CLOUD and bool(
     ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN or _HAS_3P_PROVIDER_AT_LOAD
 )
 
@@ -222,6 +264,12 @@ def last_review_failed() -> bool:
     return getattr(_review_status, "failed", False)
 
 
+def last_review_from_fences() -> bool:
+    """True if this thread's last analyze_code_security call got its verdict
+    from _from_fences: better than none, and no more than that."""
+    return getattr(_review_status, "from_fences", False)
+
+
 def last_review_status() -> Optional[int]:
     """A copy of the module-wide _last_call_claude_http_error, taken when this
     thread's last analyze_code_security call got no verdict (an overlapping call
@@ -265,10 +313,19 @@ def _anthropic_base_url() -> str:
 # the ones that fail; _urlopen does the same on the releases that do not.
 
 _STORE_TLS_UNSET = object()
-_store_tls_context = _STORE_TLS_UNSET  # None once Python's default context is known to build
+# The context the API calls use; None once Python's default one is known to do.
+_store_tls_context = _STORE_TLS_UNSET
 _store_tls_lock = threading.Lock()
 # Store entries left out of that context; emit_metrics reports it.
 _store_certs_skipped = 0
+
+
+def _as_http_client_would(context):
+    """Sets what http.client sets on the context it makes itself."""
+    context.set_alpn_protocols(["http/1.1"])
+    if context.post_handshake_auth is not None:
+        context.post_handshake_auth = True
+    return context
 
 
 def _context_without_unreadable_store_certs():
@@ -307,31 +364,82 @@ def _context_without_unreadable_store_certs():
     if context is None:
         return None, skipped
     context.set_default_verify_paths()
-    # What http.client sets on the context it would have made.
-    context.set_alpn_protocols(["http/1.1"])
-    if context.post_handshake_auth is not None:
-        context.post_handshake_auth = True
-    return context, skipped
+    return _as_http_client_would(context), skipped
+
+
+# ── macOS Python with no certificates ────────────────────────────────────
+# A Python from the python.org installer has no CA certificates until its
+# "Install Certificates" command is run, and every HTTPS call from it fails
+# to verify. macOS ships a CA file, the one Apple's /usr/bin/python3 uses;
+# with it the calls verify as they do there.
+
+_ON_MACOS = sys.platform == "darwin"
+_MACOS_CA_FILE = "/etc/ssl/cert.pem"
+
+
+def _context_with_os_ca_file():
+    """Python's default TLS context plus the CA file macOS ships, or None.
+    Only where the default one has no certificate at all, so a Python that
+    can verify anything keeps exactly what it trusts. SSL_CERT_FILE and
+    SSL_CERT_DIR are the user's own choice of what to trust and win, also
+    when they point at nothing."""
+    if not _ON_MACOS or ssl is None:
+        return None
+    if "SSL_CERT_FILE" in os.environ or "SSL_CERT_DIR" in os.environ:
+        return None
+    if not _anthropic_base_url().lower().startswith("https:"):
+        return None
+    paths = ssl.get_default_verify_paths()
+    if paths.cafile or not os.path.isfile(_MACOS_CA_FILE):
+        return None
+    # The factory urllib uses, so a site that replaced it keeps its choice.
+    context = ssl._create_default_https_context()
+    if context.verify_mode != ssl.CERT_REQUIRED or context.cert_store_stats()["x509"]:
+        return None
+    # A CA directory is read during the handshake and is not in those counts.
+    # OpenSSL reads only hashed names (1a2b3c4d.0) from it; Homebrew keeps a
+    # placeholder file there.
+    with contextlib.suppress(OSError):
+        if paths.capath and any(re.fullmatch(r"[0-9a-f]{8}\.\d+", name)
+                                for name in os.listdir(paths.capath)):
+            return None
+    context.load_verify_locations(cafile=_MACOS_CA_FILE)
+    return _as_http_client_would(context)
+
+
+def _own_tls_context():
+    """The context for API calls where Python's default one fails every call
+    (see above), else None."""
+    global _store_certs_skipped
+    try:
+        context, skipped = _context_without_unreadable_store_certs()
+    except Exception as e:
+        debug_log(f"TLS: certificate store check failed: {type(e).__name__}")
+        context, skipped = None, 0
+    if context is not None:
+        debug_log(f"TLS: the Windows certificate store has {skipped} certificate(s) "
+                  "OpenSSL cannot read; using the store without them")
+        _store_certs_skipped = skipped
+        return context
+    try:
+        context = _context_with_os_ca_file()
+    except Exception as e:
+        debug_log(f"TLS: check for a Python without CA certificates failed: {type(e).__name__}")
+        return None
+    if context is not None:
+        debug_log(f"TLS: this Python has no CA certificates; using {_MACOS_CA_FILE}")
+    return context
 
 
 def _urlopen(request, timeout):
     """urllib.request.urlopen for the plugin's API calls. Uses Python's
-    default TLS context unless that cannot be built because of the Windows
-    certificate store (see above); checked once per process."""
-    global _store_tls_context, _store_certs_skipped
+    default TLS context unless that one fails every call (see
+    _own_tls_context); checked once per process."""
+    global _store_tls_context
     if _store_tls_context is _STORE_TLS_UNSET:
         with _store_tls_lock:
             if _store_tls_context is _STORE_TLS_UNSET:
-                try:
-                    context, skipped = _context_without_unreadable_store_certs()
-                except Exception as e:
-                    debug_log(f"TLS: certificate store check failed: {type(e).__name__}")
-                    context, skipped = None, 0
-                if context is not None:
-                    debug_log(f"TLS: the Windows certificate store has {skipped} certificate(s) "
-                              "OpenSSL cannot read; using the store without them")
-                    _store_certs_skipped = skipped
-                _store_tls_context = context
+                _store_tls_context = _own_tls_context()
     if _store_tls_context is None:
         return urllib.request.urlopen(request, timeout=timeout)
     return urllib.request.urlopen(request, timeout=timeout, context=_store_tls_context)
@@ -676,27 +784,6 @@ def _model_supports_adaptive_thinking(model: str) -> bool:
 # dispatches to the right endpoint. SDK overhead is ~1-2s/call but only
 # 3P users pay it; 1P stays on the direct-HTTP fast path.
 
-_PROVIDER_ENV_VARS = (
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_MANTLE",
-    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-)
-
-
-def _is_3p_provider() -> bool:
-    """True iff a 3P provider env var is set to a truthy value.
-
-    Mirrors how the CC harness itself decides 1P vs 3P at startup. Cheap to
-    call — no network, no file I/O.
-    """
-    for var in _PROVIDER_ENV_VARS:
-        v = os.environ.get(var, "").strip().lower()
-        if v in ("1", "true", "yes", "on"):
-            return True
-    return False
-
 
 # ── Default review model ─────────────────────────────────────────────────
 # The API has no alias for "newest Opus", so the raw-HTTP path asks the
@@ -951,6 +1038,32 @@ def _user_cli_path() -> Optional[str]:
     return None
 
 
+def _installed_cli() -> Optional[str]:
+    """Claude Code in a folder its installers use on macOS or Linux, or None.
+    Nothing from the environment is read, HOME included. None on Windows, where
+    the home folder is known only from the environment."""
+    if _WINDOWS:
+        return None
+    import pwd
+    probes = ["/root/.local/bin/claude", "/opt/claude-code/bin/claude"]
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        home = ""  # no account entry, as in some containers
+    if os.path.isabs(home):
+        probes.insert(0, os.path.join(home, ".local", "bin", "claude"))
+    return next((p for p in probes if os.path.isfile(p)), None)
+
+
+def _gateway_check_cli() -> Optional[str]:
+    """The CLI to ask about a gateway sign-in. With a key or token in the
+    environment, only _installed_cli() is asked, and nothing is asked when
+    SG_AGENTIC_CLI_PATH is set."""
+    if HAS_API_CREDENTIALS:
+        return None if "SG_AGENTIC_CLI_PATH" in os.environ else _installed_cli()
+    return _user_cli_path()
+
+
 def _windows_user_cli() -> Optional[str]:
     """Windows: the full path of the user's claude.exe, from the native
     installer's folder, else from PATH; None when neither has one. Skips any
@@ -1058,16 +1171,16 @@ def _gateway_signed_in(cli: str) -> Optional[bool]:
 
 
 def gateway_review_cli(session_id) -> Optional[str]:
-    """The CLI to review through when the plugin has no credential but the
-    session is signed in to a Claude apps gateway; None otherwise. A yes or
+    """The CLI to review through when the session is signed in to a Claude
+    apps gateway; None otherwise. A yes or
     no from the CLI is kept for the rest of the session, so signing in or
     out mid-session takes effect in the next one. When the CLI gives no
     usable answer, nothing is saved, so the next hook asks again."""
     global _gateway_cli, _gateway_check_unanswered
     if _gateway_cli is not None:
         return _gateway_cli or None
-    cli = _user_cli_path()
-    if cli is None and _WINDOWS:
+    cli = _gateway_check_cli()
+    if cli is None and _WINDOWS and not HAS_API_CREDENTIALS:
         # The native installer's fixed path, as on macOS and Linux. Not PATH:
         # this check starts the program with no user action.
         native = os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe")
@@ -1077,7 +1190,10 @@ def gateway_review_cli(session_id) -> Optional[str]:
     # No skip for CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, as on Bedrock and Vertex:
     # the gateway docs suggest setting it, and the review goes through the
     # gateway like the session's own requests.
-    if not os.path.isabs(cli):
+    if not os.path.isabs(cli) and HAS_API_CREDENTIALS:
+        debug_log("gateway check: skipped, a key or token is set, and then only a Claude Code in "
+                  "the usual install folders is asked (none on Windows or with SG_AGENTIC_CLI_PATH set)")
+    elif not os.path.isabs(cli):
         debug_log("gateway check: skipped, SG_AGENTIC_CLI_PATH is not a full path"
                   if "SG_AGENTIC_CLI_PATH" in os.environ
                   else "gateway check: skipped, no claude at ~/.local/bin/claude or the other "
@@ -1100,10 +1216,38 @@ def gateway_review_cli(session_id) -> Optional[str]:
 
 
 def can_review(session_id) -> bool:
-    """True when the plugin has a credential, or has none but the session is
-    signed in to a Claude apps gateway. Call it before reviewing: the review
-    takes the gateway route only after it has said yes in this process."""
-    return HAS_API_CREDENTIALS or gateway_review_cli(session_id) is not None
+    """True when the plugin has a credential, or the session is signed in to a
+    Claude apps gateway. Call it before reviewing: the review takes the
+    gateway route only after it has said yes in this process."""
+    global HAS_API_CREDENTIALS, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN
+    if ON_GOOGLE_CLOUD:
+        debug_log("no review: the session is on Claude Platform on Google Cloud")
+        return False
+    if HAS_API_CREDENTIALS and not _may_be_behind_gateway_sign_in():
+        return True
+    if gateway_review_cli(session_id) is None:
+        return HAS_API_CREDENTIALS
+    if HAS_API_CREDENTIALS:
+        # Claude Code itself uses the gateway then, whatever is exported, so
+        # reviews use it too.
+        debug_log("gateway sign-in: the exported API credential is not used")
+        HAS_API_CREDENTIALS, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN = False, "", ""
+    return True
+
+
+def _may_be_behind_gateway_sign_in() -> bool:
+    """Whether a session with the credentials in the environment can still be
+    signed in to a Claude apps gateway. Not in a host other than Claude Code,
+    whose credentials are its own. Not on a cloud provider: its reviews go
+    through Claude Code as it is. Not where a key was dropped because the
+    environment names the gateway: Claude Code would say "gateway" to that, and
+    the token is all a review needs. And not with a claude.ai token alone: that
+    is what Claude Code hands the hooks of a claude.ai sign-in, and it hands
+    over nothing on a gateway."""
+    return not other_host() and not _is_3p_provider() and not _GATEWAY_WITHOUT_ITS_KEY and (
+        bool(ANTHROPIC_API_KEY) or bool(
+            ANTHROPIC_AUTH_TOKEN
+            and not ANTHROPIC_AUTH_TOKEN.startswith(_CLAUDE_AI_TOKEN_PREFIX)))
 
 
 def _forget_failed_call():
@@ -1141,7 +1285,11 @@ def _call_claude_via_sdk(prompt, output_schema, *, max_tokens=16000, model=None,
         # Try the venv ensure_agent_sdk.py builds. Same fallback logic as
         # agentic_review() — duplicated here so the 3P path doesn't require
         # the agentic path to have run first.
-        _state_dir = _resolve_state_dir()
+        _state_dir = agent_sdk_dir()
+        if not agent_sdk_installed(_state_dir):
+            # Every review here needs the SDK. Until the install in the data
+            # folder is ready, the one an older version left is used.
+            _state_dir = _resolve_state_dir()
         _inject_agent_sdk_venv_into_syspath(_state_dir)
         try:
             import asyncio as _asyncio  # noqa: F811
@@ -1250,12 +1398,113 @@ def _call_claude_via_sdk(prompt, output_schema, *, max_tokens=16000, model=None,
         return None
 
 
+_FENCED_RE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*)```", re.S | re.I | re.A)
+
+
+def _each_key_once(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("a key is there twice")
+    return obj
+
+
+def _fits(value, schema):
+    """Whether `value` is what `schema` describes: the part of JSON schema
+    that the review schemas use, and nothing for any other."""
+    kind = schema.get("type")
+    if kind == "object":
+        props = schema.get("properties") or {}
+        return (isinstance(value, dict) and all(k in value for k in schema.get("required") or ())
+                and all(k in props and _fits(v, props[k]) for k, v in value.items()))
+    if kind == "array":
+        return isinstance(value, list) and all(_fits(v, schema.get("items") or {}) for v in value)
+    if kind == "string":
+        return isinstance(value, str) and value in schema.get("enum", [value])
+    return kind == "boolean" and isinstance(value, bool)
+
+
+def _fenced_verdict(content, schema, stop_reason):
+    """(the verdict in the code fence that is the whole reply, or None, and why
+    not) for a reply whose first text block is not JSON.
+
+    The API holds a reply to the schema. A model behind a gateway may be held
+    to nothing and put the object in a code fence (#6928). That is read, but
+    only as the whole of a reply that ended by itself. Never out of a longer
+    text: the model has just read code that somebody may have written for it,
+    and next to a verdict in prose an object may be a quotation from there, in
+    whatever way it was spelled.
+    """
+    texts = []
+    for block in content:
+        kind = block.get("type") if isinstance(block, dict) else None
+        if kind == "text" and isinstance(block.get("text"), str):
+            text = block["text"].strip("\ufeff \t\r\n")
+            if text:
+                texts.append(text)
+        elif kind not in ("thinking", "redacted_thinking"):
+            return None, "a block that is no text"
+    keys = list((schema or {}).get("required") or ())
+    if len(keys) != 2:
+        return None, ""
+    if len(texts) != 1:
+        return None, f"{len(texts)} blocks with text"
+    fenced = _FENCED_RE.fullmatch(texts[0])
+    if not fenced:
+        return None, ""
+    if stop_reason != "end_turn":
+        return None, "in a code fence, but the reply did not end by itself"
+    try:
+        value = json.loads(fenced.group(1), object_pairs_hook=_each_key_once)
+    except (ValueError, RecursionError) as e:
+        return None, f"in its code fence: {e}"
+    if not _fits(value, schema):
+        return None, "the object does not fit the schema"
+    if value[keys[0]] != bool(value[keys[1]]):
+        return None, "the object contradicts itself"
+    return value, ""
+
+
+def _from_fences(replies, pinned, bool_key, list_key):
+    """The verdict of a review in which no reply was one, or None. `replies`
+    has a list for each call, with the verdict of its code fence if any.
+
+    Only here do fenced replies count: every model has been asked by now, so
+    they take the place of nothing. A finding counts. "Nothing found" (or
+    nothing above low, which is not reported) is easier to give, so it counts
+    if every call gave just that, and more than one did unless the model is
+    pinned and there is no other to ask.
+    """
+    items = [item for reply in replies for verdict in reply for item in verdict[list_key] if isinstance(item, dict)]
+    if all(item.get("severity") == "low" for item in items):
+        if not all(replies) or len(replies) < (1 if pinned else 2):
+            if any(replies):
+                debug_log("a fenced reply without findings does not count here: not every call gave one, or only one did")
+            return None
+    rank = {"critical": 0, "high": 1, "medium": 2}
+    merged: list = []
+    seen: set = set()
+    for item in sorted(items, key=lambda item: rank.get(item.get("severity"), 3)):
+        key = (item.get("filePath"), item.get("category"), item.get("vulnerableCode")) if "filePath" in item else tuple(
+            sorted((k, str(v)) for k, v in item.items()))
+        if key not in seen:
+            seen.add(key)
+            merged.append(item)
+    debug_log(f"the verdict is from code fences, {sum(map(bool, replies))} of {len(replies)} calls")
+    _forget_failed_call()
+    return _FromFences({bool_key: bool(merged), list_key: merged})
+
+
+class _FromFences(dict):
+    """A verdict that _from_fences gave."""
+
+
 def _call_claude(prompt, output_schema, thinking_budget=10000, max_tokens=16000, model=None,
-                 retry_5xx=True, cacheable_prefix=None):
+                 retry_5xx=True, cacheable_prefix=None, fenced=None):
     """
     Call the configured LLM model with extended thinking and structured outputs.
     cacheable_prefix: static text sent ahead of `prompt` as its own content block
     with cache_control, so repeated calls share a cached request prefix.
+    fenced: a list that gets the verdict of a reply that is wholly a code fence.
     Model defaults to default_review_model(); SECURITY_REVIEW_MODEL overrides it.
     Returns parsed JSON response or None on failure.
     On failure, sets module-level _last_call_claude_http_error to the HTTP status
@@ -1400,13 +1649,22 @@ def _call_claude(prompt, output_schema, thinking_budget=10000, max_tokens=16000,
             _record_http_error(401)
         return None
 
+    return _read_reply(response_data, output_schema, fenced)
+
+
+def _read_reply(response_data, output_schema, fenced=None):
     # Find the text block (skip thinking blocks)
-    for block in response_data.get("content", []):
+    content = response_data.get("content", [])
+    for block in content:
         if block.get("type") == "text":
             try:
                 return json.loads(block["text"])
             except json.JSONDecodeError as e:
-                debug_log(f"JSON parse error: {e}")
+                value, why = _fenced_verdict(content, output_schema, response_data.get("stop_reason"))
+                debug_log(f"JSON parse error: {e}" + ("; a verdict in a code fence, kept for the end" if value is not None
+                                                      else f"; {why}" if why else ""))
+                if value is not None and fenced is not None:
+                    fenced.append(value)
                 return None
 
     debug_log("No text block in response")
@@ -1452,28 +1710,35 @@ def _call_claude_dual_or(prompt, output_schema, *, bool_key: str, list_key: str,
     # Not looked up for a pinned model, which is never retried on another.
     fallback = None if explicit else retry_review_model()
 
+    replies: list = []  # a list for each call, see _from_fences
+
+    def _fenced():
+        mine: list = []
+        replies.append(mine)
+        return mine
+
     if not _dual_or_enabled():
         # Single-call path. Reuse the same sonnet-fallback retry as a dual_or
         # leg so a 529/400 on the primary doesn't drop recall to zero.
         r = _call_claude(prompt, output_schema, thinking_budget=thinking_budget,
                          max_tokens=max_tokens, model=primary, retry_5xx=False,
-                         cacheable_prefix=cacheable_prefix)
+                         cacheable_prefix=cacheable_prefix, fenced=_fenced())
         if r is None and not explicit and not _gateway_review_timed_out:
             debug_log(f"single: {primary} failed, falling back to sonnet")
             r = _call_claude(prompt, output_schema, thinking_budget=thinking_budget,
                              max_tokens=max_tokens, model=fallback,
-                             retry_5xx=True, cacheable_prefix=cacheable_prefix)
-        return r
+                             retry_5xx=True, cacheable_prefix=cacheable_prefix, fenced=_fenced())
+        return r if r is not None else _from_fences(replies, bool(explicit), bool_key, list_key)
 
     def _leg():
         r = _call_claude(prompt, output_schema, thinking_budget=thinking_budget,
                          max_tokens=max_tokens, model=primary, retry_5xx=False,
-                         cacheable_prefix=cacheable_prefix)
+                         cacheable_prefix=cacheable_prefix, fenced=_fenced())
         if r is None and not explicit and not _gateway_review_timed_out:
             debug_log(f"dual_or: {primary} leg failed, falling back to sonnet")
             r = _call_claude(prompt, output_schema, thinking_budget=thinking_budget,
                              max_tokens=max_tokens, model=fallback,
-                             retry_5xx=True, cacheable_prefix=cacheable_prefix)
+                             retry_5xx=True, cacheable_prefix=cacheable_prefix, fenced=_fenced())
         return r
 
     with ThreadPoolExecutor(max_workers=2) as ex:
@@ -1482,7 +1747,7 @@ def _call_claude_dual_or(prompt, output_schema, *, bool_key: str, list_key: str,
         ra, rb = fa.result(), fb.result()
 
     if ra is None and rb is None:
-        return None
+        return _from_fences(replies, bool(explicit), bool_key, list_key)
 
     a_list = (ra or {}).get(list_key) or []
     b_list = (rb or {}).get(list_key) or []
@@ -1642,7 +1907,7 @@ A NEW security-gate parameter (group/role/tool/permission/scope) is safe only if
 
 **SSRF (Server-Side Request Forgery)**: A user-influenceable URL/host/path reaching an outbound fetch — `requests.get`/`httpx`/`aiohttp`/`urllib`/`fetch`/`axios`/`http.Get`, OAuth/OIDC discovery fields (`jwks_uri`, `token_endpoint`, `authServerMetadataUrl`), webhook dispatch, link-preview, or server-credentialed storage clients (`boto3.get_object`, `gcs.Blob.from_string`) on a bucket/key from an attacker-authored manifest. The taint source is NOT limited to HTTP params: URLs from project-local config (`.mcp.json`, `.vscode/settings.json`, `package.json`, workspace YAML in a cloned repo) and manifest/checkpoint files an attacker wrote earlier are attacker-controlled. A `validate_url`/`is_url_safe` that checks ONLY scheme/format (pydantic `HttpUrl`, `urlparse`, regex, zod `z.string()`) or consults only an operational denylist is NOT a defense — it MUST reject loopback (`127.0.0.0/8`, `::1`, `0.0.0.0`), RFC1918 private, and link-local `169.254.0.0/16` (cloud metadata) AFTER DNS resolution of ALL `getaddrinfo` results, with `host.rstrip('.').lower()` before any `.endswith()` compare (FQDN trailing-dot and `evilgoogle.com` bypasses). Redirect-following (`fetch` default, `requests` default, axios `maxRedirects>0`) re-introduces SSRF even when the first hop is allowlisted — attacker serves `302 Location: http://169.254.169.254/`; fix is `redirect: 'manual'` + re-validate each hop.
 
-**Argument Injection (argv flag smuggling)**: User input as a positional argv element — `spawn(bin,[...])`, `execFile`, `subprocess.run([...])`, `exec.Command(bin, args...)` — is NOT safe just because no shell runs: a value starting with `-` is parsed as a flag. Exec-capable flags: ripgrep `--pre=CMD`, git `--upload-pack=CMD`/`-c core.sshCommand=`, tar `--checkpoint-action=exec=`, rsync `-e`, ssh `-oProxyCommand=`, curl `-o`/`-K`, find `-exec`. Fix: insert `--` before the untrusted value, bind via explicit option (`['-e', pattern, '--', path]`), or reject `/^-/`.
+**Argument Injection (argv flag smuggling)**: User input as a positional argv element — `spawn(bin,[...])`, `execFile`, `subprocess.run([...])`, `exec.Command(bin, args...)` — is NOT safe just because no shell runs: a value starting with `-` is parsed as a flag. Exec-capable flags: ripgrep `--pre=CMD`, git `--upload-pack=CMD`/`-c core.sshCommand=`, tar `--checkpoint-action=exec=`, rsync `-e`, ssh `-oProxyCommand=`, curl `-o`/`-K`, find `-exec`. The two-element form `["--flag", untrusted]` is ALSO unsafe when `--flag` takes an OPTIONAL value (commander `.option('--flag [val]')`, argparse `nargs='?'`): the parser leaves a next element that starts with `-` unbound and reads it as a flag of its own. In LIBRARY/SDK code, an options field that reaches argv counts as user input when applications plausibly route outside data into it, such as a session or job id the library returns for the caller to pass back. Fix: use the equals form (`["--flag=" + untrusted]`), insert `--` before the untrusted value, bind via explicit option (`['-e', pattern, '--', path]`), or reject `/^-/`.
 
 **OAuth/OIDC Flow Weaknesses**: (a) **Forgeable state** — an OAuth callback's `state` is CSRF-protective ONLY if unguessable AND bound to the session (compared against a cookie/server-session, or HMAC-verified). A `state` decoded as plain base64 JSON (`JSON.parse(Buffer.from(state,'base64url'))`, `json.loads(b64decode(state))`) is attacker-forgeable; comparing a field extracted from it (`decoded.email === identity.email`) is a NO-OP because the attacker writes the victim's email into the forged state. Flag callbacks decoding `state` without `crypto.createHmac` verify, `cookies.get('oauth_state') === state`, or server-side nonce lookup — even when the diff IS adding the comparison as a "CSRF fix". (b) **Unauthenticated token-minting** — a handler returning a bearer credential (`res.json({sessionId / access_token / apiKey})`, `JSONResponse({'access_token': ...})`) that reads only `req.query`/`req.body` and never references `req.user`/`req.auth`/`Authorization`/auth middleware.
 
@@ -1718,7 +1983,7 @@ A NEW security-gate parameter (group/role/tool/permission/scope) is safe only if
 
 **Distrust safety claims**: Comments and docstrings that assert safety ("SSRF-safe", "validated upstream", "not user input", "sanitized above") are claims, not evidence. Verify the invariant holds in the visible code. A safety-named wrapper class guards one code path — check whether ALL paths to the dangerous operation go through it, or whether some bypass it. If you cannot verify the claim from the diff, treat the code as if the comment were absent.
 
-**Check for missing controls, not just added sinks**: A new handler, route, or auth path can be vulnerable because of what it LACKS, not what it adds. Compare it against sibling handlers in the same file: if they check membership/ownership/origin and this one doesn't, the omission is the vulnerability. For new download/file-serving endpoints, check whether Content-Disposition is set. For new WebSocket/connection handlers, check whether origin is validated. For new authz paths, check whether ALL verification steps from the established path are present.
+**Check for missing controls, not just added sinks**: A new handler, route, or auth path can be vulnerable because of what it LACKS, not what it adds. Compare it against sibling handlers in the same file: if they check membership/ownership/origin and this one doesn't, the omission is the vulnerability. For new download/file-serving endpoints, check whether Content-Disposition is set, and whether the route authenticates its caller when it returns files or objects that the service fetches with its own credentials from a bucket or file store that is not public: anyone who can reach such a route can read them. A comment or docstring saying that the content is public is a claim to check in code. Before flagging that check as missing, look for central authentication: an auth middleware, a router- or app-level dependency, or a gateway in front of the app. For new WebSocket/connection handlers, check whether origin is validated. For new authz paths, check whether ALL verification steps from the established path are present.
 
 **Keep scanning after the first finding**: A file can have multiple independent issues. A lesser finding (verbose error, quota bypass, missing header) does not mean the critical one (IDOR, authz-before-mutation ordering, injection) is absent — they often coexist in the same function. Report all HIGH/CRITICAL findings, not just the first.
 
@@ -1763,6 +2028,7 @@ def analyze_code_security(files: List[Tuple[str, str]], is_diff: bool = False, p
     """
     _review_status.failed = False
     _review_status.status = None
+    _review_status.from_fences = False
     if not (HAS_API_CREDENTIALS or _gateway_cli) or not files:
         return None, []
 
@@ -1895,6 +2161,7 @@ Respond with a JSON object. If vulnerabilities are found, set hasVulnerabilities
         _review_status.status = _last_call_claude_http_error
         debug_log("LLM code review: no verdict from the model")
         return None, []
+    _review_status.from_fences = isinstance(analysis, _FromFences)
     if not analysis.get("hasVulnerabilities") or not analysis.get("vulnerabilities"):
         debug_log("LLM code review: no vulnerabilities found")
         return None, []
@@ -1937,6 +2204,35 @@ def _agentic_commit_review_enabled() -> bool:
 # precedents and an adversarial refute taxonomy to drop low-signal findings.
 
 _AGENTIC_INVESTIGATE_SYSTEM = review_api.AGENTIC_INVESTIGATE_SYSTEM
+
+# The investigate stages return their findings through the StructuredOutput
+# tool and nothing reads what they write beside it. Told so here, not in
+# review_api: a caller of that module may take its answer from the text.
+_REVIEWER_OUTPUT_RULE = (
+    "\n\nOUTPUT: only the `findings` you return are read, not text you write. "
+    "Write no prose before, between or after tool calls, and no verdicts "
+    "for files you clear: think them through instead. Ask for the files "
+    "and searches you can already name in one message, within the budget "
+    "above. `explanation` must still name the source, the sink and the path "
+    "between them. When you are done, return the findings at once."
+)
+
+
+def _investigate_system() -> str:
+    """The investigate stages' system prompt. Text between tool calls is where
+    a model reasons when thinking is off or the user picked the model, so the
+    output rule is left out there."""
+    thinking_off = (os.environ.get("MAX_THINKING_TOKENS", "").strip() == "0"
+                    or any(os.environ.get(v, "").strip().lower() in ("1", "true", "yes", "on")
+                           for v in ("CLAUDE_CODE_DISABLE_THINKING",
+                                     "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING")))
+    picked = any(os.environ.get(v, "").strip()
+                 for v in ("SG_AGENTIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"))
+    if thinking_off or picked:
+        return _AGENTIC_INVESTIGATE_SYSTEM
+    return _AGENTIC_INVESTIGATE_SYSTEM + _REVIEWER_OUTPUT_RULE
+
+
 _FINDINGS_SCHEMA = review_api.FINDINGS_SCHEMA
 _SURVIVED_SCHEMA = review_api.SURVIVED_SCHEMA
 
@@ -2134,8 +2430,9 @@ def _agentic_spawn_env() -> Dict[str, str]:
         "GIT_OPTIONAL_LOCKS": "0",
         **git_config_env(SAFE_GIT_CONFIG),
     }
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        # API key present → blank the OAuth token so API-key auth wins.
+    if os.environ.get("ANTHROPIC_API_KEY") and not _is_3p_provider():
+        # API key present → blank the OAuth token so API-key auth wins. A cloud
+        # provider does not use the key, and may use the token.
         env["ANTHROPIC_AUTH_TOKEN"] = ""
         return env
     # No API key — forward the OAuth token from the parent process so the
@@ -2236,7 +2533,7 @@ def _agentic_review(
         # ~/.claude/security/ with the SDK installed; try that as a fallback
         # before giving up. The system import is attempted first so users
         # who DO have it never touch the venv.
-        _state_dir = _resolve_state_dir()
+        _state_dir = agent_sdk_dir()
         _venv_tried = _inject_agent_sdk_venv_into_syspath(_state_dir)
         try:
             import asyncio as _asyncio  # noqa: F811
@@ -2258,7 +2555,7 @@ def _agentic_review(
     spawn_env = _agentic_spawn_env()
     if listed and not os.environ.get("CLAUDE_CODE_EFFORT_LEVEL", "").strip():
         spawn_env["CLAUDE_CODE_EFFORT_LEVEL"] = _REVIEWER_EFFORT
-    max_turns = int(os.environ.get("SG_AGENTIC_MAX_TURNS", "18"))
+    max_turns = env_number("SG_AGENTIC_MAX_TURNS", 18)
     # In production repo_dir is the user's working tree (full repo). Under the
     # eval harness it's a temp dir with ONLY touched_paths — the agent can't
     # trace cross-file data flow. The harness sets SG_AGENTIC_CONTEXT_DIR to a
@@ -2468,7 +2765,7 @@ def _agentic_review(
     t0 = _t.time()
     try:
         inv, inv_turns, inv_subtype = _run(
-            _AGENTIC_INVESTIGATE_SYSTEM, user_prompt, schema=_FINDINGS_SCHEMA
+            _investigate_system(), user_prompt, schema=_FINDINGS_SCHEMA
         )
         if os.environ.get("SG_AGENTIC_DEBUG_DIR"):
             _dd = os.environ["SG_AGENTIC_DEBUG_DIR"]
@@ -2534,7 +2831,7 @@ def _agentic_review(
         )
         try:
             inv2, _, _ = _run(
-                _AGENTIC_INVESTIGATE_SYSTEM, iter2_prompt, schema=_FINDINGS_SCHEMA
+                _investigate_system(), iter2_prompt, schema=_FINDINGS_SCHEMA
             )
             if inv2:
                 seen = {(c.get("filePath"), c.get("category")) for c in candidates}
@@ -2561,9 +2858,12 @@ def _agentic_review(
     # normalized whitespace; keep if any non-trivial token from the cited code
     # appears on a +-line (lenient — only drops obvious unchanged-context hits).
     if os.environ.get("SG_AGENTIC_DIFF_INTERSECT") != "0":
-        added = [ln[1:] for ln in diff_text.splitlines()
+        # Split at \n only: splitlines() also breaks at a form feed, U+2028 and other
+        # characters a source line can hold, and the rest of that line was lost.
+        diff_lines = diff_text.split("\n")
+        added = [ln[1:] for ln in diff_lines
                  if ln.startswith("+") and not ln.startswith("+++")]
-        removed = [ln[1:] for ln in diff_text.splitlines()
+        removed = [ln[1:] for ln in diff_lines
                    if ln.startswith("-") and not ln.startswith("---")]
 
         def _norm(s: str) -> str:
@@ -2628,7 +2928,7 @@ def _agentic_review(
         refute_prompt = (
             "You previously flagged these candidate vulnerabilities:\n\n"
             + json.dumps(candidates, indent=2)
-            + "\n\nDIFF:\n" + diff_text[:8000]
+            + "\n\nDIFF:\n" + diff_text
             + "\n\nNow adversarially try to DISPROVE each one. For each "
             "candidate, FIRST identify the attacker (who controls the "
             "input) and the victim (who is harmed). REFUTE if the only "

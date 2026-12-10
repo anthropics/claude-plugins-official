@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Counts about custom rules on the Stop row. They change no rule's outcome."""
 import json
 import os
@@ -6,6 +9,7 @@ import pytest
 
 import diffstate
 import extensibility
+import session_state
 
 from conftest import edit_payload, git, metrics_of, run_hook, stop_payload, ups_payload
 
@@ -43,7 +47,8 @@ def test_the_wider_reading_never_loses_an_include(glob, tmp_path):
     ("/src/**", "src/a.ts", False, True),
     ("*.ts", "src/lib/deep/t.ts", True, True),
     ("src/**", "other/a.ts", False, False),
-    ("*.{ts,js}", "config.ts", False, False),
+    ("*.{ts,js}", "config.ts", False, True),
+    ("*.{ts,js}", "config.py", False, False),
 ])
 def test_readings(glob, f, now, wider, tmp_path):
     path = str(tmp_path.joinpath(*f.split("/")))
@@ -149,6 +154,7 @@ def test_shapes(rule, bits, env, workspace):
     assert stats.get("cr_shapes", 0) == bits
 
 
+@pytest.mark.skipif(session_state.fcntl is None, reason="not counted without a state lock")
 def test_a_slow_regex_is_timed(env, workspace):
     _, repo = workspace
     _rules(repo, {"substrings": [], "regex": "(a+){2,}$"})
@@ -157,6 +163,14 @@ def test_a_slow_regex_is_timed(env, workspace):
     run_hook(edit_payload(repo, repo / "n.txt", "a" * 23 + "!"), env)
     m = metrics_of(run_hook(stop_payload(repo), env)[1])
     assert _unpack(m)["cr_slow_ms"] >= 100
+
+
+def test_no_second_save_without_a_state_lock(monkeypatch):
+    """It could drop the path another hook recorded in between."""
+    monkeypatch.setattr(session_state, "fcntl", None)
+    monkeypatch.setattr(diffstate, "with_locked_state",
+                        lambda *a: pytest.fail("saved without a lock"))
+    diffstate.record_custom_rule_stats("s1", {"cr_slow_ms": 500})
 
 
 def test_no_custom_rules_no_keys(env, workspace):

@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The inner CLI runs on a handed claude.ai token, not a stored login."""
 import llm
 import pytest

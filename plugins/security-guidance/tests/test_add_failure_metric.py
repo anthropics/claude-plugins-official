@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """`git add --intent-to-add` puts new files in the Stop review's diff. A user
 who cannot write the object store gets a retry with a private object directory;
 a failure that stays leaves the new files for a later review, unless the turn's

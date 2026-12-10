@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Review runs through the Agent SDK are not saved as Claude Code session
 transcripts unless SECURITY_GUIDANCE_PERSIST_SESSIONS is set."""
 import subprocess

@@ -1,39 +1,58 @@
 #!/usr/bin/env python3
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """SessionStart bootstrap: ensure claude_agent_sdk is importable for the
 agentic commit reviewer.
 
 If claude_agent_sdk already imports in the current python3, this is a no-op.
-Otherwise it creates a venv at ~/.claude/security/agent-sdk-venv and installs
-the SDK there. security_reminder_hook.py prepends that venv's site-packages to
-sys.path before attempting the SDK import, so the venv is used as a
-fallback only when the system install is missing.
+Otherwise it creates a venv, agent-sdk-venv, in the plugin's data folder (see
+_base.agent_sdk_dir) and installs the SDK there. llm.py prepends that venv's
+site-packages to sys.path before attempting the SDK import, so the venv is
+used as a fallback only when the system install is missing.
 
-The venv lives under ~/.claude/security/ (same dir the plugin already uses
-for per-session state) so it persists across plugin updates — rebuilding
-on every update is 30-60s of wasted work for a package that changes far
-less often than the plugin does.
+The data folder persists across plugin updates — rebuilding on every update
+is 30-60s of wasted work for a package that changes far less often than the
+plugin does. Claude Code removes it when the plugin is uninstalled.
 """
 from __future__ import annotations
 
 import importlib.util
 import json
 import os
+import platform
 import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-# Shared state-dir resolver: SECURITY_WARNINGS_STATE_DIR → CLAUDE_CONFIG_DIR/security
-# → ~/.claude/security. See _base.state_dir for resolution precedence. Re-aliased
-# here to match the existing local name (state_dir was already a local var in
-# main() and _maybe_emit_user_notice).
+# Everything this file keeps is about the SDK install, so its "state dir" is
+# _base.agent_sdk_dir: the plugin's data folder, or the state dir where there is
+# none. Re-aliased here to match the existing local name (state_dir was already
+# a local var in main() and _maybe_emit_user_notice).
 from _base import (
     interp_reparse_metric, launcher_direct_metric, launcher_probe_metrics, portable_output,
-    state_dir as _resolve_state_dir,
+    agent_sdk_dir as _resolve_state_dir, state_dir as _default_state_dir,
     write_hook_output,
 )
-from _base import llm_reviews_switched_off, make_state_dir
+from _base import (
+    agent_sdk_complete, agent_sdk_installed, agent_sdk_site_dirs, llm_reviews_switched_off, make_state_dir,
+)
+
+
+def _session_in_root() -> bool:
+    """Whether the files in the root folder may be the repository's. The hook
+    can run in a subfolder of it, after a `cd`."""
+    if os.path.lexists("/.git"):
+        return True
+    for folder in (os.environ.get("CLAUDE_PROJECT_DIR"), os.curdir):
+        try:
+            if folder and os.path.samefile(folder, "/"):
+                return True
+        except OSError:  # the folder is gone
+            pass
+    return False
 
 
 def _spawn_cwd() -> str:
@@ -42,10 +61,16 @@ def _spawn_cwd() -> str:
     `python -c` and `python -m` put the working directory first on the import
     path, and hooks run in the user's repository, so a repository file named
     `claude_agent_sdk.py`, `venv.py` or `pip.py` would be imported in place
-    of the real module. The state dir is the plugin's own (the venv is built
-    there, so the interpreter can reach it); the plugin folder is the
-    fallback when it can't be created.
+    of the real module. Programs that pip starts look there too, and in the
+    folders above: rustup picks the rustc for pip's `rustc --version` from a
+    rust-toolchain file. So the root folder, which has nothing above it. Not
+    when the session itself runs there, as in some containers: then its files
+    are the repository's. Nor on Windows, where users can write in the root of
+    a drive. In those cases it is the folder the venv is built in, or the
+    plugin folder when that can't be created.
     """
+    if os.name != "nt" and not _session_in_root():
+        return "/"
     d = _resolve_state_dir()
     try:
         return make_state_dir(d)
@@ -80,6 +105,8 @@ SKIP_COOLDOWN = 9    # a recent build was signal-killed (memory pressure) — no
                      # (rc<0, empty streams). See #2154 follow-up.
                      # Also, for a shorter time, after a pip install ran out
                      # of time (sdk_timeout_cooldown says which). See #6979.
+                     # Also, for a time that grows with each failure in a row
+                     # (sdk_failed_cooldown), after any other failed build.
 SKIP_REVIEWS_OFF = 10  # the environment turns off every review that would
                        # load the SDK (kill switch included), so nothing is
                        # installed. See #5331.
@@ -96,6 +123,17 @@ SIGNAL_KILL_COOLDOWN_SEC = 24 * 3600
 # signal-kill window because a slow or stalled connection is often temporary.
 # See #6979.
 PIP_TIMEOUT_COOLDOWN_SEC = 3600
+
+# How long to skip rebuilds after a build failed in any other way: a package
+# index that answers 403, no network, pip's own read timeout, a full disk.
+# Each attempt deletes and writes the whole venv again, at every SessionStart
+# and every 5 minutes from the tool hooks, for as long as the cause lasts.
+# Short after the first failure, so one hiccup costs little, then doubled for
+# each failure in a row: 10, 20, 40, 80 and 160 minutes, then 4 hours.
+BUILD_FAILED_COOLDOWN_SEC = 600
+BUILD_FAILED_COOLDOWN_MAX_SEC = 4 * 3600
+# Failures this long ago no longer count as "in a row".
+BUILD_FAILED_FORGET_SEC = 24 * 3600
 
 
 # Phase + err-kind integer encoding for sdk_bootstrap_phase / sdk_bootstrap_err.
@@ -254,6 +292,8 @@ def _is_signal_kill(returncode) -> bool:
 
 _SIGNAL_KILL_MARKER = "agent-sdk-venv.cooldown"
 _PIP_TIMEOUT_MARKER = "agent-sdk-venv.timeout"
+# Its text is the number of failures in a row, its mtime the last of them.
+_BUILD_FAILED_MARKER = "agent-sdk-venv.failed"
 
 
 def _marker_remaining(state_dir, name, window) -> float:
@@ -275,6 +315,71 @@ def _cooldown_remaining(state_dir) -> float:
 def _timeout_cooldown_remaining(state_dir) -> float:
     """Seconds left in the pip-timeout cooldown (0 if none/expired)."""
     return _marker_remaining(state_dir, _PIP_TIMEOUT_MARKER, PIP_TIMEOUT_COOLDOWN_SEC)
+
+
+def _build_failures(state_dir) -> tuple[int, float]:
+    """(failed builds in a row, seconds since the last one); (0, 0.0) when
+    there is none to count. A marker stamped in the future (clock set back
+    since) is not counted: it could hold the build off for any length of
+    time, and the next failure stamps it anew."""
+    marker = Path(state_dir) / _BUILD_FAILED_MARKER
+    try:
+        st = os.lstat(marker)
+    except OSError:
+        return 0, 0.0
+    if not stat.S_ISREG(st.st_mode):
+        return 0, 0.0
+    age = time.time() - st.st_mtime
+    # A few seconds of slack for a file system with coarse or skewed times.
+    if not -5 < age < BUILD_FAILED_FORGET_SEC:
+        return 0, 0.0
+    try:
+        with open(marker, "rb") as f:
+            count = int(f.read(16))
+    except (OSError, ValueError):
+        count = 1
+    return min(max(count, 1), 1000), max(age, 0.0)
+
+
+def _failed_cooldown_remaining(state_dir) -> float:
+    """Seconds left in the cooldown for failed builds (0 if none/expired)."""
+    count, age = _build_failures(state_dir)
+    if not count:
+        return 0.0
+    window = min(BUILD_FAILED_COOLDOWN_MAX_SEC,
+                 BUILD_FAILED_COOLDOWN_SEC * 2 ** min(count - 1, 10))
+    return max(0.0, window - age)
+
+
+def _record_build_result(state_dir, outcome, err_phase, err_kind) -> None:
+    """Count a build that failed; forget the failures once the SDK is there.
+    Best-effort. The two failures with a cooldown of their own (a signal
+    kill, pip out of time) are left to it."""
+    marker = Path(state_dir) / _BUILD_FAILED_MARKER
+    try:
+        if outcome in (BUILT, BUILT_TARGET, NOOP_VENV, NOOP_TARGET):
+            marker.unlink(missing_ok=True)
+        elif outcome == BUILD_FAILED:
+            if err_kind.startswith("signal_killed:") or (
+                    err_kind == "subprocess_timeout" and err_phase != "venv"):
+                return
+            count = _build_failures(state_dir)[0] + 1
+            make_state_dir(str(state_dir))
+            try:
+                st = os.lstat(marker)
+                keep = stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+            except FileNotFoundError:
+                keep = False
+            if not keep:
+                marker.unlink(missing_ok=True)
+            # Over the old text: on a full disk a new file would stay empty,
+            # and the wait would never grow.
+            with open(marker, "r+" if keep else "x") as f:
+                f.write(str(count))
+                f.truncate()
+            os.utime(marker)
+    except OSError:
+        pass
 
 
 def _write_cooldown(state_dir, name=_SIGNAL_KILL_MARKER) -> None:
@@ -447,39 +552,185 @@ def _pip_err_from_stderr(stderr_b):
 # healthy and it is never rebuilt. A real install has a __file__; the probe
 # exits with _PROBE_EMPTIED when there is none. See #6612.
 _PROBE_EMPTIED = 3
+_PROBE_TIMEOUT_SEC = 10
 _SDK_IMPORT_PROBE = (
     "import sys, claude_agent_sdk; "
     f"sys.exit(0 if getattr(claude_agent_sdk, '__file__', None) else {_PROBE_EMPTIED})"
 )
+# The same from a folder put on sys.path. Python does not read the .pth files
+# there, and on Windows the SDK needs what pywin32's would do; llm.py does the
+# same in _bootstrap_pywin32.
+_SITE_DIR_PROBE = """
+import os, sys
+d = sys.argv[1]
+sys.path.insert(0, d)
+if sys.platform == "win32":
+    sys.path[1:1] = [p for p in (os.path.join(d, "win32"), os.path.join(d, "win32", "lib"))
+                     if os.path.isdir(p)]
+    try:
+        import pywin32_bootstrap
+    except Exception:
+        pass
+""" + _SDK_IMPORT_PROBE
 
 # Set by main() when the venv's probe exited with _PROBE_EMPTIED.
 _venv_was_emptied = False
+# Set by main() when a probe was stopped before it could tell, and the
+# complete install it was looking at was kept.
+_probe_undecided = False
 # Set by main() when it skipped the build for the pip-timeout cooldown.
 _skipped_for_pip_timeout = False
+# Set by main() when it skipped the build for the failed-build cooldown.
+_skipped_for_build_failed = False
 
 
 def _target_dir(state_dir) -> Path:
     return Path(state_dir) / "agent-sdk-libs"
 
 
-def _target_sdk_importable(state_dir) -> bool:
-    """True iff the --target libs dir has an importable claude_agent_sdk,
-    probed with THIS interpreter (the one llm.py will import it from) and the
-    target dir prepended to sys.path. Cheap dir-check first to avoid a
-    subprocess on the common no-target path."""
-    target = _target_dir(state_dir)
-    if not (target / "claude_agent_sdk").is_dir():
-        return False
+def _probe_sdk(cmd, site_dir) -> int | None:
+    """Exit code of an import probe, or None when it could not be run. A probe
+    that ran out of time, or was killed, says nothing about the install: on a
+    busy machine the import alone can take longer. One whose files are all
+    there then counts as healthy (0). Rebuilding it starts by deleting it, and
+    a session that ends before the build does leaves nothing behind."""
+    global _probe_undecided
     try:
-        r = subprocess.run(
-            [sys.executable, "-c",
-             "import sys; sys.path.insert(0, sys.argv[1]); " + _SDK_IMPORT_PROBE,
-             str(target)],
-            capture_output=True, timeout=10, cwd=_spawn_cwd(),
-        )
-        return r.returncode == 0
+        code = subprocess.run(
+            cmd, capture_output=True, timeout=_PROBE_TIMEOUT_SEC, cwd=_spawn_cwd(),
+        ).returncode
+        undecided = code == -9
+    except subprocess.TimeoutExpired:
+        code, undecided = None, True
     except Exception:
+        return None
+    if undecided and agent_sdk_complete(site_dir):
+        _probe_undecided = True
+        return 0
+    return code
+
+
+def _importable_from(site_dir) -> bool:
+    """True iff THIS interpreter (the one llm.py will import it from) can
+    import claude_agent_sdk with `site_dir` first on sys.path. Cheap dir-check
+    first to avoid a subprocess where there is nothing."""
+    if not os.path.isdir(os.path.join(site_dir, "claude_agent_sdk")):
         return False
+    return _probe_sdk([sys.executable, "-c", _SITE_DIR_PROBE, str(site_dir)], site_dir) == 0
+
+
+def _target_sdk_importable(state_dir) -> bool:
+    """True iff the --target libs dir has an importable claude_agent_sdk."""
+    return _importable_from(_target_dir(state_dir))
+
+
+def _venv_sdk_importable(state_dir, venv_py) -> bool:
+    """True iff the venv's SDK can be used: its own python imports it, or the
+    interpreter running the hooks does, which is the one that loads it. The
+    second holds where the venv's python is gone or broken after an upgrade of
+    the Python it was made from."""
+    global _venv_was_emptied
+    dirs = [d for d in agent_sdk_site_dirs(str(state_dir))
+            if d != str(_target_dir(state_dir))]
+    if venv_py.exists():
+        code = _probe_sdk([str(venv_py), "-c", _SDK_IMPORT_PROBE], dirs[0] if dirs else "")
+        if code == 0:
+            return True
+        if code == _PROBE_EMPTIED:
+            _venv_was_emptied = True
+            return False
+    return any(_importable_from(d) for d in dirs)
+
+
+# ─── the build lock ─────────────────────────────────────────────────────────
+#
+# `agent-sdk-venv.building` says that a build is running. Claude Code stops an
+# unfinished SessionStart hook when a print run ends, and the file then stayed
+# and held off every build for five minutes: short runs, one after another,
+# never got the SDK installed. So the builder also holds a lock on the file,
+# and then writes the machine's name to it. A file with this machine's name
+# that nobody holds is a dead builder's. One without a name (an older version's
+# builder, a file system without locks) or with another machine's, whose lock
+# may not be seen here, is believed for BUILD_LOCK_STALE_SEC, as before.
+#
+# The python and pip that the builder starts inherit the lock, so one that
+# outlives it still keeps a second build away. Windows has no such thing:
+# there the lock is not looked at and only the age counts.
+BUILD_LOCK_STALE_SEC = 300
+_LOCK_IS_INHERITED = os.name != "nt"
+_build_lock_fd = None
+
+
+def _machine() -> bytes:
+    return (platform.node() or "?").encode("utf-8", "replace")[:200] + b"\n"
+
+
+def _build_fds() -> dict:
+    """Arguments for subprocess.run that hand the build lock on."""
+    return {} if _build_lock_fd is None else {"pass_fds": (_build_lock_fd,)}
+
+
+def _take_build_lock(sentinel) -> bool:
+    """Create the lock file. False when another process has it."""
+    global _build_lock_fd
+    try:
+        fd = os.open(sentinel, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    except FileExistsError:
+        return False
+    if _LOCK_IS_INHERITED:
+        try:
+            from diffstate import _flock_nb
+            if _flock_nb(fd, exclusive=True):
+                os.write(fd, _machine())
+                _build_lock_fd = fd
+                return True
+        except (OSError, ImportError):
+            pass
+    os.close(fd)
+    return True
+
+
+def _drop_build_lock(sentinel) -> None:
+    global _build_lock_fd
+    fd, _build_lock_fd = _build_lock_fd, None
+    sentinel.unlink(missing_ok=True)
+    if fd is not None:
+        os.close(fd)
+
+
+def _build_is_running(sentinel) -> bool:
+    """Whether another process is building. Removes the lock file of one that
+    is gone. Raises OSError when that fails."""
+    try:
+        st = os.lstat(sentinel)
+    except OSError:
+        return False  # none there, or a state dir that a build will fail on
+    if _LOCK_IS_INHERITED and stat.S_ISREG(st.st_mode) and st.st_size:
+        from diffstate import _flock_nb
+        try:
+            fd = os.open(sentinel, os.O_RDWR | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return False  # its builder has just finished
+        try:
+            if os.read(fd, 300) == _machine():
+                if not _flock_nb(fd, exclusive=True):
+                    return True
+                # Removed while locked, and only if it is still the same file:
+                # of two sessions that find a dead builder's, one gets to build.
+                try:
+                    same = os.fstat(fd).st_ino == os.lstat(sentinel).st_ino
+                except FileNotFoundError:
+                    same = False
+                if not same:
+                    return True
+                os.unlink(sentinel)
+                return False
+        finally:
+            os.close(fd)
+    if time.time() - st.st_mtime < BUILD_LOCK_STALE_SEC:
+        return True
+    Path(sentinel).unlink(missing_ok=True)
+    return False
 
 
 # pip keeps every wheel it downloads in a `pip-unpack-*` folder under the temp
@@ -530,6 +781,84 @@ def _sweep_pip_temp(state_dir) -> None:
             pass
 
 
+# Versions before 2.0.24 kept the install in the state dir, about 450 MB that
+# nothing uses once there is one in the data folder. An older version of the
+# plugin, or a Claude Code without data folders, may still use it, so it goes
+# only this long after the new one was made. Such a version makes it anew, and
+# it then stays while it is the younger of the two.
+OLD_INSTALL_KEEP_SEC = 14 * 24 * 3600
+# What an install is renamed to before it is deleted, so that none is ever
+# found half gone; a later start deletes what is left. Not longer than the
+# name before: the files in it are near the limit for a path on Windows.
+_OLD_INSTALLS = {"agent-sdk-venv": "old-sdk-venv", "agent-sdk-libs": "old-sdk-libs"}
+
+
+def _remove_old_install(outcome) -> int:
+    """Delete the SDK install that an older version left in the state dir, if
+    the one in the data folder works. Only the folders above, and no links: a
+    command Claude runs may be able to write in the state dir. Returns 1 when
+    something was deleted, 2 when that did not succeed, else 0."""
+    if outcome not in (NOOP_VENV, NOOP_TARGET) or _probe_undecided:
+        return 0
+    old, new = Path(_default_state_dir()), Path(_resolve_state_dir())
+    used = new / "agent-sdk-venv" if outcome == NOOP_VENV else _target_dir(new)
+    tried = []
+    try:
+        # With links, the two can be one and the same.
+        if not _is_own_real_dir(old) or not _is_own_real_dir(used) or os.path.samefile(old, new):
+            return 0
+        for name in _OLD_INSTALLS.values():
+            if _is_there(old / name):
+                tried.append(old / name)
+                _delete_folder(old / name)
+        made = os.lstat(used).st_mtime
+
+        def due():
+            return [name for name in _OLD_INSTALLS
+                    if _is_there(old / name) and os.lstat(old / name).st_mtime < made]
+        if time.time() - made > OLD_INSTALL_KEEP_SEC and due() and _new_install_serves_all(new):
+            # An older version may have begun to build there meanwhile. While
+            # this has its lock, none does.
+            lock = old / "agent-sdk-venv.building"
+            if not _build_is_running(lock) and _take_build_lock(lock):
+                try:
+                    for name in due():
+                        tried += [old / name, old / _OLD_INSTALLS[name]]
+                        # Fails on Windows while a program in it runs.
+                        os.rename(*tried[-2:])
+                finally:
+                    _drop_build_lock(lock)
+                for folder in tried:
+                    if folder.name in _OLD_INSTALLS.values():
+                        _delete_folder(folder)
+    except Exception:  # never worth the hook's output
+        pass
+    return 0 if not tried else 2 if any(map(os.path.lexists, tried)) else 1
+
+
+def _new_install_serves_all(new) -> bool:
+    """Whether no review falls back to the old install any more: the hooks can
+    import the new one (the venv's own python may be all that can), llm.py
+    takes it for finished, and other copies of the plugin, which have data
+    folders of their own next to this one, are as far."""
+    return (agent_sdk_installed(str(new))
+            and all(agent_sdk_installed(str(d)) for d in new.parent.glob("security-guidance-*"))
+            and any(_importable_from(d) for d in agent_sdk_site_dirs(str(new)))
+            and not _probe_undecided)
+
+
+def _is_there(path) -> bool:
+    try:
+        return _is_own_real_dir(path)
+    except OSError:
+        return False
+
+
+def _delete_folder(path) -> None:
+    import shutil
+    shutil.rmtree(path, ignore_errors=True)
+
+
 def _run_pip_install(cmd, state_dir):
     """Run a `pip install` command under the timeout, with its temp files in
     a folder of ours. Raises what subprocess.run(check=True) raises. Falls
@@ -549,10 +878,13 @@ def _run_pip_install(cmd, state_dir):
         env = {**os.environ, "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp}
     except OSError:
         pass
+    if os.name != "nt" and _session_in_root():
+        # Every folder is below the repository's then (see _spawn_cwd).
+        env = {**(env or os.environ), "RUSTUP_TOOLCHAIN": "none"}
     try:
         return subprocess.run(
             cmd, capture_output=True, timeout=_PIP_TIMEOUT_SEC, check=True,
-            cwd=_spawn_cwd(), env=env,
+            cwd=_spawn_cwd(), env=env, **_build_fds(),
         )
     finally:
         if tmp is not None:
@@ -651,14 +983,31 @@ def _install_context_metrics(outcome, state_dir) -> dict:
     sdk_venv_emptied: the venv's SDK package directory had lost its files
     and this run went on to rebuild it, whatever the outcome. See #6612.
 
+    sdk_probe_undecided: the import check of a complete install ran out of
+    time or was killed, and the install was kept.
+
     sdk_timeout_cooldown: this run skipped the build (SKIP_COOLDOWN) because
     a pip install ran out of time, not because one was signal-killed. See
-    #6979."""
+    #6979.
+
+    sdk_failed_cooldown: this run skipped the build because the last one
+    failed some other way.
+
+    sdk_failures: how many builds in a row have failed that way, this run's
+    included."""
     out = {}
+    if _probe_undecided:
+        out["sdk_probe_undecided"] = 1
     if _venv_was_emptied:
         out["sdk_venv_emptied"] = 1
     if _skipped_for_pip_timeout:
         out["sdk_timeout_cooldown"] = 1
+    if _skipped_for_build_failed:
+        out["sdk_failed_cooldown"] = 1
+    if outcome in (BUILD_FAILED, SKIP_COOLDOWN):
+        failures = _build_failures(state_dir)[0]
+        if failures:
+            out["sdk_failures"] = failures
     if outcome not in (NOOP_VENV, BUILT, BUILT_TARGET, NOOP_TARGET):
         return out
     try:
@@ -699,14 +1048,25 @@ def _plugin_version_int() -> int:
 
 
 def main() -> tuple[int, str, str]:
+    """Run the bootstrap and keep count of the builds that fail. Returns what
+    _bootstrap() returns."""
+    result = _bootstrap()
+    _record_build_result(_resolve_state_dir(), *result)
+    return result
+
+
+def _bootstrap() -> tuple[int, str, str]:
     """Run the bootstrap. Returns (outcome, err_phase, err_kind).
 
     err_phase / err_kind are non-empty only on BUILD_FAILED — they let
     telemetry split bootstrap failures by root cause.
     """
     global _venv_was_emptied, _skipped_for_pip_timeout
+    global _skipped_for_build_failed, _probe_undecided
     _venv_was_emptied = False
+    _probe_undecided = False
     _skipped_for_pip_timeout = False
+    _skipped_for_build_failed = False
     # Before any early return: nothing else ever clears the state dir.
     # Narrow an existing state dir first; a new one is made only if needed.
     if os.path.isdir(_resolve_state_dir()):
@@ -715,6 +1075,9 @@ def main() -> tuple[int, str, str]:
         except OSError:
             pass
     _sweep_pip_temp(_resolve_state_dir())
+    if _default_state_dir() != _resolve_state_dir():
+        # What a killed install left there before the data folder was used.
+        _sweep_pip_temp(_default_state_dir())
     # The SDK only serves the LLM reviews. With those switched off, or the
     # whole plugin (SECURITY_GUIDANCE_DISABLE=1), a venv of a few hundred MB
     # would be built for code that never runs, and the notice below would
@@ -760,28 +1123,17 @@ def main() -> tuple[int, str, str]:
     # be building. The sentinel lives NEXT TO the venv, not inside it —
     # `python -m venv --clear` wipes the target dir's contents, so an
     # in-venv sentinel would be deleted the instant we create the venv.
-    # Stale sentinels (>5min) from a SIGKILL'd build are ignored.
+    # The sentinel of a build that was killed is ignored.
     sentinel = state_dir / "agent-sdk-venv.building"
-    if sentinel.exists():
-        try:
-            if time.time() - sentinel.stat().st_mtime < 300:
-                return SKIP_SENTINEL, "", ""
-            sentinel.unlink(missing_ok=True)
-        except OSError:
+    try:
+        if _build_is_running(sentinel):
             return SKIP_SENTINEL, "", ""
+    except OSError:
+        return SKIP_SENTINEL, "", ""
 
-    # If a venv already exists and its python can import the SDK, done.
-    if venv_py.exists():
-        try:
-            r = subprocess.run(
-                [str(venv_py), "-c", _SDK_IMPORT_PROBE],
-                capture_output=True, timeout=10, cwd=_spawn_cwd(),
-            )
-            if r.returncode == 0:
-                return NOOP_VENV, "", ""
-            _venv_was_emptied = r.returncode == _PROBE_EMPTIED
-        except Exception:
-            pass  # broken venv; rebuild below
+    # If a venv already exists and its SDK can be imported, done.
+    if _venv_sdk_importable(state_dir, venv_py):
+        return NOOP_VENV, "", ""
 
     # If a prior run installed the SDK via the --target fallback (ensurepip
     # path), reuse it. Only reached when there's no working venv, so healthy
@@ -800,6 +1152,10 @@ def main() -> tuple[int, str, str]:
     if _timeout_cooldown_remaining(state_dir) > 0:
         _skipped_for_pip_timeout = True
         return SKIP_COOLDOWN, "", ""
+    # And after a build that failed any other way.
+    if _failed_cooldown_remaining(state_dir) > 0:
+        _skipped_for_build_failed = True
+        return SKIP_COOLDOWN, "", ""
 
     err_phase = ""
     err_kind = ""
@@ -808,15 +1164,17 @@ def main() -> tuple[int, str, str]:
         make_state_dir(str(state_dir))
         # O_EXCL makes the sentinel an atomic lock — if two SessionStarts
         # race past the exists() check above, only one creates it.
-        try:
-            os.close(os.open(sentinel, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-        except FileExistsError:
+        if not _take_build_lock(sentinel):
             return SKIP_SENTINEL, "", ""
         we_own_sentinel = True
         err_phase = "venv"
         subprocess.run(
             [sys.executable, "-m", "venv", "--clear", str(venv)],
             capture_output=True, timeout=60, check=True, cwd=_spawn_cwd(),
+            # venv starts a pip in the new folder, and that asks for rustc's
+            # version too. With no toolchain of this name rustup starts none.
+            env={**os.environ, "RUSTUP_TOOLCHAIN": "none"},
+            **_build_fds(),
         )
         # Some machines route pip through a private registry; we
         # don't pass --index-url here so we inherit that default. Outside
@@ -933,13 +1291,14 @@ def main() -> tuple[int, str, str]:
         # isn't blocked by it); _build_via_target does the target install.
         if err_kind == "venv_ensurepip_fail":
             if we_own_sentinel:
-                sentinel.unlink(missing_ok=True)
+                _drop_build_lock(sentinel)
                 we_own_sentinel = False
             return _build_via_target(state_dir)
         return BUILD_FAILED, err_phase, err_kind
     except subprocess.TimeoutExpired:
         # Only the download is known to repeat; a slow `python -m venv` is
         # more likely a busy machine, and the next attempt may be quicker.
+        # It gets the shorter wait for failed builds instead.
         if err_phase == "pip":
             _write_cooldown(state_dir, _PIP_TIMEOUT_MARKER)
         return BUILD_FAILED, err_phase, "subprocess_timeout"
@@ -959,7 +1318,7 @@ def main() -> tuple[int, str, str]:
         # a third concurrent SessionStart `venv --clear` over the in-flight
         # build.
         if we_own_sentinel:
-            sentinel.unlink(missing_ok=True)
+            _drop_build_lock(sentinel)
 
 
 def _maybe_emit_user_notice(outcome: int, pv: int) -> str | None:
@@ -1098,6 +1457,9 @@ if __name__ == "__main__":
     # err=99, losing the version). Cheap — no subprocess, just sys.version_info.
     metrics["sdk_hook_py"] = sys.version_info[0] * 100 + sys.version_info[1]
     metrics.update(_install_context_metrics(outcome, _resolve_state_dir()))
+    removed = _remove_old_install(outcome)
+    if removed:
+        metrics["sdk_old_removed"] = removed
     pv = _plugin_version_int()
     if pv:
         metrics["pv"] = pv

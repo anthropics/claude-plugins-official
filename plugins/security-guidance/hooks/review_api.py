@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Public review API for the security-guidance agentic commit reviewer.
 
 This module is the importable surface for callers that want to run the
@@ -15,17 +18,17 @@ side effects.
 from __future__ import annotations
 
 import json
-import os
 from typing import Any
 
 import extensibility
+from _base import env_number
 
 # ---------------------------------------------------------------------------
 # Diff capping
 # ---------------------------------------------------------------------------
 
-DIFF_PER_FILE_BYTES = int(os.environ.get("DIFF_PER_FILE_BYTES", "80000"))
-DIFF_TOTAL_BYTES = int(os.environ.get("DIFF_TOTAL_BYTES", "400000"))
+DIFF_PER_FILE_BYTES = env_number("DIFF_PER_FILE_BYTES", 80000, log=False)
+DIFF_TOTAL_BYTES = env_number("DIFF_TOTAL_BYTES", 400000, log=False)
 
 
 def cap_diff_for_prompt(
@@ -208,10 +211,14 @@ SURVIVED_SCHEMA = {
 
 
 def build_refute_prompt(candidates: list[dict[str, Any]], diff_text: str) -> str:
+    """`diff_text` is the diff the first look was given. One that is far over
+    the limit the first look has is cut, with a marker."""
+    if len(diff_text) > 2 * DIFF_TOTAL_BYTES:
+        diff_text = diff_text[:DIFF_TOTAL_BYTES] + "\n[... diff truncated ...]"
     return (
         "You previously flagged these candidate vulnerabilities:\n\n"
         + json.dumps(candidates, indent=2)
-        + "\n\nDIFF:\n" + diff_text[:8000]
+        + "\n\nDIFF:\n" + diff_text
         + "\n\nNow adversarially try to DISPROVE each one. For each "
         "candidate, FIRST identify the attacker (who controls the "
         "input) and the victim (who is harmed). REFUTE if the only "
@@ -303,14 +310,17 @@ def tag_diff_anchor(
 
     Mutates ``candidates`` in place; returns it for chaining.
     """
+    # Split at \n only: splitlines() also breaks at a form feed, U+2028 and other
+    # characters a source line can hold, and the rest of that line was lost.
+    diff_lines = diff_text.split("\n")
     added = [
         ln[1:]
-        for ln in diff_text.splitlines()
+        for ln in diff_lines
         if ln.startswith("+") and not ln.startswith("+++")
     ]
     removed = [
         ln[1:]
-        for ln in diff_text.splitlines()
+        for ln in diff_lines
         if ln.startswith("-") and not ln.startswith("---")
     ]
 

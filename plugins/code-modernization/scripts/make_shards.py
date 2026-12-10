@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Split a system's source into shards for per-module rule extraction.
 
-    python3 make_shards.py <system> [module-pattern] [--workspace DIR] [--all]
+    python3 make_shards.py <system> [module-pattern] [--workspace DIR] [--all] [--unmapped]
 
 The source directory is legacy/<system> (a copy, or a symlink to where the code lives). With analysis/<system>/topology.json, one shard per map
 module (small modules of a domain merged); without it, one shard per directory of source
-files. The list is written to analysis/<system>/extract-rules.modules.json as
-[{"name", "domain", "files": [relative to the source dir], "loc"}], the form the
-extract-rules workflow takes. Standard library only.
+files. --unmapped adds shards for the source files the map has no module for. The list is written to analysis/<system>/extract-rules.modules.json as
+[{"name", "domain", "files": [relative to the source dir], "loc", "lines"?}], the form the
+extract-rules workflow takes. A long file is cut into several shards, each with "lines": [first, last]. Standard library only.
 """
+import codecs
+import collections
 import fnmatch
 import json
+import math
 import os
+import re
 import sys
 
 SOURCE_EXT = {
@@ -23,7 +27,15 @@ SOURCE_EXT = {
     '.go', '.rs', '.py', '.rb', '.php', '.pl', '.pm', '.js', '.jsx', '.ts', '.tsx', '.swift', '.lua', '.tcl', '.erl', '.ex', '.exs', '.clj',
     '.hs', '.ml', '.r', '.sh', '.bat', '.ps1',
     # web and data
-    '.asp', '.aspx', '.ascx', '.cshtml', '.jsp', '.jspx', '.sql', '.pks', '.pkb', '.plsql', '.tf',
+    '.asp', '.aspx', '.ascx', '.cshtml', '.jsp', '.jspx', '.tf',
+    # database code: procedures, packages, triggers, views, embedded SQL
+    '.sql', '.pks', '.pkb', '.plsql', '.pls', '.pck', '.pkg', '.spc', '.bdy', '.tps', '.tpb', '.prc', '.fnc', '.trg', '.vw', '.sp', '.udf',
+    '.ddl', '.tsql', '.psql', '.pgsql', '.db2', '.pc', '.pco', '.sqc', '.sqb',
+}
+# Documents, media, build output and project files: not worth reporting as left out.
+NOT_CODE_EXT = {
+    '.sln', '.csproj', '.resx', '.md', '.rst', '.pdf', '.doc', '.docx', '.log', '.lock', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.bmp',
+    '.woff', '.woff2', '.ttf', '.eot', '.css', '.zip', '.gz', '.tar', '.jar', '.class', '.dll', '.exe', '.o', '.so', '.pyc',
 }
 SKIP_DIRS = {
     '.git', '.svn', '.hg', 'node_modules', 'vendor', 'third_party', 'thirdparty', 'dist', 'build', 'target', 'bin', 'obj', 'out',
@@ -31,10 +43,19 @@ SKIP_DIRS = {
 }
 TEST_DIRS = {'test', 'tests', '__tests__', 'spec', 'specs'}
 MAX_FILES = 25
-MAX_LOC = 5000
+MAX_LOC = 1000        # one extractor writes all of a shard's rules in one answer and leaves detail out of a long one
+SPLIT_LOC = 1500      # a file longer than this is cut into line ranges of about MAX_LOC lines
+CUT_WINDOW = 100      # how far a cut may move to land between two blocks of code
 SMALL = 300
-TINY_ESTATE = 30
+TINY_ESTATE = 30      # files; a tiny estate also fits in one shard (MAX_LOC lines)
 MAX_BYTES = 5_000_000
+# Estimated agents per 1,000 lines for each depth: code that is mostly plumbing, and very dense business logic. Taken from
+# simulated runs (T-SQL procedures, C utilities) and, for the low end of standard, from a 30,000-line estate.
+AGENTS_PER_KLOC = {'Standard': (15, 55), 'Thorough': (20, 190)}
+SMALL_SHARD = {'Standard': 40, 'Thorough': 125}                     # a short dense file needs more per line: 10 + lines / 5, up to this
+LENS_AGENTS = {'Standard': (15, 100), 'Thorough': (20, 250)}        # a tiny estate, about 1,000 lines
+LENS_MIN_TOP = {'Standard': 100, 'Thorough': 150}
+TOKENS_PER_AGENT = 16_000
 
 
 def too_broad(path):
@@ -50,7 +71,8 @@ def source_dir(workspace, system):
     return os.path.join(workspace, 'legacy', system)
 
 
-def count_lines(path):
+def read_source(path):
+    """The file's bytes, with UTF-16 converted to UTF-8, or None when it is unreadable, binary or too large."""
     try:
         if os.path.getsize(path) > MAX_BYTES:
             return None
@@ -58,7 +80,14 @@ def count_lines(path):
             data = handle.read()
     except OSError:
         return None
-    if b'\x00' in data[:4096]:
+    if data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):      # text, though every other byte is zero
+        data = data.decode('utf-16', errors='replace').encode('utf-8')
+    return None if b'\x00' in data[:4096] else data
+
+
+def count_lines(path):
+    data = read_source(path)
+    if data is None:
         return None
     return data.count(b'\n') + (1 if data and not data.endswith(b'\n') else 0)
 
@@ -111,6 +140,7 @@ def shared_locations(modules, source):
 
 
 def from_topology(topology, source, system, pattern):
+    """Shards, the number of modules in them, map files outside the source directory, and every file the map makes a module."""
     modules, names, escaped = [], set(), []
 
     def walk(node, domain):
@@ -131,16 +161,19 @@ def from_topology(topology, source, system, pattern):
             walk(child, domain)
 
     walk(topology['root'], '')
-    total = len(modules)
+    mapped = {os.path.normpath(f).replace(os.sep, '/') for m in modules for f in m['files']}
     unusable = shared_locations(modules, source)
     if unusable:
         raise ValueError('%d map module(s) share a location or name a directory instead of a file (first: %s)' % (len(unusable), unusable[0][0]))
     if pattern:
         match = matcher(pattern)
         modules = [m for m in modules if match(m['name']) or any(match(f) for f in m['files'])]
-    # merge small modules of the same domain; never split one
+    # merge small modules of the same domain
     shards, pool, counter = [], {}, {}
     for module in modules:
+        real = count_lines(os.path.join(source, module['files'][0]))
+        if real and module['loc'] and module['loc'] < SMALL <= real:
+            module['loc'] = real  # the map's size is out of date
         if module['loc'] and module['loc'] < SMALL:
             current = pool.get(module['domain'])
             if current is None or current['loc'] >= SMALL or len(current['files']) >= MAX_FILES:
@@ -154,11 +187,23 @@ def from_topology(topology, source, system, pattern):
             current['loc'] += module['loc']
         else:
             shards.append(module)
-    return shards, len(modules), escaped, total
+    return shards, len(modules), escaped, mapped
 
 
-def from_tree(source, pattern, include_all):
-    by_dir, skipped = {}, {'vendored or generated': 0, 'tests': 0, 'unreadable or binary': 0, 'symbolic links': 0}
+def extension_label(name):
+    """A file's extension for a note. File names are untrusted, so anything unusual is reported without its text."""
+    ext = os.path.splitext(name)[1].lower()
+    return ext if re.fullmatch(r'\.[a-z0-9_]{1,10}', ext) else ('with an unusual extension' if ext else 'with no extension')
+
+
+def most_common(counter):
+    return ', '.join(f'{n} {label}' for label, n in counter.most_common(20)) + (f', and {len(counter) - 20} more types' if len(counter) > 20 else '')
+
+
+def scan_tree(source, include_all):
+    """Source files by directory as (path, lines), counts of what was left out, files that could not be read, and files of unknown type."""
+    by_dir, skipped = {}, {'vendored or generated': 0, 'tests': 0, 'symbolic links': 0}
+    unread, unknown = [], []
     for root, dirs, files in os.walk(source):
         kept = []
         for d in sorted(dirs):
@@ -170,19 +215,25 @@ def from_tree(source, pattern, include_all):
                 kept.append(d)
         dirs[:] = kept
         for name in sorted(files):
-            if os.path.splitext(name)[1].lower() not in SOURCE_EXT or name.endswith('.min.js'):
-                continue
+            ext = os.path.splitext(name)[1].lower()
             path = os.path.join(root, name)
+            rel = os.path.relpath(path, source).replace(os.sep, '/')
+            if ext not in SOURCE_EXT or name.endswith('.min.js'):
+                if ext not in SOURCE_EXT and ext not in NOT_CODE_EXT and not name.startswith('.'):
+                    unknown.append(rel)
+                continue
             if os.path.islink(path):
                 skipped['symbolic links'] += 1  # a link can point outside the source directory
                 continue
             lines = count_lines(path)
             if lines is None:
-                skipped['unreadable or binary'] += 1
+                unread.append(rel)
                 continue
-            rel = os.path.relpath(path, source).replace(os.sep, '/')
             by_dir.setdefault(os.path.dirname(rel), []).append((rel, lines))
-    whole = sum(len(fs) for fs in by_dir.values())
+    return by_dir, skipped, unread, unknown
+
+
+def from_tree(by_dir, pattern):
     if pattern:
         match = matcher(pattern)
         by_dir = {d: [f for f in fs if match(f[0])] for d, fs in by_dir.items()}
@@ -202,7 +253,57 @@ def from_tree(source, pattern, include_all):
             if rel is not None:
                 chunk.append((rel, lines))
                 chunk_loc += lines
-    return shards, total, skipped, whole
+    return shards, total
+
+
+def line_ranges(lines):
+    """Cut a long file into [first, last] ranges of about equal length.
+
+    Each cut moves up to CUT_WINDOW lines to start on the least indented line after a blank one."""
+    parts = -(-len(lines) // MAX_LOC)
+    starts = [0]
+    for part in range(1, parts):
+        aim = part * len(lines) // parts
+        near = [i for i in range(aim - CUT_WINDOW, aim + CUT_WINDOW + 1) if lines[i].strip()] or [aim]
+        starts.append(min(near, key=lambda i: (bool(lines[i - 1].strip()), len(lines[i]) - len(lines[i].lstrip()), abs(i - aim))))
+    return [[first + 1, last] for first, last in zip(starts, starts[1:] + [len(lines)])]
+
+
+def split_long_files(shards, source):
+    out = []
+    for shard in shards:
+        data = read_source(os.path.join(source, shard['files'][0])) if len(shard['files']) == 1 else None
+        lines = data.split(b'\n') if data else []
+        if lines and not lines[-1]:
+            lines.pop()
+        if len(lines) <= SPLIT_LOC:
+            out.append(shard)
+            continue
+        for first, last in line_ranges(lines):
+            out.append({**shard, 'name': f"{shard['name']}:{first}-{last}", 'loc': last - first + 1, 'lines': [first, last]})
+    return out
+
+
+def estimate(sizes, tiny):
+    """One line with the agents and tokens each depth is expected to need, from the number of lines in each shard."""
+    def rounded(n):
+        return math.ceil(n / 10) * 10
+
+    parts = []
+    for depth in AGENTS_PER_KLOC:
+        if tiny:
+            low, top = LENS_AGENTS[depth][0], max(LENS_MIN_TOP[depth], LENS_AGENTS[depth][1] * sum(sizes) / 1000)
+        else:
+            low = AGENTS_PER_KLOC[depth][0] * sum(sizes) / 1000
+            top = sum(max(AGENTS_PER_KLOC[depth][1] * n / 1000, min(SMALL_SHARD[depth], 10 + n / 5)) for n in sizes)
+        low, top = max(rounded(low), 20), max(rounded(top), 30)
+        parts.append(f'{depth} {low} to {top} agents (about {low * TOKENS_PER_AGENT / 1e6:.1f}M to {top * TOKENS_PER_AGENT / 1e6:.1f}M tokens)')
+    return 'estimate: ' + '; '.join(parts) + ', from mostly plumbing to very dense business logic'
+
+
+def quoted(names):
+    """Up to five file names for a note, quoted and shortened."""
+    return ', '.join(json.dumps(name[-80:]) + extra for name, extra in names[:5])
 
 
 def main(argv):
@@ -213,7 +314,7 @@ def main(argv):
         workspace = argv[argv.index('--workspace') + 1]
         args = [a for a in args if a != workspace]
     if not args:
-        print('usage: make_shards.py <system> [module-pattern] [--workspace DIR] [--all]', file=sys.stderr)
+        print('usage: make_shards.py <system> [module-pattern] [--workspace DIR] [--all] [--unmapped]', file=sys.stderr)
         return 2
     system, pattern = args[0], (args[1] if len(args) > 1 else '')
     source = source_dir(workspace, system)
@@ -228,40 +329,77 @@ def main(argv):
     out = os.path.join(workspace, 'analysis', system, 'extract-rules.modules.json')
     topo_path = os.path.join(workspace, 'analysis', system, 'topology.json')
     notes = []
+    by_dir, skipped, unread, unknown = scan_tree(source, '--all' in flags)
+    tree = [entry for entries in by_dir.values() for entry in entries]
+    mapped, unmapped_note = None, None
     if os.path.isfile(topo_path):
         try:
             with open(topo_path, encoding='utf-8') as handle:
                 topology = json.load(handle)
-            shards, modules, escaped, whole = from_topology(topology, source, system, pattern)
+            shards, modules, escaped, mapped = from_topology(topology, source, system, pattern)
             origin = f'{modules} map modules'
             if escaped:
                 notes.append(f'{len(escaped)} map file(s) resolve outside the source directory and were left out (first: {escaped[0]})')
             missing = [f for s in shards for f in s['files'] if not os.path.exists(os.path.join(source, f))]
             if missing:
                 notes.append(f'{len(missing)} file(s) named by the map do not exist under the source directory (first: {missing[0]})')
+            match = matcher(pattern) if pattern else None
+            unmapped = sorted(((rel, n) for rel, n in tree if rel not in mapped and (not match or match(rel))), key=lambda e: (-e[1], e[0]))
+            if unmapped and '--unmapped' in flags:
+                left = {d: [e for e in entries if e[0] not in mapped] for d, entries in by_dir.items()}
+                shards += from_tree(left, pattern)[0]
+                origin += f' and {len(unmapped)} unmapped file(s)'
+            elif unmapped:
+                kinds = collections.Counter(extension_label(rel) for rel, _ in unmapped)
+                unmapped_note = (f'{len(unmapped)} source file(s) ({sum(n for _, n in unmapped)} lines: {most_common(kinds)}) are not modules in the map, '
+                                 'so no rules will be mined from them. Re-run with --unmapped to include them. '
+                                 f'Largest: {quoted([(rel, f" ({n} lines)") for rel, n in unmapped])}')
         except (ValueError, KeyError, OSError) as error:
             print(f'note: the map cannot be sharded by module ({error}); reading the directory tree instead.')
-            shards, files, skipped, whole = from_tree(source, pattern, '--all' in flags)
+            shards, files = from_tree(by_dir, pattern)
+            mapped = None
             origin = f'{files} source files (tree)'
     else:
-        shards, files, skipped, whole = from_tree(source, pattern, '--all' in flags)
+        shards, files = from_tree(by_dir, pattern)
         origin = f'{files} source files (no topology.json: read from the directory tree)'
+    if mapped is None:
+        mapped = set()
         left_out = ', '.join(f'{n} {k}' for k, n in skipped.items() if n)
         if left_out:
             notes.append(f'left out: {left_out}')
+    match = matcher(pattern) if pattern else None
+    unread_left = [rel for rel in unread if rel not in mapped and (not match or match(rel))]
+    if unread_left:
+        notes.append(f'{len(unread_left)} source file(s) were left out because they are binary, unreadable or over 5 MB: {quoted([(rel, "") for rel in unread_left])}')
+    unknown = [rel for rel in unknown if rel not in mapped and (not match or match(rel))]
+    if unknown:
+        notes.append(f'{len(unknown)} file(s) were left out because their extension is not a known source type '
+                     f'({most_common(collections.Counter(extension_label(rel) for rel in unknown))}). Add any that hold logic to the shard list by hand.')
     if not shards:
+        for note in notes + ([unmapped_note] if unmapped_note else []):
+            print(f'note: {note}', file=sys.stderr)
         print('0 shards: the pattern matched nothing, or no source files were found. Nothing was written.', file=sys.stderr)
         return 1
+    shards = split_long_files(shards, source)
+    cut = collections.Counter(s['files'][0] for s in shards if 'lines' in s)
+    if cut:
+        notes.append(f'{len(cut)} long file(s) were cut into {sum(cut.values())} shards. Remove any that hold only data or generated code '
+                     f'from the shard list. Largest: {quoted([(rel, f" ({n} shards)") for rel, n in cut.most_common()])}')
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = out + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as handle:
         json.dump(shards, handle, indent=1)
     os.replace(tmp, out)
-    file_count = sum(len(s['files']) for s in shards)
+    file_count = len({f for s in shards for f in s['files']})
     loc = sum(s['loc'] or 0 for s in shards)
-    print(f'{len(shards)} shards from {origin}, {file_count} files, {loc} lines -> {os.path.relpath(out, workspace)}')
-    if whole < TINY_ESTATE:
-        print(f'tiny estate: the system has fewer than {TINY_ESTATE} source files, so sharding adds little (run the workflow in lens mode).')
+    print(f'{len(shards)} shards from {origin}, {file_count} files in all, {loc} lines -> {os.path.relpath(out, workspace)}')
+    tiny = max(len(mapped), len(tree)) < TINY_ESTATE and max(loc, sum(n for _, n in tree)) <= MAX_LOC and not unread
+    if unmapped_note and not tiny:      # lens mode reads every file
+        notes.append(unmapped_note)
+    # The map's sizes can be missing or out of date, so the files are counted.
+    print(estimate([s['loc'] if 'lines' in s else sum(count_lines(os.path.join(source, f)) or 0 for f in s['files']) or s['loc'] or 0 for s in shards], tiny))
+    if tiny:
+        print(f'tiny estate: the system has fewer than {TINY_ESTATE} source files and at most {MAX_LOC} lines, so sharding adds little (run the workflow in lens mode).')
     for note in notes:
         print(f'note: {note}')
     return 0

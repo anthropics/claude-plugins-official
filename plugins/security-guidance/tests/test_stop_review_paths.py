@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """The Stop review still runs when the changed paths of a turn do not fit in
 one git command."""
 import errno

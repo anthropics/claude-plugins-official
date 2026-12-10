@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Shared low-level helpers for the security-guidance hook modules.
 
@@ -52,15 +55,16 @@ def state_dir():
 
 def make_state_dir(d=None):
     """Create the state dir (or `d`) with access for its user alone, and
-    narrow the default one to that if it is already there, so a umask such as
-    002 does not leave the reviewer's venv, logs and session state open to the
-    rest of a shared group. A folder named by SECURITY_WARNINGS_STATE_DIR
-    that already exists is the user's to set. Raises OSError like os.makedirs."""
+    narrow the default one, and the plugin's data folder, to that if it is
+    already there, so a umask such as 002 does not leave the reviewer's venv,
+    logs and session state open to the rest of a shared group. A folder named
+    by SECURITY_WARNINGS_STATE_DIR that already exists is the user's to set.
+    Raises OSError like os.makedirs."""
     if d is None:
         d = state_dir()
     os.makedirs(d, mode=0o700, exist_ok=True)
     if (os.name != "nt" and not os.environ.get("SECURITY_WARNINGS_STATE_DIR", "").strip()
-            and os.path.abspath(d) == state_dir()):
+            and os.path.abspath(d) in (state_dir(), agent_sdk_dir())):
         try:
             st = os.lstat(d)
             if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and st.st_mode & 0o077:
@@ -68,6 +72,19 @@ def make_state_dir(d=None):
         except OSError:
             pass
     return d
+
+
+def agent_sdk_dir():
+    """Where the agent SDK is installed: the plugin's data folder, which
+    Claude Code keeps for it under its plugins folder. The state dir where
+    Claude Code gives no data folder (before 2.1.78), or where
+    SECURITY_WARNINGS_STATE_DIR names one. Where there is a data folder, an
+    install in the state dir is used only by reviews that cannot run without
+    the SDK, and only until there is one here (llm._call_claude_via_sdk)."""
+    data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
+    if not os.environ.get("SECURITY_WARNINGS_STATE_DIR") and os.path.isabs(data):
+        return os.path.abspath(data)
+    return state_dir()
 
 
 def llm_reviews_switched_off():
@@ -100,15 +117,19 @@ def agent_sdk_site_dirs(state_dir):
     )
 
 
-def agent_sdk_installed(state_dir):
-    """True iff one of those directories holds a finished install of the SDK:
-    its package and the metadata pip writes once the package is unpacked. A
-    file check only, no import."""
-    return any(
-        os.path.isfile(os.path.join(d, "claude_agent_sdk", "__init__.py"))
-        and glob.glob(os.path.join(d, "claude_agent_sdk-*.dist-info"))
-        for d in agent_sdk_site_dirs(state_dir)
+def agent_sdk_complete(site_dir):
+    """True iff `site_dir` holds a finished install of the SDK: its package
+    and the metadata pip writes once the package is unpacked. A file check
+    only, no import."""
+    return bool(
+        os.path.isfile(os.path.join(site_dir, "claude_agent_sdk", "__init__.py"))
+        and glob.glob(os.path.join(glob.escape(str(site_dir)), "claude_agent_sdk-*.dist-info"))
     )
+
+
+def agent_sdk_installed(state_dir):
+    """True iff one of the directories above holds a finished install."""
+    return any(agent_sdk_complete(d) for d in agent_sdk_site_dirs(state_dir))
 
 
 # Debug log file. Lives under the plugin state dir (default ~/.claude/security/)
@@ -144,12 +165,38 @@ def debug_log(message):
         except OSError:
             pass
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        if not os.environ.get("SECURITY_GUIDANCE_DEBUG_LOG"):
+            # In the state dir a link is not the log: what it leads to is not
+            # the plugin's to write. A log the user named may be one.
+            if os.path.islink(DEBUG_LOG_FILE):
+                return
+            flags |= getattr(os, "O_NOFOLLOW", 0)
         # 0600 on creation; existing files keep their mode.
-        fd = os.open(DEBUG_LOG_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(DEBUG_LOG_FILE, flags, 0o600)
         with os.fdopen(fd, "a") as f:
             f.write(f"[{timestamp}] {message}\n")
     except Exception:
         pass
+
+
+def env_number(name, default, kind=int, log=True):
+    """The environment variable `name` as a number, or `default` when it is
+    unset, empty or not a number `kind` takes.
+
+    Most callers read their setting while the hook's modules load, where an
+    exception would end every hook of the session: the pattern warnings and
+    the kill switch too, not only what the setting is for."""
+    raw = os.environ.get(name, "")
+    if not raw:
+        return default
+    try:
+        return kind(raw)
+    except ValueError:
+        if log:
+            what = "whole number" if kind is int else "number"
+            debug_log(f"Ignoring {name}={raw[:40]!r}: not a {what}")
+        return default
 
 
 # Provenance tag prepended to injected/emitted text so a reader (especially a
@@ -430,13 +477,14 @@ def launcher_probe_metrics():
 
 
 def launcher_direct_metric():
-    """`launcher_direct` when sg-python.sh ran this hook with the interpreter
-    behind a packaged Windows alias instead of the alias: 1 from the path it
-    remembered (one process for the hook), 2 when it had just worked that
-    path out. Read once, like the probe timings.
+    """`launcher_direct` when sg-python.sh started the interpreter by its own
+    path on Windows, instead of the name on PATH: 1 the remembered path behind
+    a packaged alias (one start for the hook), 2 the same, just worked out, 3
+    the remembered path of a regular interpreter (one start), 4 the same, just
+    worked out. Read once, like the probe timings.
     """
     how = os.environ.pop("SG_LAUNCHER_DIRECT", "")
-    return {"launcher_direct": int(how)} if how in ("1", "2") else {}
+    return {"launcher_direct": int(how)} if how in ("1", "2", "3", "4") else {}
 
 
 # Reparse tags that redirect every open below them: symbolic links and

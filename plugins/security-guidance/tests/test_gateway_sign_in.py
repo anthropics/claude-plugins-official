@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Reviews in a session signed in to a Claude apps gateway with /login, where
 Claude Code gives hooks no credential."""
 import asyncio

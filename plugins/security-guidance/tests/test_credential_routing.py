@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Which credential a review sends to the default API host. Made-up values."""
 import os
 import subprocess
@@ -58,6 +61,41 @@ def test_other_bearer_without_a_base_url_on_another_host(before, after):
 
 @pytest.mark.parametrize("env", [{T: BEARER}, {K: KEY, T: BEARER}, {K: OAT, T: BEARER}])
 def test_other_bearer_in_claude_code_is_left_alone(env):
+    assert _route(env) == (False, env)
+
+
+G = "CLAUDE_CODE_USE_GATEWAY"
+
+
+@pytest.mark.parametrize("portable", [False, True])
+@pytest.mark.parametrize("switch", ["1", "true", " YES ", "on"])
+@pytest.mark.parametrize("key, token", [(KEY, BEARER), (OAT, BEARER), (KEY, OAT)])
+@pytest.mark.parametrize("base", [GATEWAY, "https://api.anthropic.com", "https://["])
+def test_key_next_to_the_gateway_switch_is_dropped(switch, key, token, base, portable):
+    """Claude Code sends only the token then."""
+    env = {G: switch, K: key, T: token, B: base}
+    assert _route(env, portable) == (False, {G: switch, T: token, B: base})
+
+
+@pytest.mark.parametrize("env", [
+    {G: "0", K: KEY, T: BEARER, B: GATEWAY},
+    {G: "", K: KEY, T: BEARER, B: GATEWAY},
+    {K: KEY, T: BEARER, B: GATEWAY},
+    # Claude Code takes the switch as off without both of the others.
+    {G: "1", K: KEY, B: GATEWAY},
+    {G: "1", K: KEY, T: "", B: GATEWAY},
+    {G: "1", K: KEY, T: "  ", B: GATEWAY},
+    {G: "1", K: KEY, T: BEARER},
+    {G: "1", K: KEY, T: BEARER, B: ""},
+    {G: "1", T: BEARER, B: GATEWAY},
+])
+def test_key_stays_when_the_gateway_switch_has_no_effect(env):
+    assert _route(env) == (False, env)
+
+
+def test_gateway_switch_on_a_cloud_provider_is_left_alone(monkeypatch):
+    monkeypatch.setattr(llm, "_HAS_3P_PROVIDER_AT_LOAD", True)
+    env = {G: "1", K: KEY, T: BEARER, B: GATEWAY}
     assert _route(env) == (False, env)
 
 

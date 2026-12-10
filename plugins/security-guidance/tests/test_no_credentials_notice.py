@@ -1,3 +1,6 @@
+# Copyright 2026 Anthropic, PBC
+# SPDX-License-Identifier: Apache-2.0
+
 """Without credentials the LLM reviews are skipped; the user is told."""
 import json
 import os
@@ -19,6 +22,7 @@ _AMBIENT = (
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DO_NOT_TRACK",
     "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
     "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
     "SECURITY_GUIDANCE_DISABLE", "ENABLE_SECURITY_REMINDER",
     "ENABLE_CODE_SECURITY_REVIEW", "ENABLE_STOP_REVIEW", "ENABLE_COMMIT_REVIEW",
     "ENABLE_PATTERN_RULES",
@@ -57,7 +61,7 @@ def test_edit_without_credentials_tells_the_user_once(workspace, hook_env):
     notice = _notice(repo, env)
     assert "is not running" in notice
     assert "No Anthropic credentials were passed" in notice
-    assert "only the pattern warnings on edits are active" in notice
+    assert "only the pattern warnings on edits and the search of commits for live keys are active" in notice
     assert "ENABLE_CODE_SECURITY_REVIEW=0" in notice
     assert _notice(repo, env) is None
     assert _notice(repo, env, session_id="s2") is None
@@ -97,6 +101,14 @@ def test_notice_does_not_promise_pattern_warnings_that_are_off(workspace, hook_e
     _, repo = workspace
     notice = _notice(repo, _env(hook_env, ENABLE_PATTERN_RULES="0"))
     assert "is not running" in notice and "pattern warnings" not in notice
+    assert "only the search of commits for live keys is active" in notice
+
+
+@pytest.mark.parametrize("off", ["ENABLE_KEY_SCAN", "ENABLE_COMMIT_REVIEW"])
+def test_notice_does_not_promise_a_key_search_that_is_off(workspace, hook_env, off):
+    _, repo = workspace
+    notice = _notice(repo, _env(hook_env, **{off: "0"}))
+    assert "only the pattern warnings on edits are active" in notice and "live keys" not in notice
 
 
 def test_notice_rides_along_with_a_pattern_warning(workspace, hook_env):
