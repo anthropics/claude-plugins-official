@@ -599,7 +599,7 @@ def key_in_code(text):
 
 _SHORT = r"(?i:md5|sha-?(?:1|224|256))"
 # The rest of a call's arguments, with the calls among them.
-_ARGS = r"(?:[^;()]|\([^;()]{0,200}\))"
+_ARGS = r"(?:[^;()]|\((?:[^;()]|\([^;()]{0,100}\)){0,200}\))"
 _JOSE = r"[\x22\x27](?:RS|ES|PS)256[\x22\x27]"
 _SIGNED_SHORT = "|".join((
     # Only where a token is made: a check has to accept what the issuer uses.
@@ -607,7 +607,7 @@ _SIGNED_SHORT = "|".join((
     r"\bNewWithClaims\(\s*(?:\w+\.)?SigningMethod(?:RS|ES|PS)256\b", r"\bHeader::new\(\s*Algorithm::(?:RS|ES|PS)256\b",
     rf"\bcreateSign\(\s*[\x22\x27](?i:rsa-)?{_SHORT}[\x22\x27]", rf"\bcrypto\.sign\(\s*[\x22\x27](?i:rsa-)?{_SHORT}[\x22\x27]",
     rf"\.sign\(\s*\{{(?![^}}]{{0,120}}\bHMAC\b)[^}}]{{0,80}}?\bhash:\s*(?:\{{\s*name:\s*)?[\x22\x27]{_SHORT}[\x22\x27]",
-    rf"\.sign\({_ARGS}{{0,160}}?(?:[\w.]+\({_ARGS}{{0,80}}?)?\bhashes\.SHA(?:1|224|256)\(", rf"\brsa\.Sign(?:PKCS1v15|PSS)\({_ARGS}{{0,120}}?\bcrypto\.SHA(?:1|224|256)\b",
+    r"\.sign\((?:(?!\.verify\(|\bhashes\.Hash\(|\n\s*\w+ = )[^;]){0,200}?\bhashes\.SHA(?:1|224|256)\(", rf"\brsa\.Sign(?:PKCS1v15|PSS)\({_ARGS}{{0,120}}?\bcrypto\.SHA(?:1|224|256)\b",
 ))
 _PBKDF2_SHORT = "|".join((
     rf"\bPBKDF2HMAC\({_ARGS}{{0,80}}?\bhashes\.SHA(?:1|224|256)\(", rf"\bpbkdf2_hmac\(\s*(?:hash_name=)?[\x22\x27]{_SHORT}[\x22\x27]",
@@ -640,7 +640,7 @@ _SHORT_AES = "|".join((
 def short_cipher_key(text):
     # Code that only reads what is stored has to use what it was stored with.
     if re.search(r"(?i)decrypt|decipher", text) and not re.search(
-            r"(?i)(?<![a-z])(?:encrypt(?!ed)\w*|seal\w*|createcipheriv|generate_?key\w*)\(", text):
+            r"(?i)encrypt(?!ed|ion)|seal(?!ed)|createcipher|generate_?key", text):
         return False
     if re.search(_SHORT_AES, text):
         return True
@@ -652,21 +652,28 @@ def short_cipher_key(text):
 # A key that a large quantum computer could break
 # ---------------------------------------------------------------------------
 
-_CURVE = r"[\x22\x27](?:P-256|p256|prime256v1|secp256[kr]1|K-256|[Xx]25519|[Ee]d25519|[Xx]448|[Ee]d448|Curve25519)[\x22\x27]"
+_CURVE = r"[\x22\x27](?:P-(?:192|224|256)|p256|prime192v1|secp224r1|prime256v1|secp256[kr]1|K-256|[Xx]25519|[Ee]d25519|[Xx]448|[Ee]d448|Curve25519)[\x22\x27]"
 _QUANTUM_WEAK = "|".join((
-    rf"\bgenerateKey(?:Pair)?(?:Sync)?\(\s*(?:\{{\s*name:\s*)?{_CURVE}", rf"\bgenerateKey(?:Pair)?(?:Sync)?\([^;]{{0,80}}?\bnamedCurve:\s*{_CURVE}",
+    rf"\bgenerateKey(?:Pair)?(?:Sync)?\(\s*(?:\{{\s*name:\s*)?{_CURVE}", rf"\bgenerateKey(?:Pair)?(?:Sync)?\({_ARGS}{{0,80}}?\bnamedCurve:\s*{_CURVE}",
     rf"\bcreateECDH\(\s*{_CURVE}", r"\bnacl\.(?:sign|box)\.keyPair\(",
-    r"\b(?:X25519|Ed25519|X448|Ed448)PrivateKey\.generate\(", r"\bec\.generate_private_key\(\s*ec\.SECP(?:192|224|256)\w1\(",
+    r"\b(?:X25519|Ed25519|X448|Ed448)PrivateKey\.generate\(", r"\bec\.generate_private_key\(\s*(?:curve=)?ec\.SECP(?:192|224|256)\w1\(",
     r"\bSigningKey\.generate\(\s*(?:\)|curve=(?:\w+\.)?(?:NIST(?:192|224|256)p|SECP256k1|Ed25519)\b)", rf"\bECC\.generate\(\s*curve={_CURVE}",
     r"\bed25519\.GenerateKey\(", r"\becdh\.(?:X25519|P256)\(\)\.GenerateKey\(", r"\becdsa\.GenerateKey\(\s*elliptic\.P(?:224|256)\(",
-    r"\b(?:x25519_dalek|ed25519_dalek|p256|k256)::[^;\n]{0,80}\b(?:SigningKey|SecretKey|EphemeralSecret|ReusableSecret|StaticSecret)\b",
 ))
+_RUST_CURVES = r"\b(?:x25519_dalek|ed25519_dalek|p256|k256)::"
+_RUST_KEY = r"\b(?:SigningKey|SecretKey|EphemeralSecret|ReusableSecret|StaticSecret)::(?:generate|random|try_from_rng)\w*\("
 
 
 @_prepared
 def quantum_weak_key(text):
-    # Beside ML-KEM it is half of a hybrid, which is there on purpose.
-    return not re.search(r"(?i)ml_?-?kem", text) and bool(re.search(_QUANTUM_WEAK, text))
+    code = re.sub(r"(?://|#).*", "", text)
+    made = [m.group() for m in re.finditer(_QUANTUM_WEAK, code)]
+    if re.search(_RUST_CURVES, code):
+        made += re.findall(_RUST_KEY, code)
+    if re.search(r"(?i)ml_?-?kem", code):
+        # A key exchange beside ML-KEM is half of a hybrid, which is there on purpose.
+        made = [m for m in made if not re.search(r"(?i)x25519|curve25519|x448|ecdh|ephemeral|static|reusable|box", m)]
+    return bool(made)
 
 
 # What is stored already, or what another system picked, cannot be changed on this side alone.
@@ -802,10 +809,10 @@ CRYPTO_PATTERNS = [
         "ruleName": "small_post_quantum_key",
         "path_filter": _CODE,
         "check": _has(
-            r"\bmlkem\.(?:GenerateKey|New(?:De|En)capsulationKey)768\(|\b(?:mlkem|kyber)(?:512|768)\.\w|\bmldsa(?:44|65)\.\w|\bslhdsa\.\w|"
-            r"\bMLKEM(?:512|768)PrivateKey\b|\bMLDSA(?:44|65)PrivateKey\b|\bml_kem_?(?:512|768)(?:\.|::)|\bml_dsa_?(?:44|65)(?:\.|::)|\bslh_dsa\w*\.(?:keygen|sign)\(|"
-            r"\bMlKem(?:512|768)\b|\bMlDsa(?:44|65)\b|"
-            r"[\x22\x27](?:(?i:ml-kem-(?:512|768)|ml-dsa-(?:44|65)|slh-dsa-[\w-]+)|Kyber\d+|Dilithium\d|SPHINCS\+[\w-]+)[\x22\x27]"),
+            r"\bmlkem\.(?:GenerateKey|NewDecapsulationKey)768\(|\b(?:mlkem|kyber)(?:512|768)\.GenerateKey|\bmldsa(?:44|65)\.(?:GenerateKey|NewKeyFromSeed|Sign)|\bslhdsa\.(?:GenerateKey|Sign)|"
+            r"\bMLKEM(?:512|768)PrivateKey\.generate\(|\bMLDSA(?:44|65)PrivateKey\.generate\(|\bml_kem_?(?:512|768)(?:\.keygen\(|::KG\b)|\bml_dsa_?(?:44|65)(?:\.|::)(?:try_)?(?:keygen|sign)|\bslh_dsa\w*\.(?:keygen|sign)\(|"
+            r"\bMlKem(?:512|768)::(?:generate|from_seed)|\bMlDsa(?:44|65)::(?:key_gen|from_seed)|"
+            r"\b(?:generateKeyPair(?:Sync)?|KeyEncapsulation|Signature)\(\s*[\x22\x27](?:(?i:ml-kem-(?:512|768)|ml-dsa-(?:44|65)|slh-dsa-[\w-]+)|Kyber\d+|Dilithium\d|SPHINCS\+[\w-]+)[\x22\x27]"),
         "reminder": "⚠️ Security Warning: NSA's CNSA list has only ML-KEM-1024 and ML-DSA-87 for general use, so prefer those. Keep ML-KEM-768 where it is part of a TLS hybrid such as X25519MLKEM768." + _ASK_FIRST,
     },
 ]
