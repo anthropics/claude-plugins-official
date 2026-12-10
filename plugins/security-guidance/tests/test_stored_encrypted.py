@@ -254,3 +254,25 @@ def test_renamed_during_the_turn(tmp_path, hook_env, stub_api, how, new):
     sent = "".join(stub_api.bodies)
     assert m["encrypted_skipped"] == 1 and m["files_reviewed"] == 2
     assert "os.system" in sent and "eval(x)" in sent and "PLAINTEXT_4" not in sent
+
+
+def test_unqueryable_filenames_stay_unknown(tmp_path):
+    repo = make_repo(tmp_path / "repo", {"app.py": "x = 1\n", "plain.yaml": "ok: 1\n"})
+    left_out, unknown = gitutil.plaintext_of_encrypted(
+        str(repo), ["app.py", "a\nb.py", "plain.yaml"], {"plain.yaml": "old\n.yaml"})
+    assert left_out == set()
+    assert unknown == {"a\nb.py", "plain.yaml"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="CR in filenames is not valid on Windows")
+def test_trailing_cr_filename_is_not_confused_with_stripped_name(tmp_path):
+    repo = make_repo(tmp_path / "repo", {"settings.yaml": "plain: 1\n"})
+    cr_name = "settings.yaml\r"
+    (repo / cr_name).write_bytes(STARTS["git-crypt"])
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "add cr")
+    (repo / cr_name).write_text(PLAIN)
+    assert cr_name not in gitutil.stored_encrypted(str(repo), ["settings.yaml", cr_name])
+    left_out, unknown = gitutil.plaintext_of_encrypted(str(repo), ["settings.yaml", cr_name])
+    assert left_out == set()
+    assert unknown == {cr_name}

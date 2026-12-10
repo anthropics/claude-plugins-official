@@ -3460,6 +3460,12 @@ _ENCRYPTED_STARTS = (
 STORED_ENCRYPTED_TIMEOUT_S = 10
 
 
+def _can_batch_path(path):
+    """Whether `path` can be sent verbatim to `git cat-file --batch`.
+    Newlines split input records and `strbuf_getline` strips a trailing CR."""
+    return "\n" not in path and not path.endswith("\r")
+
+
 def stored_encrypted(repo_root, paths, where="HEAD:"):
     """What HEAD holds under each of `paths` (relative to the repository's
     root): {path: True where it is encrypted, False where it is not, None where
@@ -3468,7 +3474,7 @@ def stored_encrypted(repo_root, paths, where="HEAD:"):
 
     Only the start of each file is kept."""
     # One name per line is all `cat-file --batch` takes in older versions.
-    paths = [p for p in paths if "\n" not in p]
+    paths = [p for p in paths if _can_batch_path(p)]
     found = {}
     if not paths:
         return found
@@ -3553,9 +3559,9 @@ def plaintext_of_encrypted(repo_root, paths, renamed=None):
     name: one with its name, whatever the extension, or one in its folder with
     its extension. It is left out too, and so is one that git shows as renamed
     from it (`renamed`, see renamed_in_diff)."""
-    paths = [p for p in paths if "\n" not in p]
-    renamed = {p: renamed[p] for p in paths if renamed and "\n" not in renamed.get(p, "\n")}
-    asked = list(dict.fromkeys([*paths, *renamed.values()]))
+    paths = list(paths)
+    renamed = {p: renamed[p] for p in paths if renamed and p in renamed}
+    asked = [p for p in dict.fromkeys([*paths, *renamed.values()]) if _can_batch_path(p)]
     stored = stored_encrypted(repo_root, asked)
     unanswered = [p for p in asked if p not in stored]
     if unanswered:  # out of time, or git failed: once more for the rest
