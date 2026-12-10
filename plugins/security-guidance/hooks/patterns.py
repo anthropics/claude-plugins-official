@@ -9,6 +9,7 @@ side-effect-free so it can be imported in isolation.
 """
 from enum import IntEnum
 
+from crypto_languages import LANGUAGE_CRYPTO_PATTERNS
 from crypto_patterns import CRYPTO_PATTERNS
 
 
@@ -346,6 +347,7 @@ Additionally, validate user inputs:
         "reminder": _UNSAFE_DESERIALIZATION_REMINDER,
     },
     *CRYPTO_PATTERNS,
+    *LANGUAGE_CRYPTO_PATTERNS,
 ]
 
 
