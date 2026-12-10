@@ -320,17 +320,10 @@ MORE_GOOD = [
 ]
 
 
-# Too short or old an algorithm, which says nothing about how it is used.
-STRENGTH = {"short_key", "tls_1_2_allowed", "short_cipher_key", "short_signing_hash"}
-
-
-def mistakes(path, content):
-    return [rule for rule in fired(path, content) if rule not in STRENGTH]
-
-
 @pytest.mark.parametrize("rule,path,content", BAD + MORE_BAD)
 def test_mistake_warns(rule, path, content):
-    assert mistakes(path, content) == [rule]
+    # Fernet is AES-128, so the key written into it is short as well.
+    assert fired(path, content) == [rule] + ["short_cipher_key"] * ("Fernet(" in content)
 
 
 @pytest.mark.parametrize("path,content", GOOD + MORE_GOOD)
@@ -353,7 +346,11 @@ WEAK = [
     ("short_cipher_key", "a.ts", "subtle.generateKey({ name: 'AES-GCM', length: 128 }, true, ['encrypt'])"),
     ("short_cipher_key", "a.py", "AESGCM.generate_key(bit_length=128)"),
     ("short_cipher_key", "a.py", "box = Fernet(load_key())"),
-    ("short_cipher_key", "a.go", "CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}"),
+    ("short_cipher_key", "a.py", "Fernet(key).encrypt(a)\nFernet(key).decrypt(b)"),
+    ("short_cipher_key", "a.ts", "const ALG = 'AES-128-GCM';\ncreateCipheriv(ALG, key, iv);"),
+    ("weak_key_size", "a.ts", "crypto.createDiffieHellman(1024)"),
+    ("old_tls_version", "a.go", "cfg.MinVersion = tls.VersionTLS10"),
+    ("old_tls_version", "a.ts", "tls.DEFAULT_MIN_VERSION = 'TLSv1'"),
     ("short_cipher_key", "a.rs", "Aes128Gcm::new(&key)"),
     ("short_signing_hash", "a.ts", "jwt.sign(body, key, { algorithm: 'ES256' })"),
     ("weak_key_size", "a.go", "rsa.GenerateKey(rand.Reader, 1024)"),
@@ -398,6 +395,13 @@ STRONG = [
     ("a.py", "public_key.verify(sig, data, ec.ECDSA(hashes.SHA256()))"),
     ("a.ts", "subtle.encrypt({ name: 'AES-CTR', length: 128, counter }, key, data)"),
     ("a.py", "text = Fernet(key).decrypt(token)"),
+    ("a.py", "# the encrypted blob\ntext = Fernet(key).decrypt(encrypted_token)"),
+    ("a.rs", "Aes128Gcm::new(&key).decrypt(nonce, encrypted.as_ref())"),
+    ("a.go", "CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}"),
+    ("a.ts", "subtle.sign({ name: 'HMAC', hash: 'SHA-256' }, key, data)"),
+    ("a.ts", "subtle.sign({ hash: 'SHA-256', name: 'HMAC' }, key, data)"),
+    ("a.py", "jwt.encode(p, k, algorithm='RS512')\njwt.decode(t, pub, algorithms=['RS256'])"),
+    ("a.go", "key := pbkdf2.Key(pw, salt, 600000, 32, sha512.New)\nmac := hmac.New(sha256.New, key)"),
     ("a.rs", "Aes128Gcm::new(&key).decrypt(nonce, ct)"),
     ("a.go", "aead, _ := chacha20poly1305.NewX(key)\naead.Seal(nonce, nonce, data, nil)"),
 ]
