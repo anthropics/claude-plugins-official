@@ -97,6 +97,17 @@ def test_rows_before_stay_readable_while_it_is_cut_back(record, at_the_cut):
     assert len(record.read_bytes().splitlines()) == 500
 
 
+def test_another_file_of_the_name_is_left_as_it_is(record, tmp_path):
+    record.write_bytes(f"{_sha(1)}\t1\t1\t0\n".encode() * 3)
+    other = tmp_path / "other"
+    other.write_bytes(b"x" * 500)
+    with diffstate._open_record(str(record)) as f:
+        diffstate._cut_reviewed_shas(str(other), f)
+        assert other.read_bytes() == b"x" * 500
+        diffstate._cut_reviewed_shas(str(record), f)
+    assert len(record.read_bytes().splitlines()) == 1
+
+
 def test_a_row_added_without_the_lock_meanwhile_is_kept(record, at_the_cut):
     def another():
         with open(record, "ab") as f:
