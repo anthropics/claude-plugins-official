@@ -265,7 +265,7 @@ Additionally, validate user inputs:
     {
         "ruleName": "aes_ecb_mode",
         "regex": r"\bAES\.MODE_ECB\b|\bmodes\.ECB\s*\(|[\x22\x27]aes-\d+-ecb[\x22\x27]",
-        "reminder": "⚠️ Security Warning: Use AES-GCM or AES-CBC with HMAC. ECB mode leaks plaintext structure (identical blocks encrypt to identical ciphertext).",
+        "reminder": "⚠️ Security Warning: Use AES-256-GCM. ECB mode leaks plaintext structure (identical blocks encrypt to identical ciphertext).",
     },
     {
         "ruleName": "tls_verification_disabled",
@@ -395,6 +395,12 @@ class RuleId(IntEnum):
     KEY_IN_CODE = 35
     WEAK_KEY_SIZE = 36
     OLD_TLS_VERSION = 37
+    TLS_1_2_ALLOWED = 38
+    SHORT_CIPHER_KEY = 39
+    SHORT_SIGNING_HASH = 40
+    SHORT_KEY = 41
+    QUANTUM_WEAK_KEY = 42
+    SMALL_POST_QUANTUM_KEY = 43
 
 
 _RULE_NAME_TO_ID = {
@@ -435,6 +441,12 @@ _RULE_NAME_TO_ID = {
     "key_in_code": RuleId.KEY_IN_CODE,
     "weak_key_size": RuleId.WEAK_KEY_SIZE,
     "old_tls_version": RuleId.OLD_TLS_VERSION,
+    "tls_1_2_allowed": RuleId.TLS_1_2_ALLOWED,
+    "short_cipher_key": RuleId.SHORT_CIPHER_KEY,
+    "short_signing_hash": RuleId.SHORT_SIGNING_HASH,
+    "short_key": RuleId.SHORT_KEY,
+    "quantum_weak_key": RuleId.QUANTUM_WEAK_KEY,
+    "small_post_quantum_key": RuleId.SMALL_POST_QUANTUM_KEY,
 }
 
 # Fail loudly at import time if a pattern is added without a RuleId.

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """
-Checks for common cryptography mistakes in Go, JavaScript/TypeScript, Python and Rust.
+Checks for common cryptography mistakes and weak choices in Go, JavaScript/TypeScript, Python and Rust.
 
 Most of these are only a mistake when one value reaches one call: a buffer of
 zeros is fine until it is a nonce. A value is followed through at most one
@@ -593,8 +593,111 @@ def key_in_code(text):
     return False
 
 
+# ---------------------------------------------------------------------------
+# A signature or a password hash on a hash under 384 bits
+# ---------------------------------------------------------------------------
+
+_SHORT = r"(?i:md5|sha-?(?:1|224|256))"
+# The rest of a call's arguments, with the calls among them.
+_ARGS = r"(?:[^;()]|\((?:[^;()]|\([^;()]{0,100}\)){0,200}\))"
+_JOSE = r"[\x22\x27](?:RS|ES|PS)256[\x22\x27]"
+_SIGNED_SHORT = "|".join((
+    # Only where a token is made: a check has to accept what the issuer uses.
+    rf"\bjwt\.(?:sign|encode)\({_ARGS}{{0,200}}?{_JOSE}", rf"\bsetProtectedHeader\([^;)]{{0,100}}?{_JOSE}",
+    r"\bNewWithClaims\(\s*(?:\w+\.)?SigningMethod(?:RS|ES|PS)256\b", r"\bHeader::new\(\s*Algorithm::(?:RS|ES|PS)256\b",
+    rf"\bcreateSign\(\s*[\x22\x27](?i:rsa-)?{_SHORT}[\x22\x27]", rf"\bcrypto\.sign\(\s*[\x22\x27](?i:rsa-)?{_SHORT}[\x22\x27]",
+    rf"\.sign\(\s*\{{(?![^}}]{{0,120}}\bHMAC\b)[^}}]{{0,80}}?\bhash:\s*(?:\{{\s*name:\s*)?[\x22\x27]{_SHORT}[\x22\x27]",
+    r"\.sign\((?:(?!\.verify\(|\bhashes\.Hash\(|\n\s*\w+ = )[^;]){0,200}?\bhashes\.SHA(?:1|224|256)\(", rf"\brsa\.Sign(?:PKCS1v15|PSS)\({_ARGS}{{0,120}}?\bcrypto\.SHA(?:1|224|256)\b",
+))
+_PBKDF2_SHORT = "|".join((
+    rf"\bPBKDF2HMAC\({_ARGS}{{0,80}}?\bhashes\.SHA(?:1|224|256)\(", rf"\bpbkdf2_hmac\(\s*(?:hash_name=)?[\x22\x27]{_SHORT}[\x22\x27]",
+    rf"\bpbkdf2(?:Sync)?\([^;{{}}]{{1,200}}?[\x22\x27]{_SHORT}[\x22\x27]", rf"\bname:\s*[\x22\x27]PBKDF2[\x22\x27][^}}]{{0,200}}?\bhash:\s*[\x22\x27]{_SHORT}[\x22\x27]",
+    rf"\bpbkdf2\.Key\({_ARGS}{{0,200}}?\bsha(?:1|256)\.New\b", r"\bpbkdf2_hmac(?:_array)?::<(?:\w+::)*Sha(?:1|224|256)\b",
+))
+
+
+@_prepared
+def short_signing_hash(text):
+    # weak_password_hash already speaks of a password hash that is also too fast.
+    return bool(re.search(_SIGNED_SHORT, text)) or any(
+        not re.match(_FAST_KDF, text[m.start():]) for m in re.finditer(_PBKDF2_SHORT, text))
+
+
+# ---------------------------------------------------------------------------
+# AES with a key under 256 bits
+# ---------------------------------------------------------------------------
+
+_SHORT_AES = "|".join((
+    r"\bcreateCipheriv\(\s*[\x22\x27](?i:aes-?(?:128|192))", r"\bgenerateKey(?:Sync)?\(\s*[\x22\x27]aes[\x22\x27],\s*\{\s*length:\s*(?:128|192)\b",
+    # The length given with AES-CTR may be that of its counter.
+    r"\bname:\s*[\x22\x27]AES-(?!CTR)\w+[\x22\x27],\s*length:\s*(?:128|192)\b", r"\blength:\s*(?:128|192),\s*name:\s*[\x22\x27]AES-(?!CTR)\w+[\x22\x27]",
+    r"\bAES(?:GCM|CCM)\.generate_key\((?:bit_length=)?(?:128|192)\b", r"\bFernet\(",
+    r"\bAes(?:128|192)\w*(?:::<[^>\n]{1,40}>)?::new", r"[\x22\x27]A(?:128|192)(?:GCM|KW|GCMKW|CBC-HS\d{3})[\x22\x27]",
+))
+
+
+@_prepared
+def short_cipher_key(text):
+    # Code that only reads what is stored has to use what it was stored with.
+    if re.search(r"(?i)decrypt|decipher", text) and not re.search(
+            r"(?i)encrypt(?!ed|ion)|seal(?!ed)|createcipher|generate_?key", text):
+        return False
+    if re.search(_SHORT_AES, text):
+        return True
+    return any(re.search(rf"\bcreateCipheriv\(\s*{_name(name)}", scope)
+               for name, scope in _assigned(text, r"[\x22\x27](?i:aes-?(?:128|192))[\w-]*[\x22\x27]"))
+
+
+# ---------------------------------------------------------------------------
+# A key that a large quantum computer could break
+# ---------------------------------------------------------------------------
+
+_CURVE = r"[\x22\x27](?:P-(?:192|224|256)|p256|prime192v1|secp224r1|prime256v1|secp256[kr]1|K-256|[Xx]25519|[Ee]d25519|[Xx]448|[Ee]d448|Curve25519)[\x22\x27]"
+_QUANTUM_WEAK = "|".join((
+    rf"\bgenerateKey(?:Pair)?(?:Sync)?\(\s*(?:\{{\s*name:\s*)?{_CURVE}", rf"\bgenerateKey(?:Pair)?(?:Sync)?\({_ARGS}{{0,80}}?\bnamedCurve:\s*{_CURVE}",
+    rf"\bcreateECDH\(\s*{_CURVE}", r"\bnacl\.(?:sign|box)\.keyPair\(",
+    r"\b(?:X25519|Ed25519|X448|Ed448)PrivateKey\.generate\(", r"\bec\.generate_private_key\(\s*(?:curve=)?ec\.SECP(?:192|224|256)\w1\(",
+    r"\bSigningKey\.generate\(\s*(?:\)|curve=(?:\w+\.)?(?:NIST(?:192|224|256)p|SECP256k1|Ed25519)\b)", rf"\bECC\.generate\(\s*curve={_CURVE}",
+    r"\bed25519\.GenerateKey\(", r"\becdh\.(?:X25519|P256)\(\)\.GenerateKey\(", r"\becdsa\.GenerateKey\(\s*elliptic\.P(?:224|256)\(",
+))
+_RUST_CURVES = r"\b(?:x25519_dalek|ed25519_dalek|p256|k256)::"
+_RUST_KEY = r"\b(?:SigningKey|SecretKey|EphemeralSecret|ReusableSecret|StaticSecret)::(?:generate|random|try_from_rng)\w*\("
+
+
+@_prepared
+def quantum_weak_key(text):
+    code = re.sub(r"(?://|#).*", "", text)
+    made = [m.group() for m in re.finditer(_QUANTUM_WEAK, code)]
+    if re.search(_RUST_CURVES, code):
+        made += re.findall(_RUST_KEY, code)
+    if re.search(r"(?i)ml_?-?kem", code):
+        # A key exchange beside ML-KEM is half of a hybrid, which is there on purpose.
+        made = [m for m in made if not re.search(r"(?i)x25519|curve25519|x448|ecdh|ephemeral|static|reusable|box", m)]
+    return bool(made)
+
+
+# What is stored already, or what another system picked, cannot be changed on this side alone.
+_ASK_FIRST = " Ask before changing what existing data, keys or other systems depend on."
+
+
 def _has(regex):
     return _prepared(lambda text: bool(re.search(regex, text)))
+
+
+def _key_size(sizes, more=""):
+    return _has((
+        r"\bgenerate_private_key\([^)]{0,80}?(?:key_size=|65537,\s*)SIZE\b|\bRSA\.generate\(SIZE\b|\brsa\.GenerateKey\([^,\n]{1,40},\s*SIZE\)|\bmodulusLength:\s*SIZE\b|\bRsaPrivateKey::new\([^,\n]{1,40},\s*SIZE\)|\bRsa::generate\(SIZE\)|"
+        r"\bdh\.generate_parameters\([^)]{0,80}?key_size=SIZE\b|\bcreateDiffieHellman\(SIZE\b"
+        + more).replace("SIZE", f"(?:{sizes})"))
+
+
+def _tls(openssl, go, node, rust):
+    """A TLS version that is asked for, the least allowed or the most."""
+    return _has(
+        rf"\bssl\.PROTOCOL_{openssl}\b|\b(?:min|max)imum_version\s*=\s*(?:ssl\.)?TLSVersion\.{openssl}\b|\bsecureProtocol:\s*[\x22\x27]{openssl}_(?:client_|server_)?method|"
+        rf"\bM(?:in|ax)Version\s*[:=]\s*tls\.Version{go}\b|"
+        rf"\b(?:m(?:in|ax)Version:|DEFAULT_M(?:IN|AX)_VERSION\s*=)\s*[\x22\x27]{node}[\x22\x27]|"
+        rf"\b(?:m(?:in|ax)_(?:tls|protocol)|set_m(?:in|ax)_proto)_version\((?:Some\()?(?:\w+::)+{rust}\b")
 
 
 CRYPTO_PATTERNS = [
@@ -622,7 +725,7 @@ CRYPTO_PATTERNS = [
         "check": _has(
             r"\b(?:DES3?|ARC[24]|Blowfish|CAST)\.new\(|\balgorithms\.(?:TripleDES|ARC4|Blowfish|IDEA|SEED|CAST5)\(|\b(?:des\.New(?:TripleDES)?|rc4\.New|blowfish\.New(?:Salted)?)Cipher\(|\b(?:Des|TdesEde[23]|Rc4|Blowfish)::new|"
             r"\bcreateCipheriv\(\s*[\x22\x27](?i:des|rc[24]|bf|blowfish)[\w-]*[\x22\x27]|\bCryptoJS\.(?:mode\.ECB\b|(?:DES|TripleDES|RC4)\.encrypt\()"),
-        "reminder": "⚠️ Security Warning: ECB, DES, Triple DES, RC2, RC4 and Blowfish are broken. Use AES-GCM or ChaCha20-Poly1305.",
+        "reminder": "⚠️ Security Warning: ECB, DES, Triple DES, RC2, RC4 and Blowfish are broken. Use AES-256-GCM.",
     },
     {
         "ruleName": "fixed_nonce",
@@ -663,15 +766,53 @@ CRYPTO_PATTERNS = [
     {
         "ruleName": "weak_key_size",
         "path_filter": _CODE,
-        "check": _has(
-            r"\bgenerate_private_key\([^)]{0,80}?(?:key_size=|65537,\s*)(?:512|768|1024)\b|\bRSA\.generate\((?:512|768|1024)\b|\brsa\.GenerateKey\([^,\n]{1,40},\s*(?:512|768|1024)\)|\bmodulusLength:\s*(?:512|768|1024)\b|\bRsaPrivateKey::new\([^,\n]{1,40},\s*(?:512|768|1024)\)|\bRsa::generate\((?:512|768|1024)\)"),
-        "reminder": "⚠️ Security Warning: RSA keys under 2048 bits can be broken. Use at least 2048 bits, or Ed25519.",
+        "check": _key_size("512|768|1024"),
+        "reminder": "⚠️ Security Warning: RSA and Diffie-Hellman keys under 2048 bits can be broken. Use at least 3072 bits.",
+    },
+    {
+        "ruleName": "short_key",
+        "path_filter": _CODE,
+        "check": _key_size("1536|2048", r"|\b(?:getDiffieHellman|createDiffieHellmanGroup)\(\s*[\x22\x27]modp(?:1|2|5|14)[\x22\x27]"),
+        "reminder": "⚠️ Security Warning: For RSA and Diffie-Hellman, use keys of at least 3072 bits, or ML-KEM-1024 and ML-DSA-87 where they are available." + _ASK_FIRST,
     },
     {
         "ruleName": "old_tls_version",
         "path_filter": _CODE,
+        "check": _tls(r"(?:SSLv[23]|TLSv1(?:_1)?)", r"(?:SSL30|TLS1[01])", r"TLSv1(?:\.1)?", r"(?:Sslv3|SSL3|TLS_1_[01]|Tlsv1[01]|TLS1(?:_1)?)"),
+        "reminder": "⚠️ Security Warning: TLS 1.1 and older have known weaknesses. Require TLS 1.3, or TLS 1.2 where the other end cannot use 1.3.",
+    },
+    {
+        "ruleName": "tls_1_2_allowed",
+        "path_filter": _CODE,
+        "check": _tls("TLSv1_2", "TLS12", r"TLSv1\.2", "(?:TLS_1_2|Tlsv12|TLS1_2)"),
+        "reminder": "⚠️ Security Warning: Require TLS 1.3. Allow TLS 1.2 only where the other end cannot use 1.3." + _ASK_FIRST,
+    },
+    {
+        "ruleName": "short_cipher_key",
+        "path_filter": _CODE,
+        "check": short_cipher_key,
+        "reminder": "⚠️ Security Warning: This AES key is shorter than 256 bits. Use AES-256-GCM." + _ASK_FIRST,
+    },
+    {
+        "ruleName": "short_signing_hash",
+        "path_filter": _CODE,
+        "check": short_signing_hash,
+        "reminder": "⚠️ Security Warning: This signature or password hash uses a hash shorter than SHA-384. Use SHA-384 or SHA-512, such as ES384 with a P-384 key, or PBKDF2 with SHA-512." + _ASK_FIRST,
+    },
+    {
+        "ruleName": "quantum_weak_key",
+        "path_filter": _CODE,
+        "check": quantum_weak_key,
+        "reminder": "⚠️ Security Warning: A large quantum computer could break X25519, Ed25519 and P-256. Use ML-KEM-1024 for key exchange or ML-DSA-87 for signatures. Where those are not available, NSA's CNSA list allows P-384 for now." + _ASK_FIRST,
+    },
+    {
+        "ruleName": "small_post_quantum_key",
+        "path_filter": _CODE,
         "check": _has(
-            r"\bssl\.PROTOCOL_(?:SSLv[23]|TLSv1(?:_1)?)\b|\bminimum_version\s*=\s*(?:ssl\.)?TLSVersion\.(?:SSLv3|TLSv1(?:_1)?)\b|\bMinVersion:\s*tls\.Version(?:SSL30|TLS1[01])\b|\bminVersion:\s*[\x22\x27]TLSv1(?:\.1)?[\x22\x27]|\bsecureProtocol:\s*[\x22\x27](?:SSLv[23]|TLSv1(?:_1)?)_(?:client_|server_)?method|\bmin_(?:tls|protocol)_version\((?:Some\()?(?:\w+::)+(?:Sslv3|TLS_1_[01]|Tlsv1[01])\b"),
-        "reminder": "⚠️ Security Warning: TLS 1.1 and older have known weaknesses. Require TLS 1.2 or later.",
+            r"\bmlkem\.(?:GenerateKey|NewDecapsulationKey)768\(|\b(?:mlkem|kyber)(?:512|768)\.GenerateKey|\bmldsa(?:44|65)\.(?:GenerateKey|NewKeyFromSeed|Sign)|\bslhdsa\.(?:GenerateKey|Sign)|"
+            r"\bMLKEM(?:512|768)PrivateKey\.generate\(|\bMLDSA(?:44|65)PrivateKey\.generate\(|\bml_kem_?(?:512|768)(?:\.keygen\(|::KG\b)|\bml_dsa_?(?:44|65)(?:\.|::)(?:try_)?(?:keygen|sign)|\bslh_dsa\w*\.(?:keygen|sign)\(|"
+            r"\bMlKem(?:512|768)::(?:generate|from_seed)|\bMlDsa(?:44|65)::(?:key_gen|from_seed)|"
+            r"\b(?:generateKeyPair(?:Sync)?|KeyEncapsulation|Signature)\(\s*[\x22\x27](?:(?i:ml-kem-(?:512|768)|ml-dsa-(?:44|65)|slh-dsa-[\w-]+)|Kyber\d+|Dilithium\d|SPHINCS\+[\w-]+)[\x22\x27]"),
+        "reminder": "⚠️ Security Warning: NSA's CNSA list has only ML-KEM-1024 and ML-DSA-87 for general use, so prefer those. Keep ML-KEM-768 where it is part of a TLS hybrid such as X25519MLKEM768." + _ASK_FIRST,
     },
 ]
