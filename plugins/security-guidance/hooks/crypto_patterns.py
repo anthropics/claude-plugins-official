@@ -648,6 +648,27 @@ def short_cipher_key(text):
                for name, scope in _assigned(text, r"[\x22\x27](?i:aes-?(?:128|192))[\w-]*[\x22\x27]"))
 
 
+# ---------------------------------------------------------------------------
+# A key that a large quantum computer could break
+# ---------------------------------------------------------------------------
+
+_CURVE = r"[\x22\x27](?:P-256|p256|prime256v1|secp256[kr]1|K-256|[Xx]25519|[Ee]d25519|[Xx]448|[Ee]d448|Curve25519)[\x22\x27]"
+_QUANTUM_WEAK = "|".join((
+    rf"\bgenerateKey(?:Pair)?(?:Sync)?\(\s*(?:\{{\s*name:\s*)?{_CURVE}", rf"\bgenerateKey(?:Pair)?(?:Sync)?\([^;]{{0,80}}?\bnamedCurve:\s*{_CURVE}",
+    rf"\bcreateECDH\(\s*{_CURVE}", r"\bnacl\.(?:sign|box)\.keyPair\(",
+    r"\b(?:X25519|Ed25519|X448|Ed448)PrivateKey\.generate\(", r"\bec\.generate_private_key\(\s*ec\.SECP(?:192|224|256)\w1\(",
+    r"\bSigningKey\.generate\(\s*(?:\)|curve=(?:\w+\.)?(?:NIST(?:192|224|256)p|SECP256k1|Ed25519)\b)", rf"\bECC\.generate\(\s*curve={_CURVE}",
+    r"\bed25519\.GenerateKey\(", r"\becdh\.(?:X25519|P256)\(\)\.GenerateKey\(", r"\becdsa\.GenerateKey\(\s*elliptic\.P(?:224|256)\(",
+    r"\b(?:x25519_dalek|ed25519_dalek|p256|k256)::[^;\n]{0,80}\b(?:SigningKey|SecretKey|EphemeralSecret|ReusableSecret|StaticSecret)\b",
+))
+
+
+@_prepared
+def quantum_weak_key(text):
+    # Beside ML-KEM it is half of a hybrid, which is there on purpose.
+    return not re.search(r"(?i)ml_?-?kem", text) and bool(re.search(_QUANTUM_WEAK, text))
+
+
 # What is stored already, or what another system picked, cannot be changed on this side alone.
 _ASK_FIRST = " Ask before changing what existing data, keys or other systems depend on."
 
@@ -745,7 +766,7 @@ CRYPTO_PATTERNS = [
         "ruleName": "short_key",
         "path_filter": _CODE,
         "check": _key_size("1536|2048", r"|\b(?:getDiffieHellman|createDiffieHellmanGroup)\(\s*[\x22\x27]modp(?:1|2|5|14)[\x22\x27]"),
-        "reminder": "⚠️ Security Warning: For RSA and Diffie-Hellman, use keys of at least 3072 bits." + _ASK_FIRST,
+        "reminder": "⚠️ Security Warning: For RSA and Diffie-Hellman, use keys of at least 3072 bits, or ML-KEM-1024 and ML-DSA-87 where they are available." + _ASK_FIRST,
     },
     {
         "ruleName": "old_tls_version",
@@ -770,5 +791,21 @@ CRYPTO_PATTERNS = [
         "path_filter": _CODE,
         "check": short_signing_hash,
         "reminder": "⚠️ Security Warning: This signature or password hash uses a hash shorter than SHA-384. Use SHA-384 or SHA-512, such as ES384 with a P-384 key, or PBKDF2 with SHA-512." + _ASK_FIRST,
+    },
+    {
+        "ruleName": "quantum_weak_key",
+        "path_filter": _CODE,
+        "check": quantum_weak_key,
+        "reminder": "⚠️ Security Warning: A large quantum computer could break X25519, Ed25519 and P-256. Use ML-KEM-1024 for key exchange or ML-DSA-87 for signatures. Where those are not available, NSA's CNSA list allows P-384 for now." + _ASK_FIRST,
+    },
+    {
+        "ruleName": "small_post_quantum_key",
+        "path_filter": _CODE,
+        "check": _has(
+            r"\bmlkem\.(?:GenerateKey|New(?:De|En)capsulationKey)768\(|\b(?:mlkem|kyber)(?:512|768)\.\w|\bmldsa(?:44|65)\.\w|\bslhdsa\.\w|"
+            r"\bMLKEM(?:512|768)PrivateKey\b|\bMLDSA(?:44|65)PrivateKey\b|\bml_kem_?(?:512|768)(?:\.|::)|\bml_dsa_?(?:44|65)(?:\.|::)|\bslh_dsa\w*\.(?:keygen|sign)\(|"
+            r"\bMlKem(?:512|768)\b|\bMlDsa(?:44|65)\b|"
+            r"[\x22\x27](?:(?i:ml-kem-(?:512|768)|ml-dsa-(?:44|65)|slh-dsa-[\w-]+)|Kyber\d+|Dilithium\d|SPHINCS\+[\w-]+)[\x22\x27]"),
+        "reminder": "⚠️ Security Warning: NSA's CNSA list has only ML-KEM-1024 and ML-DSA-87 for general use, so prefer those. Keep ML-KEM-768 where it is part of a TLS hybrid such as X25519MLKEM768." + _ASK_FIRST,
     },
 ]
