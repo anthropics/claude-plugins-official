@@ -649,7 +649,7 @@ def short_cipher_key(text):
 
 
 # ---------------------------------------------------------------------------
-# A key of a kind that CNSA guidance does not include
+# A kind of key that the announcement in _ANNOUNCED does not list
 # ---------------------------------------------------------------------------
 
 _CURVE = r"[\x22\x27](?:P-(?:192|224|256)|p256|prime192v1|secp224r1|prime256v1|secp256[kr]1|K-256|[Xx]25519|[Ee]d25519|[Xx]448|[Ee]d448|Curve25519)[\x22\x27]"
@@ -676,6 +676,8 @@ def quantum_weak_key(text):
     return bool(made)
 
 
+_ANNOUNCED = "The U.S. government's public announcement of December 2, 2026 (https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF) lists ML-KEM-1024 for key exchange and ML-DSA-87 for signatures"
+_NOT_ENDORSED = " Not affiliated with or endorsed by the U.S. government."
 # What is stored already, or what another system picked, cannot be changed on this side alone.
 _ASK_FIRST = " Ask before changing what existing data, keys or other systems depend on."
 
@@ -803,7 +805,7 @@ CRYPTO_PATTERNS = [
         "ruleName": "quantum_weak_key",
         "path_filter": _CODE,
         "check": quantum_weak_key,
-        "reminder": "⚠️ Security Warning: NSA's CNSA guidance doesn't include X25519, Ed25519 or P-256. Use ML-KEM-1024 for key exchange or ML-DSA-87 for signatures. Where those are not available, NSA's CNSA list allows P-384 for now." + _ASK_FIRST,
+        "reminder": "⚠️ Security Warning: " + _ANNOUNCED + ", or P-384 until those are available. This key is of another kind, so consider one of those." + _ASK_FIRST + _NOT_ENDORSED,
     },
     {
         "ruleName": "small_post_quantum_key",
@@ -813,6 +815,6 @@ CRYPTO_PATTERNS = [
             r"\bMLKEM(?:512|768)PrivateKey\.generate\(|\bMLDSA(?:44|65)PrivateKey\.generate\(|\bml_kem_?(?:512|768)(?:\.keygen\(|::KG\b)|\bml_dsa_?(?:44|65)(?:\.|::)(?:try_)?(?:keygen|sign)|\bslh_dsa\w*\.(?:keygen|sign)\(|"
             r"\bMlKem(?:512|768)::(?:generate|from_seed)|\bMlDsa(?:44|65)::(?:key_gen|from_seed)|"
             r"\b(?:generateKeyPair(?:Sync)?|KeyEncapsulation|Signature)\(\s*[\x22\x27](?:(?i:ml-kem-(?:512|768)|ml-dsa-(?:44|65)|slh-dsa-[\w-]+)|Kyber\d+|Dilithium\d|SPHINCS\+[\w-]+)[\x22\x27]"),
-        "reminder": "⚠️ Security Warning: NSA's CNSA list has only ML-KEM-1024 and ML-DSA-87 for general use, so prefer those. Keep ML-KEM-768 where it is part of a TLS hybrid such as X25519MLKEM768." + _ASK_FIRST,
+        "reminder": "⚠️ Security Warning: " + _ANNOUNCED + ". Prefer those to other sizes and post-quantum algorithms. Keep ML-KEM-768 where it is part of a TLS hybrid such as X25519MLKEM768." + _ASK_FIRST + _NOT_ENDORSED,
     },
 ]
