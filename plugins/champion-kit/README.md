@@ -54,7 +54,7 @@ Type a command with nothing after it, such as `/champion-kit:hackathon`. It says
 
 ### Agent
 
-`repo-scout` is a helper that `maturity`, `patterns`, `hackathon`, and `climb` hand the reading to. It can only read files: it has no shell and no file-editing tools. It reads only the repo and the files you approved, such as a git history export or transcripts you chose to share, and reports only counts, citations, and words from fixed lists. The command drops a whole report if any value isn't in a safe form, never runs those values as commands, and shows you each finding to confirm before it's used.
+`repo-scout` is a helper that `maturity`, `patterns`, `hackathon`, `climb`, and `faq` hand the reading to. It can only read files: it has no shell and no file-editing tools. It reads only the repo and the files you approved, such as a git history export or transcripts you chose to share, and reports only counts, citations, and words from fixed lists. The command drops a whole report if any value isn't in a safe form, never runs those values as commands, and shows you each finding to confirm before it's used.
 
 ## What it will and won't do
 
