@@ -55,15 +55,16 @@ def state_dir():
 
 def make_state_dir(d=None):
     """Create the state dir (or `d`) with access for its user alone, and
-    narrow the default one to that if it is already there, so a umask such as
-    002 does not leave the reviewer's venv, logs and session state open to the
-    rest of a shared group. A folder named by SECURITY_WARNINGS_STATE_DIR
-    that already exists is the user's to set. Raises OSError like os.makedirs."""
+    narrow the default one, and the plugin's data folder, to that if it is
+    already there, so a umask such as 002 does not leave the reviewer's venv,
+    logs and session state open to the rest of a shared group. A folder named
+    by SECURITY_WARNINGS_STATE_DIR that already exists is the user's to set.
+    Raises OSError like os.makedirs."""
     if d is None:
         d = state_dir()
     os.makedirs(d, mode=0o700, exist_ok=True)
     if (os.name != "nt" and not os.environ.get("SECURITY_WARNINGS_STATE_DIR", "").strip()
-            and os.path.abspath(d) == state_dir()):
+            and os.path.abspath(d) in (state_dir(), agent_sdk_dir())):
         try:
             st = os.lstat(d)
             if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and st.st_mode & 0o077:
@@ -71,6 +72,19 @@ def make_state_dir(d=None):
         except OSError:
             pass
     return d
+
+
+def agent_sdk_dir():
+    """Where the agent SDK is installed: the plugin's data folder, which
+    Claude Code keeps for it under its plugins folder. The state dir where
+    Claude Code gives no data folder (before 2.1.78), or where
+    SECURITY_WARNINGS_STATE_DIR names one. Where there is a data folder, an
+    install in the state dir is used only by reviews that cannot run without
+    the SDK, and only until there is one here (llm._call_claude_via_sdk)."""
+    data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
+    if not os.environ.get("SECURITY_WARNINGS_STATE_DIR") and os.path.isabs(data):
+        return os.path.abspath(data)
+    return state_dir()
 
 
 def llm_reviews_switched_off():
@@ -151,8 +165,15 @@ def debug_log(message):
         except OSError:
             pass
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        if not os.environ.get("SECURITY_GUIDANCE_DEBUG_LOG"):
+            # In the state dir a link is not the log: what it leads to is not
+            # the plugin's to write. A log the user named may be one.
+            if os.path.islink(DEBUG_LOG_FILE):
+                return
+            flags |= getattr(os, "O_NOFOLLOW", 0)
         # 0600 on creation; existing files keep their mode.
-        fd = os.open(DEBUG_LOG_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(DEBUG_LOG_FILE, flags, 0o600)
         with os.fdopen(fd, "a") as f:
             f.write(f"[{timestamp}] {message}\n")
     except Exception:

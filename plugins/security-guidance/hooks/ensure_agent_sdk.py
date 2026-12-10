@@ -6,15 +6,14 @@
 agentic commit reviewer.
 
 If claude_agent_sdk already imports in the current python3, this is a no-op.
-Otherwise it creates a venv at ~/.claude/security/agent-sdk-venv and installs
-the SDK there. security_reminder_hook.py prepends that venv's site-packages to
-sys.path before attempting the SDK import, so the venv is used as a
-fallback only when the system install is missing.
+Otherwise it creates a venv, agent-sdk-venv, in the plugin's data folder (see
+_base.agent_sdk_dir) and installs the SDK there. llm.py prepends that venv's
+site-packages to sys.path before attempting the SDK import, so the venv is
+used as a fallback only when the system install is missing.
 
-The venv lives under ~/.claude/security/ (same dir the plugin already uses
-for per-session state) so it persists across plugin updates — rebuilding
-on every update is 30-60s of wasted work for a package that changes far
-less often than the plugin does.
+The data folder persists across plugin updates — rebuilding on every update
+is 30-60s of wasted work for a package that changes far less often than the
+plugin does. Claude Code removes it when the plugin is uninstalled.
 """
 from __future__ import annotations
 
@@ -28,18 +27,32 @@ import sys
 import time
 from pathlib import Path
 
-# Shared state-dir resolver: SECURITY_WARNINGS_STATE_DIR → CLAUDE_CONFIG_DIR/security
-# → ~/.claude/security. See _base.state_dir for resolution precedence. Re-aliased
-# here to match the existing local name (state_dir was already a local var in
-# main() and _maybe_emit_user_notice).
+# Everything this file keeps is about the SDK install, so its "state dir" is
+# _base.agent_sdk_dir: the plugin's data folder, or the state dir where there is
+# none. Re-aliased here to match the existing local name (state_dir was already
+# a local var in main() and _maybe_emit_user_notice).
 from _base import (
     interp_reparse_metric, launcher_direct_metric, launcher_probe_metrics, portable_output,
-    state_dir as _resolve_state_dir,
+    agent_sdk_dir as _resolve_state_dir, state_dir as _default_state_dir,
     write_hook_output,
 )
 from _base import (
-    agent_sdk_complete, agent_sdk_site_dirs, llm_reviews_switched_off, make_state_dir,
+    agent_sdk_complete, agent_sdk_installed, agent_sdk_site_dirs, llm_reviews_switched_off, make_state_dir,
 )
+
+
+def _session_in_root() -> bool:
+    """Whether the files in the root folder may be the repository's. The hook
+    can run in a subfolder of it, after a `cd`."""
+    if os.path.lexists("/.git"):
+        return True
+    for folder in (os.environ.get("CLAUDE_PROJECT_DIR"), os.curdir):
+        try:
+            if folder and os.path.samefile(folder, "/"):
+                return True
+        except OSError:  # the folder is gone
+            pass
+    return False
 
 
 def _spawn_cwd() -> str:
@@ -48,10 +61,16 @@ def _spawn_cwd() -> str:
     `python -c` and `python -m` put the working directory first on the import
     path, and hooks run in the user's repository, so a repository file named
     `claude_agent_sdk.py`, `venv.py` or `pip.py` would be imported in place
-    of the real module. The state dir is the plugin's own (the venv is built
-    there, so the interpreter can reach it); the plugin folder is the
-    fallback when it can't be created.
+    of the real module. Programs that pip starts look there too, and in the
+    folders above: rustup picks the rustc for pip's `rustc --version` from a
+    rust-toolchain file. So the root folder, which has nothing above it. Not
+    when the session itself runs there, as in some containers: then its files
+    are the repository's. Nor on Windows, where users can write in the root of
+    a drive. In those cases it is the folder the venv is built in, or the
+    plugin folder when that can't be created.
     """
+    if os.name != "nt" and not _session_in_root():
+        return "/"
     d = _resolve_state_dir()
     try:
         return make_state_dir(d)
@@ -762,6 +781,84 @@ def _sweep_pip_temp(state_dir) -> None:
             pass
 
 
+# Versions before 2.0.24 kept the install in the state dir, about 450 MB that
+# nothing uses once there is one in the data folder. An older version of the
+# plugin, or a Claude Code without data folders, may still use it, so it goes
+# only this long after the new one was made. Such a version makes it anew, and
+# it then stays while it is the younger of the two.
+OLD_INSTALL_KEEP_SEC = 14 * 24 * 3600
+# What an install is renamed to before it is deleted, so that none is ever
+# found half gone; a later start deletes what is left. Not longer than the
+# name before: the files in it are near the limit for a path on Windows.
+_OLD_INSTALLS = {"agent-sdk-venv": "old-sdk-venv", "agent-sdk-libs": "old-sdk-libs"}
+
+
+def _remove_old_install(outcome) -> int:
+    """Delete the SDK install that an older version left in the state dir, if
+    the one in the data folder works. Only the folders above, and no links: a
+    command Claude runs may be able to write in the state dir. Returns 1 when
+    something was deleted, 2 when that did not succeed, else 0."""
+    if outcome not in (NOOP_VENV, NOOP_TARGET) or _probe_undecided:
+        return 0
+    old, new = Path(_default_state_dir()), Path(_resolve_state_dir())
+    used = new / "agent-sdk-venv" if outcome == NOOP_VENV else _target_dir(new)
+    tried = []
+    try:
+        # With links, the two can be one and the same.
+        if not _is_own_real_dir(old) or not _is_own_real_dir(used) or os.path.samefile(old, new):
+            return 0
+        for name in _OLD_INSTALLS.values():
+            if _is_there(old / name):
+                tried.append(old / name)
+                _delete_folder(old / name)
+        made = os.lstat(used).st_mtime
+
+        def due():
+            return [name for name in _OLD_INSTALLS
+                    if _is_there(old / name) and os.lstat(old / name).st_mtime < made]
+        if time.time() - made > OLD_INSTALL_KEEP_SEC and due() and _new_install_serves_all(new):
+            # An older version may have begun to build there meanwhile. While
+            # this has its lock, none does.
+            lock = old / "agent-sdk-venv.building"
+            if not _build_is_running(lock) and _take_build_lock(lock):
+                try:
+                    for name in due():
+                        tried += [old / name, old / _OLD_INSTALLS[name]]
+                        # Fails on Windows while a program in it runs.
+                        os.rename(*tried[-2:])
+                finally:
+                    _drop_build_lock(lock)
+                for folder in tried:
+                    if folder.name in _OLD_INSTALLS.values():
+                        _delete_folder(folder)
+    except Exception:  # never worth the hook's output
+        pass
+    return 0 if not tried else 2 if any(map(os.path.lexists, tried)) else 1
+
+
+def _new_install_serves_all(new) -> bool:
+    """Whether no review falls back to the old install any more: the hooks can
+    import the new one (the venv's own python may be all that can), llm.py
+    takes it for finished, and other copies of the plugin, which have data
+    folders of their own next to this one, are as far."""
+    return (agent_sdk_installed(str(new))
+            and all(agent_sdk_installed(str(d)) for d in new.parent.glob("security-guidance-*"))
+            and any(_importable_from(d) for d in agent_sdk_site_dirs(str(new)))
+            and not _probe_undecided)
+
+
+def _is_there(path) -> bool:
+    try:
+        return _is_own_real_dir(path)
+    except OSError:
+        return False
+
+
+def _delete_folder(path) -> None:
+    import shutil
+    shutil.rmtree(path, ignore_errors=True)
+
+
 def _run_pip_install(cmd, state_dir):
     """Run a `pip install` command under the timeout, with its temp files in
     a folder of ours. Raises what subprocess.run(check=True) raises. Falls
@@ -781,6 +878,9 @@ def _run_pip_install(cmd, state_dir):
         env = {**os.environ, "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp}
     except OSError:
         pass
+    if os.name != "nt" and _session_in_root():
+        # Every folder is below the repository's then (see _spawn_cwd).
+        env = {**(env or os.environ), "RUSTUP_TOOLCHAIN": "none"}
     try:
         return subprocess.run(
             cmd, capture_output=True, timeout=_PIP_TIMEOUT_SEC, check=True,
@@ -975,6 +1075,9 @@ def _bootstrap() -> tuple[int, str, str]:
         except OSError:
             pass
     _sweep_pip_temp(_resolve_state_dir())
+    if _default_state_dir() != _resolve_state_dir():
+        # What a killed install left there before the data folder was used.
+        _sweep_pip_temp(_default_state_dir())
     # The SDK only serves the LLM reviews. With those switched off, or the
     # whole plugin (SECURITY_GUIDANCE_DISABLE=1), a venv of a few hundred MB
     # would be built for code that never runs, and the notice below would
@@ -1068,6 +1171,9 @@ def _bootstrap() -> tuple[int, str, str]:
         subprocess.run(
             [sys.executable, "-m", "venv", "--clear", str(venv)],
             capture_output=True, timeout=60, check=True, cwd=_spawn_cwd(),
+            # venv starts a pip in the new folder, and that asks for rustc's
+            # version too. With no toolchain of this name rustup starts none.
+            env={**os.environ, "RUSTUP_TOOLCHAIN": "none"},
             **_build_fds(),
         )
         # Some machines route pip through a private registry; we
@@ -1351,6 +1457,9 @@ if __name__ == "__main__":
     # err=99, losing the version). Cheap — no subprocess, just sys.version_info.
     metrics["sdk_hook_py"] = sys.version_info[0] * 100 + sys.version_info[1]
     metrics.update(_install_context_metrics(outcome, _resolve_state_dir()))
+    removed = _remove_old_install(outcome)
+    if removed:
+        metrics["sdk_old_removed"] = removed
     pv = _plugin_version_int()
     if pv:
         metrics["pv"] = pv

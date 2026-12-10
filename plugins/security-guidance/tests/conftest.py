@@ -73,8 +73,10 @@ VULN_PY = (
 
 @pytest.fixture(autouse=True)
 def _no_project_folder(monkeypatch):
-    """The suite can itself be run by a session, which says where it started."""
+    """The suite can itself be run by a session, which says where it started
+    and where a plugin keeps its data."""
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.delenv("CLAUDE_PLUGIN_DATA", raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -95,6 +95,7 @@ from _base import (  # noqa: E402,F401
     write_hook_output as _write_hook_output, portable_output,
     llm_reviews_switched_off, agent_sdk_installed, make_state_dir, env_number,
 )
+from _base import agent_sdk_dir  # noqa: E402
 import extensibility  # noqa: E402
 from patterns import (  # noqa: E402,F401
     _JS_EXTS, _PY_EXTS, _DOC_EXTS,
@@ -3826,7 +3827,7 @@ def handle_stop_hook(input_data):
     }, **wake)
     sys.exit(2 if wake else 0)
 
-_SDK_BOOTSTRAP_THROTTLE = os.path.join(_resolve_state_dir(), ".sdk_bootstrap_spawned")
+_SDK_BOOTSTRAP_THROTTLE = os.path.join(agent_sdk_dir(), ".sdk_bootstrap_spawned")
 
 def _maybe_bootstrap_agent_sdk_async():
     """Fire-and-forget SDK bootstrap, for remote-pod environments.
@@ -3842,14 +3843,14 @@ def _maybe_bootstrap_agent_sdk_async():
     is idempotent and O_EXCL-locked, so concurrent/repeat spawns are safe;
     the throttle file only avoids spawning dozens of subprocesses during
     the build window. No-ops in ~10ms on local installs (SDK already
-    importable, or already installed under the state dir, which is not on
+    importable, or already installed in agent_sdk_dir(), which is not on
     sys.path here) and when the environment turns the LLM reviews off.
     """
     try:
         import importlib.util
         if importlib.util.find_spec("claude_agent_sdk") is not None:
             return
-        if llm_reviews_switched_off() or agent_sdk_installed(_resolve_state_dir()):
+        if llm_reviews_switched_off() or agent_sdk_installed(agent_sdk_dir()):
             return
         import time as _t
         try:

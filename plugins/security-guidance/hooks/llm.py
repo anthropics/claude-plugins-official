@@ -45,6 +45,7 @@ import extensibility
 import review_api
 from _base import debug_log, _record_usage, _record_http_error, _record_net_error, _clear_net_error, _PV, PROVENANCE_TAG, state_dir as _resolve_state_dir, agent_sdk_site_dirs, make_state_dir, other_host, env_number  # noqa: F401
 from session_state import load_state, with_locked_state
+from _base import agent_sdk_dir, agent_sdk_installed
 from gitutil import git_config_env, SAFE_GIT_CONFIG
 
 
@@ -1284,7 +1285,11 @@ def _call_claude_via_sdk(prompt, output_schema, *, max_tokens=16000, model=None,
         # Try the venv ensure_agent_sdk.py builds. Same fallback logic as
         # agentic_review() — duplicated here so the 3P path doesn't require
         # the agentic path to have run first.
-        _state_dir = _resolve_state_dir()
+        _state_dir = agent_sdk_dir()
+        if not agent_sdk_installed(_state_dir):
+            # Every review here needs the SDK. Until the install in the data
+            # folder is ready, the one an older version left is used.
+            _state_dir = _resolve_state_dir()
         _inject_agent_sdk_venv_into_syspath(_state_dir)
         try:
             import asyncio as _asyncio  # noqa: F811
@@ -2528,7 +2533,7 @@ def _agentic_review(
         # ~/.claude/security/ with the SDK installed; try that as a fallback
         # before giving up. The system import is attempted first so users
         # who DO have it never touch the venv.
-        _state_dir = _resolve_state_dir()
+        _state_dir = agent_sdk_dir()
         _venv_tried = _inject_agent_sdk_venv_into_syspath(_state_dir)
         try:
             import asyncio as _asyncio  # noqa: F811
