@@ -649,7 +649,7 @@ def short_cipher_key(text):
 
 
 # ---------------------------------------------------------------------------
-# A key that a large quantum computer could break
+# A key of a kind that CNSA guidance does not include
 # ---------------------------------------------------------------------------
 
 _CURVE = r"[\x22\x27](?:P-(?:192|224|256)|p256|prime192v1|secp224r1|prime256v1|secp256[kr]1|K-256|[Xx]25519|[Ee]d25519|[Xx]448|[Ee]d448|Curve25519)[\x22\x27]"
@@ -803,7 +803,7 @@ CRYPTO_PATTERNS = [
         "ruleName": "quantum_weak_key",
         "path_filter": _CODE,
         "check": quantum_weak_key,
-        "reminder": "⚠️ Security Warning: A large quantum computer could break X25519, Ed25519 and P-256. Use ML-KEM-1024 for key exchange or ML-DSA-87 for signatures. Where those are not available, NSA's CNSA list allows P-384 for now." + _ASK_FIRST,
+        "reminder": "⚠️ Security Warning: NSA's CNSA guidance doesn't include X25519, Ed25519 or P-256. Use ML-KEM-1024 for key exchange or ML-DSA-87 for signatures. Where those are not available, NSA's CNSA list allows P-384 for now." + _ASK_FIRST,
     },
     {
         "ruleName": "small_post_quantum_key",
