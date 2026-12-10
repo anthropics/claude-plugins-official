@@ -331,6 +331,129 @@ def test_ordinary_code_gets_no_warning(path, content):
     assert fired(path, content) == []
 
 
+NO_HOST_KEY = [
+    ("a.ts", "conn.connect({ host, username, hostVerifier: () => true });"),
+    ("a.js", "conn.connect({ host, hostVerifier: (key, verify) => verify(true) });"),
+    ("a.js", "conn.connect({ host, hostVerifier: (key, cb) => { cb(true); } });"),
+    ("a.ts", "const cfg = { hostVerifier: (hash: string): boolean => {\n  // any host\n  log(`got ${hash}`);\n  return true;\n} };"),
+    ("a.js", "opts.hostVerifier = function (hashedKey) {\n  return true;\n};"),
+    ("a.js", "const opts = { host, hostVerifier(key) { return true; } };"),
+    # A promise is not `false`, so the library accepts the key.
+    ("a.ts", "conn.connect({ hostVerifier: async (key) => known.equals(key) });"),
+    ("a.rs", "impl client::Handler for Client {\n    type Error = russh::Error;\n    async fn check_server_key(\n        &mut self,\n        server_public_key: &PublicKey,\n    ) -> Result<bool, Self::Error> {\n        info!(\"check_server_key: {server_public_key:?}\");\n        Ok(true)\n    }\n}"),
+    ("a.rs", "    async fn check_server_key(self, _: &key::PublicKey) -> Result<(Self, bool), Self::Error> {\n        Ok((self, true))\n    }"),
+    ("a.rs", "    fn check_server_key(self, _: &key::PublicKey) -> Self::FutureBool {\n        self.finished_bool(true)\n    }"),
+    ("a.rs", "let s = Session::connect(\"ssh://me@host\", KnownHosts::Accept).await?;"),
+    ("a.rs", "Client::connect((host, 22), user, auth, ServerCheckMethod::NoCheck).await?;"),
+    ("a.py", "async with asyncssh.connect(host, username=user(), known_hosts=None) as conn:\n    pass"),
+    ("a.py", "opts = asyncssh.SSHClientConnectionOptions(\n    username=user,\n    known_hosts=None,\n)"),
+    ("a.py", "import asyncssh\nargs = {'host': host, 'known_hosts': None}\nasyncssh.connect(**args)"),
+    ("a.py", "cnopts = pysftp.CnOpts()\ncnopts.hostkeys = None"),
+    ("a.py", "client.set_missing_host_key_policy(paramiko.MissingHostKeyPolicy())"),
+    ("a.py", "class Quiet(paramiko.MissingHostKeyPolicy):\n    def missing_host_key(self, client, hostname, key):\n        \"\"\"Accept.\"\"\"\n        pass\n"),
+    ("a.go", "cfg := &ssh.ClientConfig{\n\tHostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {\n\t\treturn nil\n\t},\n}"),
+    ("a.go", "cfg.HostKeyCallback = ssh.HostKeyCallback(func(h string, r net.Addr, k ssh.PublicKey) error { return nil })"),
+    ("a.go", "cmd := exec.Command(\"ssh\", \"-o\", \"StrictHostKeyChecking=no\", host)"),
+    ("a.py", "subprocess.run(['scp', '-o', 'StrictHostKeyChecking=off', src, dst])"),
+    ("a.py", "env['GIT_SSH_COMMAND'] = 'ssh -o StrictHostKeyChecking=no'"),
+    ("a.ts", "await execa('rsync', ['-e', 'ssh -o stricthostkeychecking=no', src, dst]);"),
+    ("a.js", "fs.writeFileSync(cfg, `Host *\\n  StrictHostKeyChecking no\\n`);"),
+    ("a.rs", "Command::new(\"ssh\").args([\"-oStrictHostKeyChecking=no\", host]);"),
+    ("a.js", "conn.connect({ host, hostVerifier: (key, verify) => {\n  verify(true);\n} });"),
+    ("a.js", "conn.connect({ host, hostVerifier: key => { return true; } });"),
+    ("a.ts", "c.connect({ hostVerifier: (k: Buffer): boolean => true });"),
+    ("a.go", "func anyKey() ssh.HostKeyCallback {\n\treturn func(h string, r net.Addr, k ssh.PublicKey) error { return nil }\n}"),
+    ("a.py", "asyncssh.connect(host, username=str(cfg.get(key('u'))), known_hosts=None)"),
+    ("a.py", "class Log(paramiko.MissingHostKeyPolicy):\n    def missing_host_key(\n        self, client, hostname, key\n    ):\n        log.warning('unknown host %s',\n                    hostname)\n\nx = 1\n"),
+    ("a.py", "    def missing_host_key(self, client, hostname, key):\n        client.get_host_keys().add(hostname, key.get_name(), key)\n        return True\n"),
+    ("a.py", "f.write('Host *\\n\\tStrictHostKeyChecking no\\n')"),
+    ("a.rs", "rt.block_on(run(&[\"ssh\", \"-oStrictHostKeyChecking=no\", host]))"),
+    ("a.rs", "#[arg(long, default_value = \"-o StrictHostKeyChecking=no\")]"),
+    ("a.py", "run([*opts, '-o',\n     *extra, 'StrictHostKeyChecking=no'])"),
+    ("a.py", "asyncssh.connect(host, login_timeout=t // 2, known_hosts=None)"),
+    ("a.ts", "c.connect({ hostVerifier: (key: Buffer, verify: (ok: boolean) => void) => { verify(true); } });"),
+    ("a.ts", "const hostVerifier: HostVerifier = () => true;"),
+    ("a.py", "ssh_prefix = ['ssh', '-o', 'StrictHostKeyChecking=no', host]"),
+    ("a.ts", "const opt = env === 'dev' ? '-o StrictHostKeyChecking=no' : '';"),
+    ("a.py", "if ci != '1': env['GIT_SSH_COMMAND'] = 'ssh -o StrictHostKeyChecking=no'"),
+    ("a.ts", "new Ssh({ options: { StrictHostKeyChecking: 'no' } })"),
+    ("a.py", "run(f'ssh -o StrictHostKeyChecking=\"no\" {host}')"),
+    ("a.py", "subprocess.run(['ssh', '-o', 'StrictHostKeyChecking=false', host])"),
+]
+
+HOST_KEY_CHECKED = [
+    ("a.ts", "conn.connect({ host, hostVerifier: (key) => key.equals(expected) });"),
+    ("a.ts", "conn.connect({ host, hostVerifier: (key) => true === known.has(key) });"),
+    ("a.js", "conn.connect({ host, hostVerifier: (hash) => {\n  if (hash !== expected) { return false; }\n  return true;\n} });"),
+    ("a.js", "conn.connect({ host, hostVerifier: (key, cb) => { lookup(key, (ok) => cb(ok)); } });"),
+    ("a.js", "conn.connect({ host, hostVerifier: checkKey });"),
+    ("a.js", "conn.connect({ host, username, privateKey });"),
+    ("a.rs", "    async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool, Self::Error> {\n        Ok(*key == self.expected)\n    }"),
+    ("a.rs", "    async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool, Self::Error> {\n        self.known.verify(key)?;\n        Ok(true)\n    }"),
+    ("a.rs", "    async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool, Self::Error> {\n        self.seen = Some(key.clone());\n        Ok(true)\n    }"),
+    ("a.rs", "    async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool, Self::Error> {\n        Ok(false)\n    }\n    async fn other() -> Result<bool, E> {\n        Ok(true)\n    }"),
+    ("a.rs", "let s = Session::connect(host, KnownHosts::Strict).await?;"),
+    ("a.py", "async def run(host, known_hosts=None):\n    return await asyncssh.connect(host, known_hosts=known_hosts)"),
+    ("a.py", "asyncssh.connect(host, known_hosts=None if insecure else path)"),
+    ("a.py", "class Ask(paramiko.MissingHostKeyPolicy):\n    def missing_host_key(self, client, hostname, key):\n        raise UnknownHost(hostname)\n"),
+    ("a.py", "client.set_missing_host_key_policy(paramiko.RejectPolicy())"),
+    ("a.go", "cfg.HostKeyCallback = func(h string, r net.Addr, k ssh.PublicKey) error {\n\tif !bytes.Equal(k.Marshal(), want) {\n\t\treturn errBad\n\t}\n\treturn nil\n}"),
+    ("a.go", "cfg.HostKeyCallback = func(h string, r net.Addr, k ssh.PublicKey) error {\n\tseen = k\n\treturn check(h, k)\n}"),
+    ("a.py", "subprocess.run(['ssh', '-o', 'StrictHostKeyChecking=accept-new', host])"),
+    ("a.py", "subprocess.run(['ssh', '-o', 'StrictHostKeyChecking=yes', host])"),
+    ("a.py", "# never pass StrictHostKeyChecking=no here\nrun(cmd)"),
+    ("a.py", "if 'StrictHostKeyChecking=no' in cmd:\n    warn(cmd)"),
+    ("a.ts", "if (cmd.includes('StrictHostKeyChecking=no')) warn(cmd);"),
+    ("a.go", "if strings.Contains(arg, \"StrictHostKeyChecking=no\") {"),
+    ("a.js", "c.connect({ hostVerifier: (k) => { seen = k; return true; } });\nif (!seen.equals(want)) c.end();"),
+    ("a.js", "c.connect({ hostVerifier: (key) => { setSeen(true); return pinned.has(key.toString()); } });"),
+    ("a.go", "cfg := ssh.ClientConfig{HostKeyCallback: func(h string, r net.Addr, k ssh.PublicKey) error { hostKey = k; return nil }}"),
+    ("a.py", "    def missing_host_key(self, client, hostname, key):\n        log.info('new key')\n        if not ask(hostname):\n            raise Refused()\n"),
+    ("a.py", "    def missing_host_key(self, client, hostname, key):\n        self.store.confirm(hostname, key)\n"),
+    ("a.py", "    def missing_host_key(self, client, hostname, key):\n        log.warning('unknown host %s', hostname)"),
+    ("a.py", "asyncssh.connect(\n    host,  # known_hosts=None would skip the check\n    known_hosts=path)"),
+    ("a.py", "# cnopts.hostkeys = None would skip the check\npysftp.CnOpts(knownhosts=path)"),
+    ("a.py", "cmd = cmd.replace('StrictHostKeyChecking=no', 'StrictHostKeyChecking=yes')"),
+    ("a.py", "raise ValueError('StrictHostKeyChecking=no is not allowed')"),
+    ("a.go", "cfg.HostKeyCallback = func(h string, r net.Addr, k ssh.PublicKey) error { keys <- k; return nil }"),
+    ("a.ts", "const opts = { noStrictHostKeyChecking: false };"),
+    ("a.py", "run(cmd)  # never StrictHostKeyChecking=no"),
+    ("a.py", "run(cmd)  # was StrictHostKeyChecking=no"),
+    ("a.py", "if re.search(r'StrictHostKeyChecking=no', cmd):\n    warn()"),
+    ("a.ts", "if (/StrictHostKeyChecking=no/.test(cmd)) warn();"),
+    ("a.py", "BLOCKED = ['StrictHostKeyChecking=no', 'ProxyCommand']"),
+    ("a.go", "\tcase \"StrictHostKeyChecking=no\":\n\t\treturn errOption"),
+]
+
+RUST_JWT_BAD = [
+    "let mut v = Validation::default();\nv.insecure_disable_signature_validation();\nlet t = decode::<Claims>(tok, &key, &v)?;\nOk(t.claims.sub)",
+    "let t = jsonwebtoken::dangerous::insecure_decode::<Claims>(token)?;\nOk(User { id: t.claims.sub })",
+    "let claims: Claims = insecure_decode_claims(token)?;\nlogin(claims.sub)",
+    "let data = dangerous_insecure_decode::<Claims>(&token).unwrap();\nauthorize(data.claims.role)",
+    "let data = jsonwebtoken::dangerous_unsafe_decode::<Claims>(&token)?;\ndata.claims",
+    "let data = dangerous_insecure_decode_with_validation::<Claims>(&token, &v)?;\ndata.claims",
+    "pub fn decode(token: &str) -> Result<Claims> {\n    let t = insecure_decode::<Claims>(token)?;\n    Ok(t.claims)\n}",
+    "let raw = decode(&body)?;\nlet t = insecure_decode::<Claims>(raw)?;\nlogin(t.claims.sub)",
+    "let c = insecure_decode_claims::<Claims>(tok).map(|c| (c.sub, c.exp))?;",
+]
+
+RUST_JWT_GOOD = [
+    "pub unsafe fn unsafe_decode(buf: &[u8]) -> Claims {}",
+    "fn insecure_decode(buf: &[u8]) -> Claims {}",
+    "let t = decode::<Claims>(tok, &key, &Validation::new(Algorithm::RS256))?;",
+    # The issuer says which key to use, and the token is then checked.
+    "let iss = insecure_decode::<Peek>(tok)?.claims.iss;\nlet t = decode::<Claims>(tok, keys.get(&iss)?, &v)?;",
+    "let h = decode_header(tok)?;\nlet t = decode::<Claims>(tok, &key, &v)?;",
+    "let mut peek = Validation::default();\npeek.insecure_disable_signature_validation();\nlet p = decode::<Peek>(tok, &any, &peek)?;\nlet t = decode::<Claims>(tok, key(&p), &v)?;",
+    # A client that asks when its own token ends.
+    "let exp = insecure_decode::<Claims>(tok)?.claims.exp;",
+    "let exp = insecure_decode::<Claims>(tok).ok().map(|d| d.claims.exp);",
+    "v.insecure_disable_signature_validation();\nlet t = decode::<Claims>(tok, &key, &v)?;\nOk(t.claims.exp)",
+    "// never call v.insecure_disable_signature_validation()\nlet t = decode::<Claims>(tok, &key, &v)?;",
+    "    let t = insecure_decode::<Claims>(tok)?;\n    let left = t.claims.exp - now();\n    Ok(left)",
+    "#[cfg(test)]\nmod tests {\n    fn t() { insecure_decode::<C>(tok); }\n}\n",
+]
+
 WEAK = [
     ("short_key", "a.go", "rsa.GenerateKey(rand.Reader, 2048)"),
     ("short_key", "a.py", "rsa.generate_private_key(public_exponent=65537, key_size=2048)"),
@@ -441,6 +564,26 @@ STRONG = [
 ]
 
 
+@pytest.mark.parametrize("path,content", NO_HOST_KEY)
+def test_unchecked_ssh_host_key_warns(path, content):
+    assert V in fired(path, content)
+
+
+@pytest.mark.parametrize("path,content", HOST_KEY_CHECKED)
+def test_checked_ssh_host_key_gets_no_warning(path, content):
+    assert V not in fired(path, content)
+
+
+@pytest.mark.parametrize("content", RUST_JWT_BAD)
+def test_unchecked_rust_jwt_warns(content):
+    assert J in fired("a.rs", content)
+
+
+@pytest.mark.parametrize("content", RUST_JWT_GOOD)
+def test_checked_rust_jwt_gets_no_warning(content):
+    assert J not in fired("a.rs", content)
+
+
 @pytest.mark.parametrize("rule,path,content", WEAK)
 def test_weak_choice_warns(rule, path, content):
     assert fired(path, content) == [rule]
@@ -463,6 +606,11 @@ def test_test_files_get_no_warning():
     "createHmac(", "secret + ", "a::", "strings.string(", "req.headers.token == ", "\t{\n",
     "mac := hmac.New(sha256.New, k)\nsum := mac.Sum(nil)\nif a == b {}\n", "x, pass, ok := r.BasicAuth()\n",
     ".salt=salt=", "\n  .salt(salt = x)", "a.b(c)(",
+    "hostVerifier: (", "hostVerifier(k) {\n", "HostKeyCallback: func(", "fn check_server_key(", "asyncssh.connect(",
+    "StrictHostKeyChecking=no in", "# StrictHostKeyChecking=no\n", "def missing_host_key(self): #", "insecure_decode::<",
+    "let t = insecure_decode::<Claims>(tok);\n",
+    "def missing_host_key(self):\n  #\n", "def missing_host_key(a):\n (((", "hostVerifier: k => {'", "StrictHostKeyChecking=no search(",
+    "HostKeyCallback" + "\n" * 2000, "hostVerifier=function" + "\n" * 2000, "hostVerifier: ((a)", "fn check_server_key\n\n",
 ])
 def test_repeated_openings_stay_quick(unit):
     start = time.monotonic()
