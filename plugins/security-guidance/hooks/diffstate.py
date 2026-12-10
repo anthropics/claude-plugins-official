@@ -952,6 +952,8 @@ def _cut_reviewed_shas(p, f):
     if len(merged) >= len(data) or os.fstat(f.fileno()).st_size != len(data):
         return
     with open(p, "r+b", buffering=0, opener=_open_own_file) as g:
+        if not os.path.samestat(os.fstat(f.fileno()), os.fstat(g.fileno())):
+            return  # another file by now
         if g.write(merged) == len(merged) and os.fstat(g.fileno()).st_size == len(data):
             g.truncate(len(merged))
 
