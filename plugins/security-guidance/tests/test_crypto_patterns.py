@@ -320,17 +320,10 @@ MORE_GOOD = [
 ]
 
 
-# Too short or old an algorithm, which says nothing about how it is used.
-STRENGTH = {"short_key", "tls_1_2_allowed", "short_cipher_key", "short_signing_hash"}
-
-
-def mistakes(path, content):
-    return [rule for rule in fired(path, content) if rule not in STRENGTH]
-
-
 @pytest.mark.parametrize("rule,path,content", BAD + MORE_BAD)
 def test_mistake_warns(rule, path, content):
-    assert mistakes(path, content) == [rule]
+    # Fernet is AES-128, so the key written into it is short as well.
+    assert fired(path, content) == [rule] + ["short_cipher_key"] * ("Fernet(" in content)
 
 
 @pytest.mark.parametrize("path,content", GOOD + MORE_GOOD)
@@ -353,7 +346,11 @@ WEAK = [
     ("short_cipher_key", "a.ts", "subtle.generateKey({ name: 'AES-GCM', length: 128 }, true, ['encrypt'])"),
     ("short_cipher_key", "a.py", "AESGCM.generate_key(bit_length=128)"),
     ("short_cipher_key", "a.py", "box = Fernet(load_key())"),
-    ("short_cipher_key", "a.go", "CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}"),
+    ("short_cipher_key", "a.py", "Fernet(key).encrypt(a)\nFernet(key).decrypt(b)"),
+    ("short_cipher_key", "a.ts", "const ALG = 'AES-128-GCM';\ncreateCipheriv(ALG, key, iv);"),
+    ("weak_key_size", "a.ts", "crypto.createDiffieHellman(1024)"),
+    ("old_tls_version", "a.go", "cfg.MinVersion = tls.VersionTLS10"),
+    ("old_tls_version", "a.ts", "tls.DEFAULT_MIN_VERSION = 'TLSv1'"),
     ("short_cipher_key", "a.rs", "Aes128Gcm::new(&key)"),
     ("short_signing_hash", "a.ts", "jwt.sign(body, key, { algorithm: 'ES256' })"),
     ("weak_key_size", "a.go", "rsa.GenerateKey(rand.Reader, 1024)"),
@@ -372,8 +369,42 @@ WEAK = [
     ("short_signing_hash", "a.py", "key.sign(data, ec.ECDSA(hashes.SHA256()))"),
     ("short_signing_hash", "a.go", "rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])"),
     ("short_signing_hash", "a.py", "hashlib.pbkdf2_hmac('sha256', pw, salt, 600000)"),
+    ("quantum_weak_key", "a.ts", "generateKeyPairSync('x25519')"),
+    ("quantum_weak_key", "a.ts", "generateKeyPairSync('ec', { namedCurve: 'P-256' })"),
+    ("quantum_weak_key", "a.ts", "subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [])"),
+    ("quantum_weak_key", "a.py", "ed25519.Ed25519PrivateKey.generate()"),
+    ("quantum_weak_key", "a.py", "ec.generate_private_key(ec.SECP256R1())"),
+    ("quantum_weak_key", "a.go", "ed25519.GenerateKey(rand.Reader)"),
+    ("quantum_weak_key", "a.go", "ecdh.X25519().GenerateKey(rand.Reader)"),
+    ("quantum_weak_key", "a.go", "ecdsa.GenerateKey(elliptic.P256(), rand.Reader)"),
+    ("quantum_weak_key", "a.rs", "use ed25519_dalek::{\n    SigningKey,\n};\nlet k = SigningKey::generate(&mut OsRng);"),
+    ("quantum_weak_key", "a.ts", "generateKeyPairSync('ec', { namedCurve: 'secp224r1' })"),
+    ("quantum_weak_key", "a.py", "ec.generate_private_key(curve=ec.SECP256R1())"),
+    ("quantum_weak_key", "a.py", "# TODO: move to ML-KEM\nX25519PrivateKey.generate()"),
+    ("quantum_weak_key", "a.go", "mlkem.GenerateKey1024()\ned25519.GenerateKey(rand.Reader)"),
+    ("short_signing_hash", "a.py", "key.sign(m, padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=n), hashes.SHA256())"),
+    ("short_signing_hash", "a.ts", "jwt.sign({ exp: Math.floor(Date.now() / 1000) + 3600 }, key, { algorithm: 'RS256' })"),
+    ("short_cipher_key", "a.py", "# encrypts and decrypts saved tokens\nself.fernet = Fernet(key)"),
+    ("small_post_quantum_key", "a.go", "mlkem.GenerateKey768()"),
+    ("small_post_quantum_key", "a.ts", "ml_dsa65.keygen(seed)"),
+    ("small_post_quantum_key", "a.ts", "generateKeyPairSync('ml-kem-768')"),
+    ("small_post_quantum_key", "a.py", "oqs.Signature('ML-DSA-65')"),
+    ("small_post_quantum_key", "a.rs", "MlKem768::generate(&mut rng)"),
 ]
 STRONG = [
+    ("a.go", "mlkem.GenerateKey1024()"),
+    ("a.ts", "ml_dsa87.keygen(seed)"),
+    ("a.ts", "subtle.importKey('spki', k, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])"),
+    ("a.rs", "use ed25519_dalek::{Signature, Verifier, VerifyingKey};"),
+    ("a.go", "ecdh.X25519().NewPublicKey(peer)"),
+    ("a.go", "mldsa65.Verify(pk, msg, nil, sig)"),
+    ("a.ts", "ml_dsa65.verify(sig, msg, pk)"),
+    ("a.go", "mlkem.NewEncapsulationKey768(peer)"),
+    ("a.rs", "fn load(b: &[u8; 32]) -> ed25519_dalek::SigningKey"),
+    ("a.ts", "const k = subtle.generateKey(alg, true, uses)\nsubtle.importKey('raw', d, { name: 'ECDH', namedCurve: 'P-256' }, false, [])"),
+    ("a.py", "text = Fernet(encryption_key).decrypt(token)"),
+    ("a.py", "key.sign(m, ec.ECDSA(hashes.SHA512()))\ndigest = hashes.Hash(hashes.SHA256())"),
+    ("a.go", "dk, _ := mlkem.GenerateKey1024()\nx, _ := ecdh.X25519().GenerateKey(rand.Reader)"),
     ("a.go", "rsa.GenerateKey(rand.Reader, 3072)"),
     ("a.py", "rsa.generate_private_key(public_exponent=65537, key_size=4096)"),
     ("a.go", "tls.Config{MinVersion: tls.VersionTLS13}"),
@@ -398,6 +429,13 @@ STRONG = [
     ("a.py", "public_key.verify(sig, data, ec.ECDSA(hashes.SHA256()))"),
     ("a.ts", "subtle.encrypt({ name: 'AES-CTR', length: 128, counter }, key, data)"),
     ("a.py", "text = Fernet(key).decrypt(token)"),
+    ("a.py", "# the encrypted blob\ntext = Fernet(key).decrypt(encrypted_token)"),
+    ("a.rs", "Aes128Gcm::new(&key).decrypt(nonce, encrypted.as_ref())"),
+    ("a.go", "CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}"),
+    ("a.ts", "subtle.sign({ name: 'HMAC', hash: 'SHA-256' }, key, data)"),
+    ("a.ts", "subtle.sign({ hash: 'SHA-256', name: 'HMAC' }, key, data)"),
+    ("a.py", "jwt.encode(p, k, algorithm='RS512')\njwt.decode(t, pub, algorithms=['RS256'])"),
+    ("a.go", "key := pbkdf2.Key(pw, salt, 600000, 32, sha512.New)\nmac := hmac.New(sha256.New, key)"),
     ("a.rs", "Aes128Gcm::new(&key).decrypt(nonce, ct)"),
     ("a.go", "aead, _ := chacha20poly1305.NewX(key)\naead.Seal(nonce, nonce, data, nil)"),
 ]

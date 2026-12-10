@@ -399,6 +399,8 @@ class RuleId(IntEnum):
     SHORT_CIPHER_KEY = 39
     SHORT_SIGNING_HASH = 40
     SHORT_KEY = 41
+    QUANTUM_WEAK_KEY = 42
+    SMALL_POST_QUANTUM_KEY = 43
 
 
 _RULE_NAME_TO_ID = {
@@ -443,6 +445,8 @@ _RULE_NAME_TO_ID = {
     "short_cipher_key": RuleId.SHORT_CIPHER_KEY,
     "short_signing_hash": RuleId.SHORT_SIGNING_HASH,
     "short_key": RuleId.SHORT_KEY,
+    "quantum_weak_key": RuleId.QUANTUM_WEAK_KEY,
+    "small_post_quantum_key": RuleId.SMALL_POST_QUANTUM_KEY,
 }
 
 # Fail loudly at import time if a pattern is added without a RuleId.
