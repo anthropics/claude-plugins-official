@@ -7,7 +7,7 @@ rules:
     verdict: { claude: comments, seats: [{ count: 2, from: anthropics/core-apps }] }
     override:
       - { if: "claude/code_review = pass", verdict: { claude: approves, seats: [{ count: 1, from: anthropics/core-apps }] } }
-  - purpose: "A change to the approval rules takes two members of the owning team."
-    paths: ["**/.claude/**"]
+  - purpose: "A change to the approval rules or the plugin manifest, such as a version bump, takes two members of the owning team, one of whom can be its author."
+    paths: ["**/.claude/**", "**/.claude-plugin/**"]
     nested: inherit
     verdict: { claude: comments, seats: [{ count: 2, from: anthropics/core-apps }] }
