@@ -24,22 +24,25 @@ def _files():
     return files + [("src/handler.py", "@@ -0,0 +1,2 @@\n+def run(cmd):\n" + SINK + "\n")]
 
 
-def _text(contents):
-    return "".join(c if isinstance(c, str) else "".join(b["text"] for b in c)
-                   for c in contents)
+@pytest.fixture
+def contents():
+    """The content of each message the stages sent, as it was sent."""
+    return []
 
 
 @pytest.fixture
-def prompts(sdk, monkeypatch):  # noqa: F811
-    """What each stage of the review was given: a list of message contents."""
+def prompts(sdk, monkeypatch, contents):  # noqa: F811
+    """The text each stage of the review was given."""
     module, seen = sys.modules["claude_agent_sdk"], []
     answer = module.query
 
     async def query(prompt, options):
-        contents = [prompt] if isinstance(prompt, str) else [
+        sent = [prompt] if isinstance(prompt, str) else [
             m["message"]["content"] async for m in prompt]
-        seen.append(contents)
-        text = _text(contents)
+        contents.extend(sent)
+        text = "".join(c if isinstance(c, str) else "".join(b["text"] for b in c)
+                       for c in sent)
+        seen.append(text)
         async for msg in answer(text, options):
             yield msg
 
@@ -54,15 +57,15 @@ def test_every_stage_reads_the_same_diff(prompts, tmp_path):
     assert len(diff) > 8000
     assert len(prompts) == 3
     for prompt in prompts:
-        assert diff in _text(prompt)
-    assert "adversarially try to DISPROVE" in _text(prompts[-1])
+        assert diff in prompt
+    assert "adversarially try to DISPROVE" in prompts[-1]
 
 
-def test_the_repeat_of_the_first_look_starts_with_the_same_block(prompts, tmp_path):
+def test_the_repeat_of_the_first_look_starts_with_the_same_block(prompts, contents, tmp_path):
     """The API reads a block it has seen from its cache, at a tenth of the price."""
     files = _files()
     llm.agentic_review(str(tmp_path), files, [name for name, _ in files])
-    (first,), (repeat,), (refute,) = prompts
+    first, repeat, refute = contents
     assert isinstance(first, str) and isinstance(refute, str)
     assert [set(block) for block in repeat] == [{"type", "text"}] * 2
     assert repeat[0]["text"] == first
@@ -74,7 +77,7 @@ def test_a_cut_file_is_marked_in_both_looks(prompts, tmp_path):
     llm.agentic_review(str(tmp_path), [("big.py", big)], ["big.py"])
     shown = llm._cap_files_for_prompt([("big.py", big)])[0][1]
     assert len(shown) < len(big)
-    assert all(shown in _text(prompt) for prompt in prompts)
+    assert all(shown in prompt for prompt in prompts)
 
 
 def test_importable_prompt_has_the_whole_diff():
