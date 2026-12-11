@@ -17,6 +17,7 @@ plugin does. Claude Code removes it when the plugin is uninstalled.
 """
 from __future__ import annotations
 
+import errno
 import importlib.util
 import json
 import os
@@ -126,7 +127,7 @@ PIP_TIMEOUT_COOLDOWN_SEC = 3600
 
 # How long to skip rebuilds after a build failed in any other way: a package
 # index that answers 403, no network, pip's own read timeout, a full disk.
-# Each attempt deletes and writes the whole venv again, at every SessionStart
+# Each attempt downloads and writes the whole venv again, at every SessionStart
 # and every 5 minutes from the tool hooks, for as long as the cause lasts.
 # Short after the first failure, so one hiccup costs little, then doubled for
 # each failure in a row: 10, 20, 40, 80 and 160 minutes, then 4 hours.
@@ -158,6 +159,7 @@ SDK_BOOTSTRAP_PHASE_CODES = {
     "pip":  3,  # pip install
     "main": 4,  # uncaught exception above main()
     "pip_target": 5,  # `pip install --target` fallback (venv ensurepip failed)
+    "swap": 6,  # putting a finished rebuild in the place of the old install
 }
 SDK_BOOTSTRAP_ERR_CODES = {
     "pip_no_match":         1,
@@ -241,7 +243,7 @@ SDK_BOOTSTRAP_EXC_CODES = {
 def _encode_phase(s):
     """Map err_phase string to its telemetry integer code, or 0 if unset.
     Empty/None → 0 lets `if encoded:` cleanly skip emission. Per
-    SDK_BOOTSTRAP_PHASE_CODES, valid codes are 1-4."""
+    SDK_BOOTSTRAP_PHASE_CODES, valid codes are 1-6."""
     return SDK_BOOTSTRAP_PHASE_CODES.get((s or "").strip(), 0)
 
 
@@ -603,8 +605,7 @@ def _probe_sdk(cmd, site_dir) -> int | None:
     """Exit code of an import probe, or None when it could not be run. A probe
     that ran out of time, or was killed, says nothing about the install: on a
     busy machine the import alone can take longer. One whose files are all
-    there then counts as healthy (0). Rebuilding it starts by deleting it, and
-    a session that ends before the build does leaves nothing behind."""
+    there then counts as healthy (0): rebuilding it takes a download."""
     global _probe_undecided
     try:
         done = subprocess.run(
@@ -870,6 +871,106 @@ def _delete_folder(path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
+# ─── rebuilding ─────────────────────────────────────────────────────────────
+#
+# A rebuild over a complete install is made in a folder of its own, and takes
+# the old one's place once it is finished. The import check can be wrong about
+# an install, and a rebuild can fail, or be stopped when a print run ends:
+# made in place, it would by then have deleted what was there. Nothing in an
+# install but the start-up scripts, which are not used, names its own folder,
+# so it can be renamed. The names here, with a digit added, are not longer
+# than the final one, as with _OLD_INSTALLS.
+_NEW_VENV = "new-sdk-"
+_OLD_VENV = "old-sdk-"
+# How long a rename is tried on Windows, where it fails while a program, a
+# virus scanner for one, has a file in the folder open.
+_RENAME_TIMEOUT_SEC = 10
+
+
+def _free_name(state_dir, prefix) -> Path:
+    """A folder name that nothing has: what a rebuild left may be impossible
+    to delete."""
+    for digit in range(10):
+        path = Path(state_dir) / f"{prefix}{digit}"
+        if not os.path.lexists(path):
+            return path
+    raise FileExistsError(errno.EEXIST, "no free name for a rebuild")
+
+
+def _build_folder(state_dir) -> Path:
+    """Where to build the venv."""
+    venv = Path(state_dir) / "agent-sdk-venv"
+    # A link in place of the install is its owner's way to keep it elsewhere.
+    if _is_there(venv) and any(map(agent_sdk_complete, _site_dirs(venv))):
+        return _free_name(state_dir, _NEW_VENV)
+    return venv
+
+
+def _site_dirs(venv) -> list[str]:
+    return [str(d) for pattern in ("lib/python*/site-packages", "Lib/site-packages")
+            for d in Path(venv).glob(pattern)]
+
+
+def _rename(src, dst) -> None:
+    deadline = time.monotonic() + _RENAME_TIMEOUT_SEC
+    while True:
+        try:
+            return os.rename(src, dst)
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() > deadline:
+                raise
+        time.sleep(0.5)
+
+
+def _swap_in(new, venv) -> None:
+    """Put a finished rebuild in the place of the install."""
+    if not any(map(_importable_from, _site_dirs(new))):
+        raise RuntimeError("the rebuilt SDK cannot be imported")
+    old = _free_name(venv.parent, _OLD_VENV)
+    _rename(venv, old)
+    try:
+        _rename(new, venv)
+    except BaseException:
+        _rename(old, venv)
+        raise
+    _delete_folder(old)
+
+
+def _clear_stopped_rebuild(state_dir) -> None:
+    """Delete what a rebuild that was stopped has left. If that was between
+    its two renames, put an install back first."""
+    state_dir = Path(state_dir)
+
+    def left(prefix):
+        return sorted(d for d in state_dir.glob(prefix + "[0-9]") if _is_there(d))
+    if not left(_NEW_VENV) and not left(_OLD_VENV):
+        return
+    lock = state_dir / "agent-sdk-venv.building"
+    try:
+        if _build_is_running(lock) or not _take_build_lock(lock):
+            return
+        try:
+            venv, old = state_dir / "agent-sdk-venv", left(_OLD_VENV)
+            if old and not os.path.lexists(venv):
+                # The new one is finished by then.
+                _rename((left(_NEW_VENV) or old)[0], venv)
+            for folder in left(_NEW_VENV) + left(_OLD_VENV):
+                _delete_folder(folder)
+        finally:
+            _drop_build_lock(lock)
+    except OSError:
+        pass
+
+
+def _still_building(sentinel) -> None:
+    """The age of the lock file is all that a second session on Windows has
+    to go by."""
+    try:
+        os.utime(sentinel)
+    except OSError:
+        pass
+
+
 def _run_pip_install(cmd, state_dir):
     """Run a `pip install` command under the timeout, with its temp files in
     a folder of ours. Raises what subprocess.run(check=True) raises. Falls
@@ -1086,9 +1187,11 @@ def _bootstrap() -> tuple[int, str, str]:
         except OSError:
             pass
     _sweep_pip_temp(_resolve_state_dir())
+    _clear_stopped_rebuild(_resolve_state_dir())
     if _default_state_dir() != _resolve_state_dir():
         # What a killed install left there before the data folder was used.
         _sweep_pip_temp(_default_state_dir())
+        _clear_stopped_rebuild(_default_state_dir())
     # The SDK only serves the LLM reviews. With those switched off, or the
     # whole plugin (SECURITY_GUIDANCE_DISABLE=1), a venv of a few hundred MB
     # would be built for code that never runs, and the notice below would
@@ -1171,6 +1274,7 @@ def _bootstrap() -> tuple[int, str, str]:
     err_phase = ""
     err_kind = ""
     we_own_sentinel = False
+    build = venv
     try:
         make_state_dir(str(state_dir))
         # O_EXCL makes the sentinel an atomic lock — if two SessionStarts
@@ -1178,9 +1282,10 @@ def _bootstrap() -> tuple[int, str, str]:
         if not _take_build_lock(sentinel):
             return SKIP_SENTINEL, "", ""
         we_own_sentinel = True
+        build = _build_folder(state_dir)
         err_phase = "venv"
         subprocess.run(
-            [sys.executable, "-m", "venv", "--clear", str(venv)],
+            [sys.executable, "-m", "venv", "--clear", str(build)],
             capture_output=True, timeout=60, check=True, cwd=_spawn_cwd(),
             # venv starts a pip in the new folder, and that asks for rustc's
             # version too. With no toolchain of this name rustup starts none.
@@ -1202,15 +1307,20 @@ def _bootstrap() -> tuple[int, str, str]:
         # --prefer-binary tells pip to pick it. Cross-platform safe: no-op
         # on platforms where the latest version already has a wheel.
         err_phase = "pip"
+        _still_building(sentinel)
         # --no-cache-dir trims pip's peak memory (no cache read/write/unpack
         # buffering) — helps marginal low-memory machines get under the OOM
         # threshold that kills the dominant Linux builds (CCR repro).
         _run_pip_install(
-            [str(venv_py), "-m", "pip", "install", "--quiet",
+            [str(build / venv_py.relative_to(venv)), "-m", "pip", "install", "--quiet",
              "--disable-pip-version-check", "--prefer-binary", "--no-cache-dir",
              "claude-agent-sdk"],
             state_dir,
         )
+        if build != venv:
+            err_phase = "swap"
+            _still_building(sentinel)
+            _swap_in(build, venv)
         return BUILT, "", ""
     except subprocess.CalledProcessError as e:
         # Signal kill (OOM-killer SIGKILL / RLIMIT_AS SIGSEGV) — rc<0, empty
@@ -1302,9 +1412,14 @@ def _bootstrap() -> tuple[int, str, str]:
         # isn't blocked by it); _build_via_target does the target install.
         if err_kind == "venv_ensurepip_fail":
             if we_own_sentinel:
+                if build != venv:
+                    _delete_folder(build)
                 _drop_build_lock(sentinel)
                 we_own_sentinel = False
-            return _build_via_target(state_dir)
+            result = _build_via_target(state_dir)
+            if build != venv and result[0] == BUILT_TARGET:
+                _delete_folder(venv)  # nothing uses it any more
+            return result
         return BUILD_FAILED, err_phase, err_kind
     except subprocess.TimeoutExpired:
         # Only the download is known to repeat; a slow `python -m venv` is
@@ -1329,6 +1444,10 @@ def _bootstrap() -> tuple[int, str, str]:
         # a third concurrent SessionStart `venv --clear` over the in-flight
         # build.
         if we_own_sentinel:
+            # Gone already if the rebuild worked. Kept where neither install
+            # could be put in place: the next start tries that again.
+            if build != venv and os.path.lexists(venv):
+                _delete_folder(build)
             _drop_build_lock(sentinel)
 
 
