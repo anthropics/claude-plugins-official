@@ -66,3 +66,19 @@ def test_importable_prompt_has_the_whole_diff():
     raw = "+padding\n" * review_api.DIFF_TOTAL_BYTES
     prompt = review_api.build_refute_prompt([{"filePath": "a.py"}], raw)
     assert len(prompt) < 2 * review_api.DIFF_TOTAL_BYTES and "diff truncated" in prompt
+
+
+def test_both_second_look_prompts_give_the_same_rules(prompts, tmp_path):
+    files = [("tools/run.py", "@@ -0,0 +1 @@\n" + SINK + "\n")]
+    llm.agentic_review(str(tmp_path), files, ["tools/run.py"])
+
+    def rules(prompt):
+        return prompt.partition("Now adversarially try")[2]
+
+    ours = rules(prompts[-1])
+    assert ours == rules(review_api.build_refute_prompt([{}], ""))
+    # A script or an example is judged like other code; only test data is not.
+    for folder in ("scripts/", "dev/", "tools/", "examples/"):
+        assert folder not in ours
+    assert "under testdata/ or fixtures/" in ours
+    assert "is not evidence" in ours
