@@ -154,6 +154,17 @@ def test_stopped_rebuild_goes_also_with_the_reviews_off(build, monkeypatch):
     assert _names(build.state) == []
 
 
+@pytest.mark.parametrize("name", ["new-sdk-0", "old-sdk-0"])
+def test_only_the_folder_in_use_is_tidied(build, tmp_path, monkeypatch, name):
+    """Not the state dir where the SDK is installed in the data folder."""
+    data = tmp_path / "data"
+    _put(data / "agent-sdk-venv", "")
+    _put(build.state / name, NEW)
+    monkeypatch.setattr(boot, "_resolve_state_dir", lambda: str(data))
+    assert boot.main()[0] == boot.NOOP_VENV
+    assert _names(build.state) == [name]
+
+
 @pytest.mark.parametrize("finished", [True, False])
 def test_stopped_between_the_renames(build, finished):
     """The install had been moved away, the new one not yet put there."""

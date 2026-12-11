@@ -1191,7 +1191,6 @@ def _bootstrap() -> tuple[int, str, str]:
     if _default_state_dir() != _resolve_state_dir():
         # What a killed install left there before the data folder was used.
         _sweep_pip_temp(_default_state_dir())
-        _clear_stopped_rebuild(_default_state_dir())
     # The SDK only serves the LLM reviews. With those switched off, or the
     # whole plugin (SECURITY_GUIDANCE_DISABLE=1), a venv of a few hundred MB
     # would be built for code that never runs, and the notice below would
