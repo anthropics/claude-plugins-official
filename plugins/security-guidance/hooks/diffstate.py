@@ -929,9 +929,20 @@ def _append_reviewed_shas(repo_root, shas, vulns_found=0):
         pass
 
 
+def _row_count(row):
+    """The findings a row of the record counts, 0 for one in another form."""
+    fields = row.split(b"\t")
+    try:
+        return int(fields[3]) if len(fields) == 4 else 0
+    except ValueError:
+        return 0
+
+
 def _cut_reviewed_shas(p, f):
     """Bring the record, open and locked as `f`, down to one row per sha and
-    _REVIEWED_SHAS_CAP rows, the newest. Readers and, when the lock was not
+    _REVIEWED_SHAS_CAP rows, the newest. A row keeps the highest count of
+    findings any of its sha's had: a push review counts a commit again that a
+    commit review has, and is told not to repeat its findings. Readers and, when the lock was not
     to be had, other writers do not wait for it: the rows are written over
     the old ones and the rest cut off after that, if nothing was added."""
     f.seek(0)
@@ -945,8 +956,12 @@ def _cut_reviewed_shas(p, f):
     kept = {}
     for ln in reversed(lines):
         sha = ln.split(b"\t", 1)[0].strip()
-        if sha and sha not in kept:
+        if not sha:
+            continue
+        if sha not in kept:
             kept[sha] = ln if ln.endswith(b"\n") else ln + b"\n"
+        elif _row_count(ln) > _row_count(kept[sha]) and kept[sha].count(b"\t") == 3:
+            kept[sha] = b"%s\t%d\n" % (kept[sha].rsplit(b"\t", 1)[0], _row_count(ln))
     merged = b"".join(list(kept.values())[:_REVIEWED_SHAS_CAP][::-1])
     # Not longer: it goes over what is there.
     if len(merged) >= len(data) or os.fstat(f.fileno()).st_size != len(data):
