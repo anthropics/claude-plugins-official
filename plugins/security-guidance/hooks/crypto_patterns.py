@@ -66,6 +66,10 @@ def _prepared(check):
     return run
 
 
+def _without_comment_lines(text):
+    return re.sub(r"(?m)^[ \t]*(?:#(?![\[\w!])|//)[^\n]*", "", text)
+
+
 def _indent(line):
     return len(line) - len(line.lstrip())
 
@@ -441,8 +445,30 @@ def hash_as_mac(text):
 # A JWT that is not signed, or that chooses how it is checked
 # ---------------------------------------------------------------------------
 
+# Calls of the jsonwebtoken crate, the first by its names in older versions too.
+_RUST_UNCHECKED_READ = (
+    r"(?<!fn )\b(?:dangerous_(?:insecure|unsafe)_decode(?:_with_validation)?|insecure_decode(?:_claims)?)(?:::<[^\n()]{1,80}>)?\(")
+_RUST_CHECK_OFF = r"\.insecure_disable_signature_validation\(\)"
+# A token, a key and what to check.
+_RUST_READ = r"(?<!fn )(?<![\w.:])(?:jsonwebtoken::|jwt::)?decode(?:::<[^\n()]{1,80}>)?\((?=[^;,]{1,200},[^;,]{1,200},)"
+
+
+def _rust_jwt_not_verified(text):
+    if "insecure_" not in text and "unsafe_decode" not in text or not re.search(r"(?i)jwt|jsonwebtoken|claims", text):
+        return False
+    text = _without_comment_lines(text)
+    off = len(re.findall(_RUST_CHECK_OFF, text))
+    if not off and not re.search(_RUST_UNCHECKED_READ, text):
+        return False
+    # Reading the token before a second call checks it is fine, and so is reading only when it ends.
+    used = set(re.findall(r"\bclaims\.(\w+)", text))
+    return len(re.findall(_RUST_READ, text)) <= off and not (used and used <= {"exp", "iat"})
+
+
 @_prepared
 def jwt_not_verified(text):
+    if _rust_jwt_not_verified(text):
+        return True
     if re.search(
             r"\bjwt\.(?:verify|decode)\([^;]{0,200}\balgorithms\s*[:=]\s*\[[^\]]{0,100}[\x22\x27]none[\x22\x27]"
             r"|\bUnsecuredJWT\.decode\(|\bInsecureSkipSignatureCheck:\s*true|\breturn jwt\.UnsafeAllowNoneSignatureType\b"
@@ -509,8 +535,108 @@ def fallback_key(text):
 # A server whose identity is not checked, in forms tls_verification_disabled does not know
 # ---------------------------------------------------------------------------
 
+# The start of a function that may check an SSH host key, and how it accepts one.
+_JS_ARGS = r"\((?:[^(){}]|\([^(){}]{0,80}\)){0,200}\)"
+_HOST_KEY_FUNCTIONS = (
+    (r"\bhostVerifier(?:\s{0,9}(?::\s{0,9}\w+)?[:=]\s{0,9}(?:function\b\s{0,9}\w*)?)?\s{0,9}"
+     rf"(?:{_JS_ARGS}|(?<=[:=\s])\w+(?=\s{{0,9}}=>))(?:\s{{0,9}}:\s{{0,9}}[\w<>]+)?(?:\s{{0,9}}=>)?\s{{0,9}}\{{",
+     r"\breturn true\b|\b(?:return )?(?:cb|callback|done|next|verify|accept)\(true\)"),
+    (r"\bHostKeyCallback(?:\s{0,9}(?::?=|:|\{\s{0,99}return\b))?\s{0,9}(?:ssh\.HostKeyCallback)?\(?\s{0,9}func\([^{}]{0,200}\{", r"\breturn nil\b"),
+    (r"\bfn check_server_key\b[^{};]{0,400}\{", r"\b(?:return )?Ok\(\(?(?:self, )?true\)|\bfinished_bool\(true\)"),
+)
+# Any of these may be the check, or keep the key for one.
+_MAY_CHECK = re.compile(
+    r"\b(?:if|match|switch|case|false|Err|throw|panic|known_hosts|else|err)\b|[!=]=|&&|\|\||\?|(?i:equal|compare|verif|trust|check_|learn_)"
+    r"|=(?!>)|\breturn\s+[^\s;}]|<-|\b(?:send|lock|set|emit|resolve|insert|push|has|get|includes|add|append|write\w*)\(")
+_SSH_OPTION = re.compile(
+    r"(?i)(?:(?<![a-z])|(?<=-o)|(?<=\\[nrt]))StrictHostKeyChecking(?:\\?[\x22\x27]?\s*[=:,]\s*\\?[\x22\x27]?|\s+)(?:no|off|false)(?![\w-])")
+# Looking for the option in a command, or saying not to use it.
+_LOOKS_FOR = re.compile(
+    r"(?i)(?:(?:contains|includes|index_?of|match\w*|test|search|find\w*|count|prefix|suffix|starts_?with|ends_?with|replace\w*|remove|discard|compile)\([^)\n]{0,60}|[!=]==?\s*|\bcase\s+)"
+    r"[rb]?[\x22\x27`][^\x22\x27`\n]{0,40}$"
+    r"|\b(?:blocked|blocklist|denied|deny|forbid\w*|disallow\w*|banned|rejected|never|avoid|do not|don't|raise|throw|panic)(?![a-z(])"
+    r"|(?:^|\s)(?:#|//)\s[^\x22\x27`]*$|^\s*/?\*\s")
+
+
+def _inside(text, start, pair="{}", comment="//"):
+    """The text from `start`, just after an opening bracket, up to its closing one, without comments and texts."""
+    body = re.sub(r"\x22(?:[^\x22\\\n]|\\.)*\x22|\x27(?:[^\x27\\\n]|\\.){2,}\x27|`[^`]*`|" + comment + r"[^\n]*", "0", text[start:start + 3000])
+    depth = 1
+    for m in re.finditer("[" + re.escape(pair) + "]", body):
+        depth += 1 if m.group() == pair[0] else -1
+        if not depth:
+            return body[:m.start()]
+    return ""
+
+
+def _accepts_any_key(text):
+    """A paramiko policy that does nothing but log the key."""
+    for m in re.finditer(r"\bdef missing_host_key\([^)]{0,200}\)[^:\n]{0,40}:", text):
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        depth = _indent(text[line_start:m.start()] + "x")
+        rest = text[m.end():m.end() + 2000]
+        # Brackets and texts that go over more than one line are not statements.
+        rest = re.sub(r"\x22{3}[^\x22]*\x22{3}|\x22[^\x22\n]*\x22|\x27[^\x27\n]*\x27|#[^\n]*", "0", rest)
+        for _ in range(3):
+            rest = re.sub(r"\([^()]*\)", "@", rest)
+        body, ends = [], False
+        for number, line in enumerate(rest.split("\n")):
+            if line.strip() and number and _indent(line) <= depth:
+                ends = True
+                break
+            body.append(line.strip())
+        body = list(filter(None, body))
+        # An edit can stop before the rest of the method.
+        ends = ends or body and re.match(r"pass|return|\.\.\.", body[-1])
+        if body and ends and all(re.fullmatch(
+                r"0|pass|return(?: None| True)?|\.\.\.|print@|(?:\w+\.)*(?:_?log|warn|warning|info|debug|error)@"
+                r"|client\.(?:_host_keys|get_host_keys@)\.add@", line) for line in body):
+            return True
+    return False
+
+
+def _ssh_host_key_not_checked(text):
+    lower = text.lower()
+    if not any(word in lower for word in ("hostkey", "host_key", "known_hosts", "knownhosts", "server_key", "hostverifier", "nocheck")):
+        return False
+    text = _without_comment_lines(text)
+    if re.search(
+            # In JavaScript, a promise counts as a yes whatever it resolves to.
+            rf"\bhostVerifier\s*(?::\s*\w+\s*)?[:=]\s*(?:async\b|(?:\w+|{_JS_ARGS})\s*(?::\s*\w+\s*)?=>\s*(?:true\b(?!\s*[&|?=])|\w+\(true\)))"
+            r"|\basync\s+hostVerifier\s*\("
+            r"|\bKnownHosts::Accept\b|\bServerCheckMethod::NoCheck\b|\bcnopts\.hostkeys\s*=\s*None\b"
+            r"|\bset_missing_host_key_policy\(\s*(?:\w+\.)*MissingHostKeyPolicy\b", text):
+        return True
+    none = r"\bknown_hosts\s*=\s*None\b(?!\s+if\b)"
+    if "asyncssh" in text and (
+            re.search(r"[\x22\x27]known_hosts[\x22\x27]\]?\s*[:=]\s*None\b(?!\s+if\b)", text)
+            or re.search(none, text) and any(
+                count < _MAX_NAMES and re.search(none, _inside(text, m.end(), "()", "#"))
+                for count, m in enumerate(re.finditer(r"\basyncssh\.\w+\(", text)))):
+        return True
+    for count, m in enumerate(_SSH_OPTION.finditer(text)):
+        if count == _MAX_NAMES:
+            break
+        before = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+        # Then "in", as in `"..." in command`, or a regular expression's test.
+        if not _LOOKS_FOR.search(before) and not re.match(
+                r"[^\x22\x27\n]{0,40}(?:[\x22\x27]\s+(?:not\s+)?in\b|/\w*\.test\()", text[m.end():m.end() + 80]):
+            return True
+    for function, accepts in _HOST_KEY_FUNCTIONS:
+        for count, m in enumerate(re.finditer(function, text)):
+            if count == _MAX_NAMES:
+                break
+            body = _inside(text, m.end())
+            other = re.sub(accepts, " ", body)
+            if other != body and not _MAY_CHECK.search(other):
+                return True
+    return _accepts_any_key(text)
+
+
 @_prepared
-def tls_not_checked(text):
+def server_not_checked(text):
+    if _ssh_host_key_not_checked(text):
+        return True
     if re.search(
             r"\brejectUnauthorized\s*=\s*false|\.InsecureSkipVerify\s*=\s*true|\.InsecureIgnoreHostKey\(\)|\bset_missing_host_key_policy\([^\n]{0,40}(?:AutoAdd|Warning)Policy\b"
             r"|NODE_TLS_REJECT_UNAUTHORIZED(?:[\x22\x27]\]\s*=|[\x22\x27]?\s*:)\s*[\x22\x27]0"
@@ -706,8 +832,8 @@ CRYPTO_PATTERNS = [
     {
         "ruleName": "server_not_verified",
         "path_filter": _CODE,
-        "check": tls_not_checked,
-        "reminder": "⚠️ Security Warning: The server's certificate or SSH host key is not checked, so it can be impersonated. Trust its CA, or check the certificate or host key yourself.",
+        "check": server_not_checked,
+        "reminder": "⚠️ Security Warning: The server's certificate or SSH host key is not checked, so it can be impersonated. Trust its CA, or check the certificate yourself. For SSH, compare the key with one you already have, such as in known_hosts.",
     },
     {
         "ruleName": "timing_unsafe_compare",
