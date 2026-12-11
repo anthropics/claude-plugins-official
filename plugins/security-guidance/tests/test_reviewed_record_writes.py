@@ -67,10 +67,30 @@ def test_the_record_is_capped_and_keeps_the_newest(record):
 
 
 def test_a_sha_recorded_again_has_one_row(record):
-    for found in (1, 0):
-        diffstate._append_reviewed_shas("", [_sha("a"), _sha("b")], vulns_found=found)
+    for _ in range(2):
+        diffstate._append_reviewed_shas("", [_sha("a"), _sha("b")])
     lines = record.read_bytes().splitlines()
     assert len(lines) == 2 and all(ln.endswith(b"\t0") for ln in lines)
+
+
+@pytest.mark.parametrize("counts", [(3, 0), (0, 3), (1, 3, 0), (3, 1)])
+def test_a_row_keeps_the_findings_of_an_earlier_review(record, counts):
+    """A push review records again the commits that a commit review has (#7350)."""
+    for found in counts:
+        diffstate._append_reviewed_shas("", [_sha("a")], vulns_found=found)
+        diffstate._append_reviewed_shas("", [_sha("b")])
+    rows = [ln.split(b"\t") for ln in record.read_bytes().splitlines()]
+    assert {r[0].decode(): int(r[3]) for r in rows} == {_sha("a"): 3, _sha("b"): 0}
+    assert len(rows) == 2
+
+
+def test_rows_in_another_form_do_not_break_the_count(record):
+    sha = _sha("a").encode()
+    record.write_bytes(sha + b"\t1\t1\t2\n" + sha + b"\t1\t1\tx\n" + sha + b"\t1\n"
+                       + b"\t\t\t9\n" + sha + b"\n")
+    diffstate._append_reviewed_shas("", [_sha("a")])
+    rows = record.read_bytes().splitlines()
+    assert len(rows) == 1 and rows[0].split(b"\t")[0] == sha and rows[0].endswith(b"\t2")
 
 
 @pytest.fixture
