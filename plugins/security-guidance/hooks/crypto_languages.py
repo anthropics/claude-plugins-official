@@ -42,9 +42,10 @@ def _any(*regexes):
 
 # The start of a line that sets a variable or a field, with or without a type.
 _SET = r"(?<![\w.$>])(?:this\.|\$this->|self::|@{1,2})?\$?([A-Za-z_]\w*)(?:\s?:\s?[\w<>?\[\].]{1,40})?[ \t]{0,30}=(?![=>~])\s*"
-# The arguments of a call, or one of them, with the calls among them.
+# The arguments of a call, or one of them, with the calls among them. An argument starts at its first
+# character: if it could take the spaces before it too, a call over many lines would be very slow to search.
 _INNER = r"\((?:[^()\n]|\((?:[^()\n]|\([^()\n]{0,80}\)){0,80}\)){0,120}\)"
-_ARG = rf"(?:[^(),;\n{{\[]|{_INNER}|\{{[^{{}}]{{0,300}}\}}|\[[^\[\]]{{0,300}}\]){{1,80}}?"
+_ARG = rf"(?!\s)(?:[^(),;\n{{\[]|{_INNER}|\{{[^{{}}]{{0,300}}\}}|\[[^\[\]]{{0,300}}\]){{1,80}}?"
 _TEXT = r"(?:\x22[^\x22\n]*\x22|\x27[^\x27\n]*\x27)"
 
 
@@ -187,9 +188,16 @@ _csharp_compare = _unsafe_compare(
     rf"\b(?:Request|request|req)\.Headers\[{_HEADER_KEY}\](?:\.\w+(?:\(\))?)?|\b(?:Request|request|req)\.Query\[\x22{_CRED_KEY}\x22\]",
     rf"\bHeaders\.TryGetValue\({_HEADER_KEY},\s*out\s+[\w.?<>]+\s+(\w+)\)|\[FromHeader\([^)\n]{{0,30}}{_HEADER_KEY}\)\]\s*string\??\s+(\w+)",
     (r"\bnew HMAC\w+\(", r"\bSHA\d+\.Create\(", r"\.ComputeHash(?=\()"))
-_ruby_compare = _unsafe_compare(
+_ruby_unsafe_compare = _unsafe_compare(
     r"\bOpenSSL::HMAC\.\w+(?=\()",
     rf"\brequest\.(?:headers|env|cookies)\[{_QUOTED_KEY}\]|\brequest\.get_header\({_QUOTED_KEY}\)|\bparams\[(?::{_CRED_KEY}|{_QUOTED_KEY})\]|\bcookies\[:?[\x22\x27]?{_CRED_KEY}[\x22\x27]?\]")
+
+
+def _ruby_compare(text):
+    # This hashes the other value itself when it is compared with it.
+    return _ruby_unsafe_compare(re.sub(rf"\b[BS]Crypt::Password\.new{_INNER}\s*==", "", text))
+
+
 _php_compare = _unsafe_compare(
     r"\bhash_hmac(?=\()",
     rf"\$_(?:SERVER|GET|POST|REQUEST|COOKIE)\[{_QUOTED_KEY}\]|\$_SERVER\[[\x22\x27]PHP_AUTH_PW[\x22\x27]\]"
@@ -283,7 +291,7 @@ _csharp_nonce = _fixed_nonce(
     r"\bIV\b|Encrypt",
     rf"new byte\[\w*\](?:\s*{_BYTES})?|{_BYTES}|\b(?:\w+\.)*Encoding\.\w+\.GetBytes\(\x22[^\x22\n]+\x22\)|stackalloc byte\[\w+\]",
     r"(?:\.|[{,]\s*)IV\s*=\s*NONCE(?=\s*[;,}])|\.CreateEncryptor\([^;,\n]{1,60},\s*NONCE\s*\)"
-    rf"|\b(?i:\w*(?:aes|gcm|ccm|chacha)\w*)\.Encrypt\(\s*NONCE\s*,(?!\s*\d)|\.EncryptCbc\({_ARG},\s*NONCE\s*[,)]")
+    rf"|\b(?i:\w*(?:aes|gcm|ccm|chacha)\w*)\.Encrypt\(\s*NONCE\s*,(?!\s*\d)|\.EncryptCbc\(\s*{_ARG},\s*NONCE\s*[,)]")
 _ruby_nonce = _fixed_nonce(
     r"\.iv\b",
     r"\x22[^\x22#\n]+\x22(?:\s*\*\s*\w+)?|\x27[^\x27\n]+\x27(?:\s*\*\s*\w+)?",
@@ -393,7 +401,7 @@ _php_key = _key_in_code("|".join((
 # A signing key with a known value when its setting is missing
 # ---------------------------------------------------------------------------
 
-_KEY_SETTING = r"(?i:(?!\w*(?:_?id|_?file|_?path|_?name|_?alg\w*|public_?key)\b)\w*(?:jwt|hmac|signing|webhook|cookie|session)_?\w*(?:secret|key)\w*)"
+_KEY_SETTING = r"(?i:(?!\w*(?:_?id|_?file|_?path|_?name|_?alias|_?alg\w*|public_?key)\b)\w*(?:jwt|hmac|signing|webhook|cookie|session)_?\w*(?:secret|key)\w*)"
 _KNOWN = r"(?:string\.Empty\b|[\x22\x27])"
 
 
@@ -407,7 +415,7 @@ def _fallback(*regexes):
             held = list(re.finditer(_SET, _line(text, m.start()).split(m.group())[0]))
             name = held and _name(held[-1].group(1))
             if not empty or not name or not re.search(
-                    rf"!\s*{name}|\b\w*(?i:empty|blank|whitespace|notnull)\w*\(\s*{name}|{name}\??\.(?:empty\?|blank\?|present\?|isEmpty|isBlank|isNullOr\w+|length|Length)"
+                    rf"!\s*{name}|\b\w*(?i:empty|blank|whitespace|notnull)\w*\(\s*{name}|{name}\??\.(?:empty\?|blank\?|present\?|is(?:Not)?(?:Empty|Blank)|isNullOr\w+|length|Length)|\b(?:mb_)?strlen\(\s*{name}"
                     rf"|{name}\s*[!=]==?\s*(?:\x27\x27|\x22\x22)|\b(?:if|unless)\s*\(?\s*{name}\s*[):\n&|]", _scope(text, m.end())):
                 return True
         return False
@@ -557,7 +565,7 @@ _CHECKS = {
     "fallback_verification_key": {
         _JVM: _fallback(
             rf"\bSystem\.getenv\(\x22{_KEY_SETTING}\x22\)\s*\?:\s*{_KNOWN}", rf"\bSystem\.getenv\(\)\.getOrDefault\(\x22{_KEY_SETTING}\x22,\s*{_KNOWN}", rf"\bgetenv\(\x22{_KEY_SETTING}\x22\)\)?\.orElse\({_KNOWN}", rf"\bSystem\.getProperty\(\x22{_KEY_SETTING}\x22,\s*{_KNOWN}",
-            rf"@Value\(\x22\\?\$\{{(?![\w.-]*(?i:public))[\w.-]*(?i:jwt|hmac|signing|webhook)[\w.-]*(?i:secret|key):[^}}#\s]"),
+            rf"@Value\(\x22\\?\$\{{(?![\w.-]*(?i:public))[\w.-]*(?i:jwt|hmac|signing|webhook)[\w.-]*(?i:secret|key):(?!\\?\$\{{[^{{}}:]*:?\}}\}})[^}}#\s]"),
         _CSHARP: _fallback(rf"\bGetEnvironmentVariable\(\x22{_KEY_SETTING}\x22\)\s*\?\?\s*{_KNOWN}", r"\b\w*[cC]onfig\w*\[\x22(?i:[\w:]*(?:jwt|hmac|signing|webhook)[\w:]*(?:secret|key))\x22\]\s*\?\?\s*" + _KNOWN),
         _RUBY: _fallback(rf"\bENV\[[\x22\x27]{_KEY_SETTING}[\x22\x27]\]\s*\|\|\s*{_KNOWN}", rf"\bENV\.fetch\([\x22\x27]{_KEY_SETTING}[\x22\x27](?:,\s*{_KNOWN}|\)\s*\{{\s*{_KNOWN})"),
         _PHP: _fallback(rf"\bgetenv\([\x22\x27]{_KEY_SETTING}[\x22\x27]\)\s*\?:\s*{_KNOWN}", rf"\$_(?:ENV|SERVER)\[[\x22\x27]{_KEY_SETTING}[\x22\x27]\]\s*\?[?:]\s*{_KNOWN}", rf"\benv\([\x22\x27]{_KEY_SETTING}[\x22\x27],\s*[\x22\x27](?![\x22\x27])"),

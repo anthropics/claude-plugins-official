@@ -441,6 +441,30 @@ GOOD = [
     ("A.java", 'String apiKey = request.getHeader("X-Api-Key");\nif (Objects.equals(mode, other) && apiKey != null) go();'),
     ("a.cs", 'var name = stream.SslProtocol switch { SslProtocols.Tls11 => "1.1", SslProtocols.Tls12 => "1.2" };'),
     ("A.java", "if (verifyHmac(payload, signature) != VerifyResult.SUCCESS) throw e;"),
+    # bcrypt hashes the password it is compared with.
+    ("a.rb", "if user && BCrypt::Password.new(user.password_digest) == params[:password]\n  sign_in\nend"),
+    # A key that is checked, and settings that are not keys.
+    ("A.kt", 'val secret = System.getenv("JWT_SECRET") ?: ""\nrequire(secret.isNotBlank()) { "JWT_SECRET is not set" }'),
+    ("A.kt", 'val secret = System.getenv("JWT_SECRET") ?: ""\ncheck(secret.isNotEmpty())'),
+    ("a.php", "$secret = getenv('JWT_SECRET') ?: '';\nif (strlen($secret) < 32) { throw new Exception('no key'); }"),
+    ("a.php", "$secret = getenv('JWT_SECRET') ?: '';\nif (mb_strlen($secret, '8bit') < 32) { throw new Exception('no key'); }"),
+    ("build.gradle.kts", 'keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "release"'),
+    ("A.java", '@Value("${jwt.secret:${JWT_SECRET}}")\nprivate String secret;'),
+    ("A.kt", '@Value("\\${jwt.secret:\\${JWT_SECRET}}")\nprivate lateinit var secret: String'),
+]
+
+BAD += [
+    # Next to the ordinary code above.
+    (T, "a.rb", "stored = BCrypt::Password.new(user.password_digest)\nsign_in if user.token == params[:token]"),
+    (T, "a.rb", "if BCrypt::Password.new(user.password_digest) == params[:password] && user.token == params[:token]\nend"),
+    (T, "a.cs", 'string apiKey = Request.Headers["X-Api-Key"];\nif (apiKey != _apiKey) return Unauthorized();'),
+    (T, "a.cs", 'app.MapGet("/", ctx => ctx.Request.Headers["X-Api-Key"] == options.ApiKey);'),
+    (F, "A.java", '@Value("${jwt.secret:${app.name}-secret}")\nprivate String secret;'),
+    (T, "a.rb", "ok if BCrypt::Password.new(h).checksum == params[:token]"),
+    (N, "a.cs", "byte[] iv = new byte[16];\nvar c = aes.EncryptCbc( plaintext, iv );"),
+    (F, "A.java", '@Value("${jwt.secret:${JWT_SECRET:changeme}}")\nprivate String secret;'),
+    (F, "A.java", '@Value("${jwt.secret:mySecretKey}")\nprivate String secret;'),
+    (N, "a.php", "$iv = '1234567890123456';\n$c = openssl_encrypt(\n                        $data,\n                        'aes-256-cbc',\n                        $key,\n                        0,\n                        $iv\n);"),
 ]
 
 
@@ -491,4 +515,17 @@ def test_repeated_text_stays_quick(ext, unit):
     # A line too long to be written by hand is not looked at.
     line = unit * (1900 // len(unit))
     fired("a." + ext, (line + "\n") * (50_000 // len(line)))
+    assert time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize("ext", ["java", "kt", "cs", "rb", "php"])
+@pytest.mark.parametrize("call", [
+    "openssl_encrypt", "openssl_decrypt", "hash_pbkdf2", "sodium_crypto_aead_x_encrypt", "hash_hmac", "JWT.decode", "OpenSSL::HMAC.digest",
+    "new PBEKeySpec", "new IvParameterSpec", "new Rfc2898DeriveBytes", "pbkdf2_hmac", "aes.EncryptCbc", "checkServerTrusted", "$client->request"])
+@pytest.mark.parametrize("inside", ["$a,", "f($a),", "'a' =>", "a.b()", ""])
+def test_a_call_over_many_indented_lines_stays_quick(ext, call, inside):
+    lines = "".join(" " * 60 + inside + "\n" for _ in range(8))
+    text = "$a = 'x';\n$b = 'y';\n" + (call + "(\n" + lines + ");\n") * 20
+    started = time.monotonic()
+    fired("a." + ext, text)
     assert time.monotonic() - started < 3
