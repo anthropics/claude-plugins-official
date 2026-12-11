@@ -57,6 +57,33 @@ def test_slow_import_check_of_an_unfinished_install_still_rebuilds(venv, monkeyp
     assert builds[0][1:4] == ["-m", "venv", "--clear"]
 
 
+def test_stopped_import_check_keeps_a_complete_install(venv, monkeypatch):
+    """Stopped as at the end of a session: exit code 1 and not a word on
+    Windows, where a failed import has the same code; a signal elsewhere."""
+    state, pkg, builds = venv
+    _finish(pkg)
+    (pkg / "__init__.py").write_text(
+        "import os; os._exit(1)\n" if os.name == "nt" else
+        "import os, signal; os.kill(os.getpid(), signal.SIGTERM)\n")
+    outcome = boot.main()[0]
+    assert outcome == boot.NOOP_VENV and builds == []
+    assert boot._install_context_metrics(outcome, state)["sdk_probe_undecided"] == 1
+
+
+@pytest.mark.parametrize("name, code, stderr, stopped", [
+    ("nt", 1, b"", True), ("nt", 1, None, True), ("nt", 0xC000013A, b"", True),
+    ("nt", 1, b"Traceback", False), ("nt", 0xC0000005, b"", False),
+    ("nt", 0, b"", False), ("nt", boot._PROBE_EMPTIED, b"", False),
+    ("posix", -15, b"", True), ("posix", -9, b"", True), ("posix", -11, b"", False),
+    ("posix", 1, b"", False),
+])
+def test_what_counts_as_stopped(monkeypatch, name, code, stderr, stopped):
+    with monkeypatch.context() as m:
+        m.setattr(boot.os, "name", name)
+        got = boot._was_stopped(code, stderr)
+    assert got is stopped
+
+
 def test_failing_import_still_rebuilds_a_complete_install(venv):
     _, pkg, builds = venv
     _finish(pkg)

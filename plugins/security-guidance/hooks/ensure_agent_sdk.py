@@ -588,6 +588,17 @@ def _target_dir(state_dir) -> Path:
     return Path(state_dir) / "agent-sdk-libs"
 
 
+def _was_stopped(code, stderr) -> bool:
+    """Whether a probe ended because something stopped it, as Claude Code does
+    with a hook's processes when a session ends."""
+    if os.name == "nt":
+        # Stopping a process there gives it an exit code of the stopper's own
+        # choice, usually 1, which is also that of a failed import. That one
+        # writes a traceback. The other code is Ctrl+C's.
+        return code == 0xC000013A or (code == 1 and not (stderr or b"").strip())
+    return code in (-1, -2, -9, -15)  # SIGHUP, SIGINT, SIGKILL, SIGTERM
+
+
 def _probe_sdk(cmd, site_dir) -> int | None:
     """Exit code of an import probe, or None when it could not be run. A probe
     that ran out of time, or was killed, says nothing about the install: on a
@@ -596,10 +607,10 @@ def _probe_sdk(cmd, site_dir) -> int | None:
     a session that ends before the build does leaves nothing behind."""
     global _probe_undecided
     try:
-        code = subprocess.run(
-            cmd, capture_output=True, timeout=_PROBE_TIMEOUT_SEC, cwd=_spawn_cwd(),
-        ).returncode
-        undecided = code == -9
+        done = subprocess.run(
+            cmd, capture_output=True, timeout=_PROBE_TIMEOUT_SEC, cwd=_spawn_cwd())
+        code = done.returncode
+        undecided = _was_stopped(code, done.stderr)
     except subprocess.TimeoutExpired:
         code, undecided = None, True
     except Exception:
