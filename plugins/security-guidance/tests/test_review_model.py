@@ -530,3 +530,59 @@ class TestPricing:
         with _base._USAGE_LOCK:
             after = _base._USAGE["cost"]
         assert after - before == pytest.approx(24.0)
+
+    @staticmethod
+    def _no_usage_yet(monkeypatch):
+        import _base
+        monkeypatch.setattr(_base, "_USAGE", {
+            "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0.0, "n": 0,
+            "http_err_last": 0, "http_err_count": 0, "models": [], "default_priced": False,
+        })
+
+    @pytest.mark.parametrize("model, usage, cost", [
+        ("claude-opus-4-6", (1_000_000, 1_000_000, 0, 0), 30.0),
+        ("claude-sonnet-5-5", (1_000_000, 1_000_000, 0, 0), 12.0),
+        ("claude-sonnet-5-5-20261001", (1_000_000, 1_000_000, 0, 0), 12.0),
+        # A cache read is 0.05x input on these, 0.025x on the last, 0.1x on
+        # the older models.
+        ("claude-opus-5-5", (0, 0, 1_000_000, 0), 0.20),
+        ("claude-sonnet-5-5", (0, 0, 1_000_000, 0), 0.10),
+        ("claude-fable-5-2", (0, 0, 1_000_000, 0), 0.20),
+        ("claude-opus-5", (0, 0, 1_000_000, 0), 0.50),
+        ("claude-opus-5-5", (0, 0, 0, 1_000_000), 5.0),
+        # Haiku 5.5 is dearer over 100,000 prompt tokens, cached ones included.
+        ("claude-haiku-5-5", (100_000, 0, 0, 0), 0.01),
+        ("claude-haiku-5-5", (1_000, 0, 100_000, 0), 0.0055),
+    ])
+    def test_cost_is_the_list_price(self, monkeypatch, model, usage, cost):
+        import _base
+        self._no_usage_yet(monkeypatch)
+        _base._record_usage(dict(zip(
+            ("input_tokens", "output_tokens", "cache_read_input_tokens",
+             "cache_creation_input_tokens"), usage)), model)
+        assert _base._USAGE["cost"] == pytest.approx(cost)
+        assert not _base._USAGE["default_priced"]
+
+    @pytest.mark.parametrize("model, cost", [
+        ("claude-opus-5-9", 30.0),   # priced as claude-opus-5
+        ("some-other-model", 18.0),  # _PRICE_DEFAULT
+    ])
+    def test_a_model_with_no_row_is_marked_as_a_guess(self, monkeypatch, model, cost):
+        import _base
+        self._no_usage_yet(monkeypatch)
+        _base._record_usage({"input_tokens": 1_000_000, "output_tokens": 1_000_000}, model)
+        assert _base._USAGE["cost"] == pytest.approx(cost)
+        assert _base._USAGE["default_priced"]
+
+    def test_us_only_inference_costs_a_tenth_more(self, monkeypatch):
+        import _base
+        self._no_usage_yet(monkeypatch)
+        _base._record_usage({"input_tokens": 1_000_000, "output_tokens": 0,
+                             "inference_geo": "us"}, "claude-opus-5-5")
+        assert _base._USAGE["cost"] == pytest.approx(4.4)
+
+    def test_the_models_named_in_the_code_have_a_price(self):
+        import _base
+        import llm
+        for model in (llm._PINNED_REVIEW_MODEL, llm._PINNED_RETRY_MODEL):
+            assert model in _base._PRICE_PER_MTOK
