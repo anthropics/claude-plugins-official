@@ -316,21 +316,39 @@ _USAGE = {
 }
 _USAGE_LOCK = threading.Lock()
 
-# $/Mtok (input, output). Used only for the raw-HTTP path; the SDK path
-# reports total_cost_usd directly. Cache reads/writes are priced at the
-# canonical 0.1×/1.25× of input. Unknown models fall back to sonnet pricing
-# so cost_usd is never silently zero. Re-pricing downstream from the raw tok_*
-# fields is the source of truth — cost_usd here is a convenience rollup.
+# List prices, $/Mtok: (input, output, cache read), from
+# https://platform.claude.com/docs/en/about-claude/pricing. Used only for the
+# raw-HTTP path; the SDK path reports total_cost_usd directly. Cache writes are
+# the 5-minute kind, 1.25x input on every model. A newer model than the table
+# knows gets the closest row, any other _PRICE_DEFAULT, so cost_usd is never
+# silently zero. It is an estimate; the raw tok_* fields are what was counted.
 _PRICE_PER_MTOK = {
-    "claude-haiku-4-5": (1.0, 5.0),
-    "claude-sonnet-4-6": (3.0, 15.0),
-    "claude-opus-4-6": (15.0, 75.0),
-    "claude-opus-4-7": (5.0, 25.0),
-    "claude-opus-4-8": (5.0, 25.0),
-    "claude-opus-5": (5.0, 25.0),
-    "claude-opus-5-5": (4.0, 20.0),
+    "claude-haiku-4-5": (1.0, 5.0, 0.10),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+    "claude-sonnet-4-5": (3.0, 15.0, 0.30),
+    "claude-sonnet-4-6": (3.0, 15.0, 0.30),
+    "claude-sonnet-5": (2.0, 10.0, 0.20),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10),
+    "claude-opus-4-1": (15.0, 75.0, 1.50),
+    "claude-opus-4-5": (5.0, 25.0, 0.50),
+    "claude-opus-4-6": (5.0, 25.0, 0.50),
+    "claude-opus-4-7": (5.0, 25.0, 0.50),
+    "claude-opus-4-8": (5.0, 25.0, 0.50),
+    "claude-opus-5": (5.0, 25.0, 0.50),
+    "claude-opus-5-5": (4.0, 20.0, 0.20),
+    "claude-fable-5": (10.0, 50.0, 1.00),
+    "claude-fable-5-1": (10.0, 50.0, 0.25),
+    "claude-fable-5-2": (8.0, 40.0, 0.20),
+    "claude-mythos-5": (10.0, 50.0, 1.00),
+    "claude-mythos-5-1": (10.0, 50.0, 0.25),
+    "claude-mythos-5-2": (8.0, 40.0, 0.20),
 }
-_PRICE_DEFAULT = (3.0, 15.0)
+# Models that cost more when the whole prompt, cached part included, is over
+# this many tokens.
+_LONG_PROMPT_PRICES = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50, 0.05)),
+}
+_PRICE_DEFAULT = (3.0, 15.0, 0.30)
 
 
 def _record_usage(usage, model, cost_usd=None):
@@ -351,15 +369,23 @@ def _record_usage(usage, model, cost_usd=None):
         return
     default_priced = False
     if cost_usd is None:
-        pin, pout = _PRICE_DEFAULT
+        price = _PRICE_DEFAULT
         default_priced = True
         m = (model or "").lower()
-        for k, v in sorted(_PRICE_PER_MTOK.items(), key=lambda kv: -len(kv[0])):
+        for k in sorted(_PRICE_PER_MTOK, key=len, reverse=True):
             if m.startswith(k):
-                pin, pout = v
-                default_priced = False
+                price = _PRICE_PER_MTOK[k]
+                # `claude-opus-5-9` against the `claude-opus-5` row is another
+                # model, so a guess; a dated id is the row's own model.
+                default_priced = bool(re.match(r"-\d{1,2}(?!\d)", m[len(k):]))
+                limit, long_price = _LONG_PROMPT_PRICES.get(k, (None, None))
+                if limit is not None and i + cr + cw > limit:
+                    price = long_price
                 break
-        cost_usd = (i * pin + o * pout + cr * pin * 0.1 + cw * pin * 1.25) / 1_000_000
+        pin, pout, pread = price
+        cost_usd = (i * pin + o * pout + cr * pread + cw * pin * 1.25) / 1_000_000
+        if u.get("inference_geo") == "us":
+            cost_usd *= 1.1  # the data residency rate
     with _USAGE_LOCK:
         _USAGE["in"] += i
         _USAGE["out"] += o
