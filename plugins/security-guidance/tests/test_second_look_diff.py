@@ -25,14 +25,23 @@ def _files():
 
 
 @pytest.fixture
-def prompts(sdk, monkeypatch):  # noqa: F811
+def contents():
+    """The content of each message the stages sent, as it was sent."""
+    return []
+
+
+@pytest.fixture
+def prompts(sdk, monkeypatch, contents):  # noqa: F811
     """The text each stage of the review was given."""
     module, seen = sys.modules["claude_agent_sdk"], []
     answer = module.query
 
     async def query(prompt, options):
-        text = prompt if isinstance(prompt, str) else "".join(
-            [str(m["message"]["content"]) async for m in prompt])
+        sent = [prompt] if isinstance(prompt, str) else [
+            m["message"]["content"] async for m in prompt]
+        contents.extend(sent)
+        text = "".join(c if isinstance(c, str) else "".join(b["text"] for b in c)
+                       for c in sent)
         seen.append(text)
         async for msg in answer(text, options):
             yield msg
@@ -50,6 +59,17 @@ def test_every_stage_reads_the_same_diff(prompts, tmp_path):
     for prompt in prompts:
         assert diff in prompt
     assert "adversarially try to DISPROVE" in prompts[-1]
+
+
+def test_the_repeat_of_the_first_look_starts_with_the_same_block(prompts, contents, tmp_path):
+    """The API reads a block it has seen from its cache, at a tenth of the price."""
+    files = _files()
+    llm.agentic_review(str(tmp_path), files, [name for name, _ in files])
+    first, repeat, refute = contents
+    assert isinstance(first, str) and isinstance(refute, str)
+    assert [set(block) for block in repeat] == [{"type", "text"}] * 2
+    assert repeat[0]["text"] == first
+    assert "Find DIFFERENT vulnerabilities in the same diff" in repeat[1]["text"]
 
 
 def test_a_cut_file_is_marked_in_both_looks(prompts, tmp_path):
