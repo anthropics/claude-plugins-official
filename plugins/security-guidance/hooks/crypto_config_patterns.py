@@ -52,7 +52,7 @@ _SAYS = re.compile(
     r"\s*(?:@?echo|printf|(?i:write-(?:host|output)))\s(?:\x22(?:[^\x22\\]|\\.)*\x22|\x27[^\x27]*\x27|[^;|&<>\x22\x27])*")
 _SHELL_TEST = re.compile(r"(?:\b(?:if|elif|while|until)\s+|&&\s*|\|\|\s*|!\s+|^\s*)(?:\[\[?\s[^\]]*\]|test\s[^;&|]*)")
 _COMMENT = re.compile(r"((?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\x22\x27])*?)\s#\s")
-_LIST_ITEM = re.compile(r"\s*-\s+(?=\S)")
+_LIST_ITEM = re.compile(r"^\s*-\s+(?=\S)")
 
 
 def _run(line):
@@ -177,7 +177,7 @@ def _setting_off(lines):
         if _DIRECTIVES.search(line):
             return True
         for m in (*_SKIPS.finditer(line), *_CHECKS.finditer(line)):
-            before = re.search(r"(?:-[co]\s*)?[\w.-]*$", line[:m.start()]).group()
+            before = re.search(r"(?:-[co]\s*)?[\w.-]*$", line[max(0, m.start() - 80):m.start()]).group()
             # What turns the check off has "no" or "skip" in front of it, and
             # tls_verification_disabled speaks of `verify = False`.
             if m.re is _CHECKS and (
@@ -240,7 +240,9 @@ def _old_tls(lines):
         for m in _TLS_KEY.finditer(line):
             if _REMOVES.search(m.group("key")):
                 break
-            value = _with_list(lines, number, m.group("value"))
+            value = m.group("value")
+            if m.end() == len(line):
+                value = _with_list(lines, number, value)
             if re.search(_OLD, value, re.I) or _TLS_MIN.search(m.group("key")) and re.match(
                     r"[\x22\x27]?1\.[01](?![\w.])", value):
                 return True
@@ -254,7 +256,7 @@ def _old_tls(lines):
 _CIPHER_LIST = re.compile(r"^\s*[\x22\x27]?[\w./-]*cipher(?:s|[_-]?suites?)[\x22\x27]?(?:\s*[:=]\s*|\s+)(.*)", re.I)
 _BROKEN = re.compile(r"(?i)(?<![a-z])(3?des(?![a-z])|rc4|arcfour)")
 _OPENSSL_BROKEN = re.compile(
-    r"\bopenssl\s[^|;&]{0,200}?(?<=\s)-?(?:des(?:3|-\w+)*|rc[24](?:-\w+)*|bf(?:-\w+)*|aes-?\d{3}-ecb)(?=\s|$)")
+    r"\bopenssl\s[^|;&]{0,200}?(?<=\s)-?(?:des3?(?:-\w+)*|rc[24](?:-\w+)*|bf(?:-\w+)*|aes-?\d{3}-ecb)(?=\s|$)")
 
 
 def _broken_cipher(lines):

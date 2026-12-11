@@ -245,3 +245,15 @@ def test_repeated_text_stays_quick(unit):
     for text in (unit * (200_000 // len(unit)), (unit * (1900 // len(unit)) + "\n") * 100):
         hook.check_patterns("a.sh", text)
     assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize("line", [
+    "openssl enc des" + "-33" * 40 + ".bin",
+    "a." * 650 + " " + "no_tls_verify=no " * 35,
+    "tlsver=[;" * 200,
+    "allowedTlsVer" + " " * 1900 + "[",
+])
+def test_crafted_line_stays_quick(line):
+    start = time.monotonic()
+    hook.check_patterns("a.sh", (line + "\n") * 100)
+    assert time.monotonic() - start < 10
