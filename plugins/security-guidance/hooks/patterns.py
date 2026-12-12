@@ -93,7 +93,7 @@ _CHILD_PROCESS_EXEC = _child_process_exec()
 def _safe_html_value():
     """Regex for a value that puts no untrusted text in the page, read from just
     after `innerHTML =`: a whole string written out in the code, or a plain
-    `DOMPurify.sanitize(value)`.
+    `DOMPurify.sanitize(value)`, with no options.
 
     The value has to end there. `'<b>' + name`, `'' || html` and a string that
     goes on with a method call do not match, nor does one cut off by the end of
@@ -101,13 +101,15 @@ def _safe_html_value():
     code ("el.innerHTML = '" + html + "';"). Every repeat is bounded.
     """
     quote = r"[\x22\x27`]"
-    put_in = rf"(?!\$\{{|\{{\{{|<%|{quote}\s{{0,5}}[+,]|[+,]\s{{0,5}}{quote})"
+    put_in = rf"(?!\$\{{|\{{\{{|<%|%s|{quote}\s{{0,5}}[+,]|[+,]\s{{0,5}}{quote})"
     string = "|".join(
         rf"{q}(?:{put_in}[^{q}\\{stop}]|\\.){{0,4000}}{q}"
         for q, stop in ((r"\x22", r"\n"), (r"\x27", r"\n"), ("`", ""))
     )
-    plain = r"[^(){}\x22\x27`]{0,200}"
-    sanitized = rf"DOMPurify\.sanitize\({plain}(?:\({plain}\){plain}){{0,3}}\)"
+    # A comma or spread would bring in options, which can allow scripts.
+    plain = r"(?:(?!\.\.\.)[^(){}\x22\x27`,]){0,200}"
+    inner = r"\([^(){}\x22\x27`]{0,200}\)"
+    sanitized = rf"DOMPurify\.sanitize\({plain}(?:{inner}{plain}){{0,3}}\)"
     # A line break ends the value unless the next line carries on with an
     # operator, a bracket, a template or a comment.
     end = r"[^\S\n]{0,50}(?:[;,)}\]:]|\n\s{0,200}[\w$@#})\]])"

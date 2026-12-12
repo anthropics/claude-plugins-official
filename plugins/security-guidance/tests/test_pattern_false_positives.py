@@ -47,6 +47,7 @@ QUIET = [
     ("t.js", "if (el) (el.innerHTML = ''), next()\n"),
     ("t.js", "open ? el.innerHTML = '<b>a</b>' : close()\n"),
     ("t.js", "el.innerHTML = DOMPurify.sanitize(html);\n"),
+    ("t.js", "el.innerHTML = DOMPurify.sanitize(marked.parse(html, options));\n"),
     ("t.js", "el.innerHTML = DOMPurify.sanitize(marked.parse(text))\nshow()\n"),
     # execFile() starts the program itself: the warning recommends it.
     ("t.js", "child_process.execFile('git', ['status'], cb)\n"),
@@ -130,9 +131,13 @@ CAUGHT = [
     (INNER, "c.js", "el.innerHTML = DOMPurify.sanitize(a) + b;\n"),
     (INNER, "c.js", "el.innerHTML = DOMPurify.sanitize(a).replace('x', b);\n"),
     (INNER, "c.js", "el.innerHTML = DOMPurify.sanitize(a, { ADD_TAGS: ['script'] });\n"),
+    (INNER, "c.js", "el.innerHTML = DOMPurify.sanitize(a, options);\n"),
+    (INNER, "c.js", "el.innerHTML = DOMPurify.sanitize(f(a), config.loose);\n"),
+    (INNER, "c.js", "el.innerHTML = DOMPurify.sanitize(...args);\n"),
     # Code that builds code: the quotes are not a string of their own.
     (INNER, "c.js", "run(\"el.innerHTML = '\" + html + \"';\")\n"),
     (INNER, "c.js", "run(\"el.innerHTML = '\", html, \"';\")\n"),
+    (INNER, "c.js", "run(util.format(\"el.innerHTML = '%s';\", html))\n"),
     (INNER, "c.js", "run(`el.innerHTML = '${html}';`)\n"),
     (INNER, "c.js", "page = \"<script>el.innerHTML = '{{ html }}';</script>\"\n"),
     (INNER, "c.js", "page = \"<script>el.innerHTML = '<%- html %>';</script>\"\n"),
