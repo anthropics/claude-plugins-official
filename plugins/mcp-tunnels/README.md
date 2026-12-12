@@ -1,15 +1,10 @@
 # mcp-tunnels
 
 Connect Claude to an MCP server running inside your private network through an
-Anthropic [**MCP tunnel**](https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/overview)
-— no inbound ports, no public exposure, no IP allowlisting on your origin.
-Traffic flows over an outbound-only connection.
-
-> **Research preview.** MCP tunnels is provided "as-is" with no uptime or
-> support commitment and depends on a third-party transport provider
-> (Cloudflare). Review the
-> [security model](https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/security)
-> before sending anything sensitive.
+Anthropic MCP tunnel — no inbound ports, no public exposure, no IP allowlisting
+on your origin. Traffic flows over an outbound-only connection. For more
+details, see the docs for
+[MCP tunnels](https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/overview).
 
 ## Commands
 
