@@ -87,7 +87,7 @@ specification for your IT.
 
 | | |
 |---|---|
-| Version | 1.0.0 |
+| Version | 1.0.1 |
 | Skills | 17 — 12 atomic, 5 chains |
 | Contracts | 11 — handoffs between skills, and the records the dashboards and the plant setup keep |
 | Connectors | 1 declared in `.mcp.json` — Autodesk Fusion. Also works with Microsoft 365, Oracle NetSuite and Infor M3 once you connect them in Claude |

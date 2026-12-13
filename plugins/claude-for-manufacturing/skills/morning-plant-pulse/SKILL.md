@@ -79,6 +79,19 @@ What each key holds is `reference/compute-engine.md`. **If the engine cannot
 run** (no code execution) **or exits non-zero**, do steps 1 and 2 as written
 below and say which happened; never mix the two.
 
+**The `safety:` lines the engine prints lead the reply and the page, word for
+word without the prefix, on every run**, even when a check fails or the short
+page is not written. Add a line in the same form for a seized machine seen
+only through a CMMS connector. If the engine printed
+none, name each machine whose records say it seized, then write *"Follow your
+plant's lockout procedure before anyone works on a machine. This is not a
+safety assessment, and a machine this report does not name is not cleared."*
+
+**A lockout line is an instruction, not a status.** On the page and
+in any summary or message, write *lock it out*; never *it is locked out* or *keep
+it locked out*, unless a person or a record says that it is. The lockout lines
+stay on the page even then.
+
 **1. Join the exports** through `data-consolidate`, on the records the plant
 already has, with mismatched keys flagged by class.
 
@@ -262,7 +275,7 @@ that, per `../../shared/live-dashboard.md` and
 `reference/operations-dashboard.md`. Its header reads *Updated [timestamp] ·
 data as of [timestamp]*. Two panels:
 
-- **Today:** a safety-flagged diagnosis record first, then the freshness
+- **Today:** the `safety:` lines and any safety-flagged diagnosis record first, then the freshness
   banner, never a footnote, then today's actions (issue, impact, next step,
   owner role, and whether it is a decision, an investigation or an
   observation, per step 4 of the report order in
