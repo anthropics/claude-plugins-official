@@ -12,11 +12,6 @@ end to end: from zero to Claude calling a private MCP server through an
 Anthropic-operated tunnel, using Docker Compose with manually supplied
 credentials (the shortest path for local testing).
 
-> MCP tunnels is in **research preview**. It is provided "as-is" with no uptime
-> or support commitment and depends on a third-party transport (Cloudflare).
-> Do not put production traffic through this without reading the
-> [security model](https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/security).
-
 You are guiding the user through a mix of **local commands you run** and
 **Console actions only they can do** (creating the tunnel, uploading the CA).
 Be a careful operator: explain each step briefly, run the commands, check the
@@ -362,8 +357,8 @@ for additional cases.
 
 Summarize: deployment dir, route(s) configured, tunnel domain, and the exact
 URL Claude reaches the server at. Remind the user the token is a live secret in
-`$DIR/.env` (chmod 600, gitignored) and that this is a research-preview,
-local-testing setup — point them at
+`$DIR/.env` (chmod 600, gitignored) and that this is a local-testing setup —
+point them at
 [Deploy with Docker Compose](https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/deploy-compose) /
 [Deploy with Helm](https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/deploy-helm)
 for a hardened or programmatic-access deployment.
