@@ -75,6 +75,8 @@ ON_TARGET = "on: pull_request_target\njobs:\n  a:\n    steps:\n"
     "env: {T: '${{ github.event.issue.title }}'}\nrun: echo ${{ env.T }}",
     "env:\n  COMMAND: ${{ github.event.comment.body }}\nrun: ${{ env.COMMAND }}",
     "on: [push, issue_comment]\nref: ${{ github.event.issue.number }}",
+    "env:\n  T: >-\n    ${{ github.event.issue.title }}\n    b\nrun: echo ${{ env.T }}",
+    "env:\n  T: >-\n    a\nrun: echo ${{ github.head_ref }}",
 ])
 def test_outside_text_or_code_put_to_use(text):
     assert workflow_patterns.risky_workflow(text)
@@ -93,6 +95,8 @@ def test_outside_text_or_code_put_to_use(text):
     "on: pull_request\nwith: { ref: '${{ github.event.pull_request.head.sha }}' }",
     "if: true &&\n  ${{ github.head_ref != 'main' }}",
     "- run: make\n  env:\n    TITLE: ${{ github.event.issue.title }}",
+    "- env:\n    T: >-\n      ${{ github.event.issue.title }}\n      b\n  run: echo \"$T\"",
+    "- run: echo \"$T\"\n  env:\n    T: a\n      ${{ github.event.issue.title }}\n    U: |\n      ${{ github.head_ref }}",
     "env: # names\n  TITLE: ${{ github.event.issue.title }}",
     "with:\n  body: |\n    Thanks for ${{ github.event.issue.title }}",
     "# ${{ github.head_ref }}",

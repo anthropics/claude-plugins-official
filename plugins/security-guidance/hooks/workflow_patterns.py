@@ -102,11 +102,10 @@ def _places(lines):
         if env is not None and column <= env:
             env = None
         if env is not None:
-            yield line, "$" + key
-            continue
-        if key == "env" and not rest:
+            key = "$" + key
+        elif key == "env" and not rest:
             env = column
-        if rest[:1] in ("{", "[") and key != "env":
+        if rest[:1] in ("{", "[") and key != "env" and env is None:
             key = ""  # it holds keys of its own
         if _BLOCK.match(rest):
             value, indent = key, None
