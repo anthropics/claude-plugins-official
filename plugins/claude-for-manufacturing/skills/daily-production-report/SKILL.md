@@ -21,7 +21,8 @@ production day rather than producing a second one.
 **Quick start**
 
 ```
-→ Confirm freshness; if last night's export didn't land, lead with that
+→ Lockout check first; its lines lead the reply and the page
+→ Confirm freshness; if last night's export didn't land, say so next
 → Output against plan by line, cell, product, with variances
 → OEE per asset or line, three components always shown separately
 → Downtime ranked by minutes and by frequency, both
@@ -62,6 +63,38 @@ production day rather than producing a second one.
 ---
 
 ## Workflow
+
+### Before step 1 — Lockout check
+
+**On every run, find the machines to lock out.** Run this, unless the pulse
+already ran the script (Chain 3):
+
+```
+python3 -I <this skill's folder>/../morning-plant-pulse/scripts/pulse_compute.py \
+  --exports <export folder> --safety-only [--profile <profile_path>] [--diagnoses <folder of diagnosis records>]
+```
+
+Leave out `--profile` when the report is for a site other than the profile's
+default. Outside Chain 3, never run the script with `--out`: the figures come
+from the steps below.
+
+**The `safety:` lines lead the reply and the page, above everything else, word
+for word without the prefix**, even when the request picks sections. The script
+reads files only. Above its lines, add one for each other machine that a CMMS
+connector or a diagnosis in this conversation puts on *The lockout list* in
+`../morning-plant-pulse/reference/compute-engine.md`: *Lock out <machine>
+before anyone works on it. Precaution, not a finding: <record> on <date>
+records "<its words>".*
+
+If the script cannot run or fails, build that list from all the records, then
+write *"Follow your plant's lockout procedure before anyone works on a machine.
+This is not a safety assessment, and a machine this report does not name is
+not cleared."*
+
+**A lockout line is an instruction, not a status.** On the page and
+in any summary or message, write *lock it out*; never *it is locked out* or *keep
+it locked out*, unless a person or a record says that it is. The lockout lines
+stay on the page even then.
 
 ### Step 1 — Confirm freshness
 
@@ -212,12 +245,12 @@ proposed rather than established, with its `technician_step` beside it
   record — not ranked until confirmed.* It is not in the minutes ranking, not in the frequency ranking, not in any
   total, and not priced, until the flag is known. Labelling it "unknown" and
   ranking it anyway is not blocking it. Never read a missing flag as false.
-- **True — it leads the report**, above both rankings.
+- **True — it leads the report**, after the lockout lines and above both rankings.
 - **False** — it joins the log as an ordinary row.
 
 **No diagnosis records at all is not a clear safety status.** When the drop
 holds none, write *"Safety status: not assessed (no breakdown diagnosis records
-in this drop)"* once, where the safety block would sit. Never "no safety
+in this drop)"* once, after the lockout lines. Never "no safety
 issues", and never read an empty maintenance or quality export as nothing open.
 
 **Rows from the MES or historian export are not contract records and are left
@@ -362,11 +395,12 @@ showing the same numbers is how a meeting ends up arguing about which is
 right. **The page leads with what the meeting acts on and keeps all the
 evidence below it**. In order:
 
-1. **Safety blocks, whenever they have anything in them.** A safety-flagged
-   diagnosis record first, then its own section headed exactly "Blocked —
-   safety status unknown", above the freshness banner
-2. **Freshness banner** — required, directly under any safety block and first
-   otherwise, never a footnote. It states the shifts the day actually holds;
+1. **Safety blocks.** The lockout lines first, always; then a safety-flagged
+   diagnosis record, then its own section headed exactly "Blocked —
+   safety status unknown", each when it has anything in it, above the
+   freshness banner
+2. **Freshness banner** — required, directly under the safety blocks,
+   never a footnote. It states the shifts the day actually holds;
    a day with fewer shifts than usual says so, and is not a complete plant day
 3. **Headline figures**: good output against plan, total output beside good
    when they differ, OEE with its three components, downtime minutes, and
@@ -476,6 +510,7 @@ in.
 
 | File | Load when |
 |---|---|
+| `../morning-plant-pulse/reference/compute-engine.md` | Lockout check — which machines are listed |
 | `reference/oee.md` | Step 3 — the three components, the denominator traps, and the never-substitute-1.0 rule |
 | `reference/reschedule-scope.md` | Step 9 — what a proposal must contain and where the scope stops |
 | `reference/floor-schematic.md` | Step 9a — the setup turn, the drawing rules, the OEE thresholds |

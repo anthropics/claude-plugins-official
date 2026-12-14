@@ -32,7 +32,8 @@ crossing midnight changes which day a number belongs to.
 In this order, the same order as the morning report in
 `../../daily-production-report/SKILL.md`; the dashboard is where it now lives.
 
-1. **Safety-flagged diagnosis records**, when any, above everything else,
+1. **The engine's `safety:` lines** (`lockout` in `compute-engine.md`), then
+   **safety-flagged diagnosis records**, when any, above everything else,
    the freshness banner included.
 2. **"Blocked — safety status unknown"**, when any: each record held out of
    both rankings, the totals and the pricing, with its asset, start time and

@@ -28,6 +28,7 @@ number, with the explanation left on the page.
 
 1. Safety first, one line per item: a safety-flagged record, a record under
    *"Blocked — safety status unknown"*, or *"Safety status: not assessed"*.
+   Lockout lines come first, in full, and do not count toward the limit.
 2. The site, the production day, and the freshness state in one line: data
    complete, or the gap.
 3. The headline: good output against plan, and OEE or why it is not computed.

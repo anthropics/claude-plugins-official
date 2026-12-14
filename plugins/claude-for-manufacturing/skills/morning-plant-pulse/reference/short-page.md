@@ -18,8 +18,10 @@ both."* It never tells anyone to save over the full page.
 1. **Header**: site, production day, generated time, *"Generated from the
    morning-plant-pulse run of <date>. Read-only, nothing written to any
    system."*
-2. **Safety**, when a diagnosis record is safety-flagged or blocked for a
-   missing flag. Above the freshness line, as on the full page: the safety
+2. **Safety**, always: each machine to lock out, each diagnosis record that
+   is safety-flagged or blocked for a missing flag, why a seized machine may
+   be missing, and the standing lockout line (`lockout` in
+   `compute-engine.md`). Above the freshness line, as on the full page: the safety
    rule in `../../daily-production-report/SKILL.md`, step 7, outranks every
    other ordering rule.
 3. **Freshness line**: one line, not a table, unless sources disagree. With
@@ -32,10 +34,11 @@ both."* It never tells anyone to save over the full page.
    quality hold, then anything else by what is at stake. One line after them
    names the fixes still waiting and links to the full page.
    - **The machine decision** is four sentences at most: *"Safety status: not
-     assessed"* whenever no diagnosis record exists; the actions; one evidence
+     assessed"* whenever there is no diagnosis since the last failure; the actions; one evidence
      line; and, only with lockout advice, *"Precaution, not a finding: …"*.
-   - **Lockout** appears only when the asset has no diagnosis record AND its
-     maintenance history shows a repeat failure or a seizure.
+   - **Lockout** appears here when the asset is on the lockout list, or when
+     its records show a repeat failure or a seizure and it has not been
+     diagnosed since.
 5. **Exceptions**, the whole data window, one card each.
 6. **Day / Week / Month**, controlling Output, Downtime, and Scrap, cost and
    quality only. Week is Monday to Sunday around the selected day; Month is

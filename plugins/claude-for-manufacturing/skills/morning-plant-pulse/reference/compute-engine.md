@@ -21,6 +21,10 @@ python3 -I ../scripts/pulse_compute.py --exports exports --out pulse-output \
   day start are assumed and listed in `context.assumptions`.
 - `--rates` is the `## Plant rates` file at `rates_path`; its downtime cost per
   hour wins over a value left in an older profile.
+- The figures use one file per kind of export (for maintenance, the newest).
+  The lockout list reads every downtime, maintenance and output file.
+- `--safety-only`, in place of `--out`, prints the `safety:` lines and writes
+  nothing. `daily-production-report` runs it this way.
 - Breakdown-diagnosis records (YAML or JSON) are read from
   `exports/diagnoses/` unless `--diagnoses` names another folder.
 - `--manifest` is only for a plant whose headers the engine does not
@@ -28,7 +32,8 @@ python3 -I ../scripts/pulse_compute.py --exports exports --out pulse-output \
   A file it cannot place is listed in `context.files_not_used` with the reason.
 
 It prints a short summary, and exits 2 with the failed checks listed when a
-subtotal does not reconcile. On exit 2 nothing it wrote is used.
+subtotal does not reconcile. On exit 2 nothing it wrote is used,
+except the `safety:` lines it printed.
 
 ---
 
@@ -51,9 +56,24 @@ the page with no row here is a defect.
 | `downtime` | `day`, `week`, `month` and `window` rankings: `by_asset` and `by_code`, each with events, minutes, ongoing, held out, `rank_minutes`, `rank_events` (1, 2, 2, 4); `held_out` rows; uncoded events and minutes | Both rankings, always. `by_code` never holds `Other` or blank: state `uncoded_events` of `events` as its own finding first. An ongoing stop counts as an event with no minutes |
 | `data_problems` | `numbered` (classes 1–5 and 8, class 6 contradicted, and unit conflicts, each with `n`), `count`, `waiting_on_decision` (unit conflicts, normalizations awaiting approval, provisional row count, NCR keys that disagree with the ERP), `class7`, `checked_nothing_wrong`, `integrity` | The numbered table is `numbered` and its count is `count`. `checked_nothing_wrong` is a separate block, never numbered, never counted |
 | `exceptions` | `items` (late job, machine down, quality hold, one-sided contradicted), `late_jobs`, `late_undeterminable`, `so_link`, `maintenance_history` per asset | A null `commitment_impact` is yours to trace through `sales_order`; with `so_link` false say *"commitment impact not traceable: no work order to sales order link in the ERP"* once, with the count |
+| `lockout` | `assets` (the machines to lock out, below), `cannot_tell` (a downtime or maintenance export is missing, unreadable, empty or may not be last night's), `always` (the standing lockout line) | Leads the page and the reply on every run, in the words of the `safety:` lines the engine prints |
 | `diagnoses` | `safety_flagged` records (lead the page), `blocked_safety_unknown` (first list, outside every figure), `matched_to_mes_row` (records matched to an MES downtime row on asset plus start time, each with `matched_mes_row`; the stoppage is counted once), `assets_with_diagnosis` (assets with a record whose safety status is known; a blocked record does not count) | A record with the flag true or false is already in the rankings, as its own row or on the MES row it matched; a blocked one is in none |
 | `week_over_week` | This week and last, from the exports, with the days each rests on; `skip` when last week has no data | Labelled *from this run's exports, not stored history* unless stored records were read |
 | `checks` | How many self-checks ran, and any that failed | |
+
+**The lockout list.** A machine is listed when a stop, maintenance order or
+diagnosis record says it seized. *Crash* and *locked up* also count on orders
+and diagnoses; those, *jam*, *stuck*, *froze* and *locked* count on an open
+repair order, an open stop or a stop of an hour or more. It comes off once it reports good output two
+or more days later. A machine with no output rows comes off after 7 days, or 30
+while another record shows it down, unless the stop or order is still open. An
+open repair order or open stop that says *seized* in the newest export keeps it
+on. A diagnosis never takes it off. A closed record whose date cannot be read
+lists the machine when it is down or its output has stopped while other machines
+run; otherwise the machine is named in `cannot_tell`. A date like 12/4/2026
+counts as the later of 4 December and 12 April that is no later than tomorrow.
+Columns that name a line, cell, site, customer or product, and bare part numbers,
+are searched only for *seized*.
 
 ## `periods.json` and `figures-short-page.csv`
 

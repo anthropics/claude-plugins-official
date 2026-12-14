@@ -33,6 +33,11 @@ def idn(s):
     return '<code class="id">%s</code>' % esc(s)
 
 
+def seizure_basis(z):
+    """The record that says the machine seized, in the plant's words; a number in them is not a figure."""
+    return '%s on %s records &#8220;<span class="ft">%s</span>&#8221;' % (esc(z["record"]), esc(z["date"]), esc(z["note"]))
+
+
 def load_figures(*paths):
     figs = OrderedDict()
     for p in paths:
@@ -114,8 +119,12 @@ class Page:
                 '</header>') % (esc(self.site), esc(self.site), esc(self.requested), esc(self.model["context"]["run_time_local"]), esc(run))
 
     def safety(self):
-        dg = self.model["diagnoses"]
+        dg, lock = self.model["diagnoses"], self.model["lockout"]
         out = []
+        for z in lock["assets"]:
+            out.append('<div class="card critical avoid"><span class="status status--critical">Safety</span> '
+                       '<strong>Lock out %s before anyone works on it.</strong> Precaution, not a finding: %s.</div>' % (
+                           esc(z["asset"]), seizure_basis(z)))
         for d in dg["safety_flagged"]:
             out.append('<div class="card critical avoid"><span class="status status--critical">Safety</span> '
                        '<strong>%s</strong>, %s to %s: %s. %s</div>' % (
@@ -125,7 +134,11 @@ class Page:
             out.append('<div class="card warn avoid"><span class="status status--warn">Blocked, safety status unknown</span> '
                        '<strong>%s</strong> from %s: %s. Held out of every figure on this page.</div>' % (
                            esc(d["asset"]), esc(d["start"]), esc(d["why"])))
-        return '<section class="safety">%s</section>' % "".join(out) if out else ""
+        if lock["cannot_tell"]:
+            out.append('<div class="card warn avoid"><span class="status status--warn">Safety</span> A seized machine may be '
+                       'missing from this report: %s.</div>' % "; ".join(esc(g) for g in lock["cannot_tell"]))
+        out.append('<p class="avoid">%s</p>' % esc(lock["always"]))
+        return '<section class="safety">%s</section>' % "".join(out)
 
     def freshness(self):
         fr, ctx = self.model["freshness"], self.model["context"]
@@ -204,7 +217,7 @@ class Page:
         if not d["diagnosed"]:
             s.append("Safety status: not assessed.")
         elif d["safety"]:
-            s.append("Safety status: flagged by breakdown-diagnosis (%s)." % esc(d["safety"][1] or "see the diagnosis record"))
+            s.append("Safety status: flagged by breakdown-diagnosis (<span class=\"ft\">%s</span>)." % esc(d["safety"][1] or "see the diagnosis record"))
         else:
             s.append("Safety status: no safety trigger in the diagnosis record; this is not a safety assessment.")
         acts = "confirm whether %s is still down, then run a breakdown diagnosis." % esc(a)
@@ -214,7 +227,7 @@ class Page:
             self.n("%s.asset.%s.minutes" % (mk, a)), self.n("%s.minutes" % mk),
             ", approximate because some of its stops have durations that disagree with their timestamps" if d["approximate"] else "")
         if d["reason_text"]:
-            ev += "; MES reason text &#8220;%s&#8221;" % esc(d["reason_text"])
+            ev += '; MES reason text &#8220;<span class="ft">%s</span>&#8221;' % esc(d["reason_text"])
         if d["down_since"]:
             since = d["down_since"].replace(" (plant local)", "")
             if d["stale"]:
@@ -224,11 +237,10 @@ class Page:
         s.append(ev + ".")
         if d["lockout"]:
             if d["seizure"]:
-                first = re.split(r"(?<=[.!?])\s", d["seizure"]["note"].strip())[0].rstrip(".")
-                why = "%s on %s records &#8220;%s&#8221;" % (esc(d["seizure"]["maintenance_wo"]), esc(d["seizure"]["date"]), esc(first))
+                why = seizure_basis(d["seizure"])
             else:
                 why = "its maintenance history shows a repeat failure"
-            s.append("Precaution, not a finding: safety hasn&#8217;t been assessed and %s." % why)
+            s.append("Precaution, not a finding: %s%s." % ("" if d["diagnosed"] else "safety hasn&#8217;t been assessed and ", why))
         return "<strong>Machine: %s.</strong> %s" % (esc(a), " ".join(s))
 
     def decision_quality_hold(self, d):
@@ -591,7 +603,7 @@ class Page:
     def check(self, page):
         errs = list(self.errors)
         text = re.sub(r"<script\b.*?</script[^>]*>|<style\b.*?</style[^>]*>", "", page, flags=re.S | re.I)
-        low = text.lower()
+        low = re.sub(r'<span class="ft">[^<]*</span>', "", text).lower()   # without the plant's own words
         for w in DRAFT_WORDS:
             if w in low:
                 errs.append("draft wording on the page: %r" % w)
@@ -655,7 +667,8 @@ class Page:
         mach = next((d for d in decs if d["kind"] == "machine"), None)
         if mach:
             li = re.search(r"<strong>Machine: [^<]*</strong>(.*?)</li>", text, re.S)
-            body = html.unescape(re.sub(r"<[^>]+>", "", li.group(1))) if li else ""
+            # Without the plant's own words, which can say "Lock out" or run to several sentences.
+            body = html.unescape(re.sub(r'<span class="ft">[^<]*</span>|<[^>]+>', "", li.group(1))) if li else ""
             if not mach["diagnosed"] and "Safety status: not assessed" not in body:
                 errs.append("machine decision lacks 'Safety status: not assessed'")
             if ("Lock out" in body) != bool(mach["lockout"]):
@@ -778,6 +791,8 @@ def main(argv=None):
     ap.add_argument("--full-page-url", help="the Operations Command Center URL, when this run published it")
     ap.add_argument("--day", help="the production day asked for, when it differs from the engine's")
     args = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):   # Windows defaults to a code page that cannot print every plant note
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     if not os.path.exists(os.path.join(args.out, "periods.json")):
         print("no periods.json in %s: run pulse_compute.py first; no short page written" % args.out, file=sys.stderr)
         return 2
