@@ -56,6 +56,14 @@ ON_TARGET = "on: pull_request_target\njobs:\n  a:\n    steps:\n"
     ON_TARGET + "      - with:\n          ref: ${{ steps.pr.outputs.sha }}",
     ON_TARGET + "      - run: gh pr checkout $PR",
     ON_TARGET + "      - run: echo ${{ steps.title.outputs.title }}",
+    "on:\n- pull_request_target\njobs:\n  a:\n    steps:\n    - with:\n        ref: ${{ github.event.pull_request.head.sha }}",
+    "run: echo '${{ toJSON(github.event.issue) }}'",
+    "run: echo ${{ github . event . issue . title }}",
+    "run: |\n  echo ${{\n    github.event.issue.title\n  }}",
+    "- run: echo\n    title: ${{ github.event.issue.title }}",
+    '- run: "echo\n    title: ${{ github.event.issue.title }}"',
+    "shell: ${{ github.event.comment.body }}",
+    ON_TARGET + "      - run: curl $URL | git apply",
     "on: [push, issue_comment]\nref: ${{ github.event.issue.number }}",
 ])
 def test_outside_text_or_code_put_to_use(text):
@@ -70,6 +78,9 @@ def test_outside_text_or_code_put_to_use(text):
     '- run: |\n    echo "$TITLE"\n  env:\n    TITLE: ${{ github.event.issue.title }}',
     "concurrency:\n  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}",
     "if: ${{ github.head_ref != 'main' }}",
+    "if: true &&\n  ${{ github.head_ref != 'main' }}",
+    "- run: make\n  env:\n    TITLE: ${{ github.event.issue.title }}",
+    "env: # names\n  TITLE: ${{ github.event.issue.title }}",
     "with:\n  body: |\n    Thanks for ${{ github.event.issue.title }}",
     "# ${{ github.head_ref }}",
     "on: pull_request\nref: ${{ github.event.pull_request.head.sha }}",
@@ -156,6 +167,16 @@ def test_the_whole_file_decides_about_an_edit(edit):
     assert WORKFLOW in edit("Edit", wf + "d.yml", body, after="on: issues\nrun: |\n  cat <<EOF\n" + body)
     # What was already there.
     assert WORKFLOW not in edit("Edit", wf + "e.yml", "name: ci", after="name: ci\n" + NEW)
+
+
+def test_a_file_that_cannot_be_read(tmp_path):
+    assert hook._read_text(str(tmp_path / "none")) is None
+    assert hook._read_text(str(tmp_path)) is None
+    if hasattr(hook.os, "mkfifo"):
+        hook.os.mkfifo(tmp_path / "pipe")
+        assert hook._read_text(str(tmp_path / "pipe")) is None
+    (tmp_path / "big").write_text("a" * 1_500_000)
+    assert len(hook._read_text(str(tmp_path / "big"))) == 1_000_000
 
 
 def test_content_rules_are_still_compared_with_the_baseline(edit):

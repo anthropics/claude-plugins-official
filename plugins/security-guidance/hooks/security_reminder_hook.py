@@ -774,11 +774,14 @@ def _notebook_cell_sources(content):
         return None
 
 def _read_text(path):
+    """The start of a file, or None when it can't be read. A pipe would block."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read()
-    except OSError:
-        return None
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return f.read(1_000_000)
+    except (OSError, ValueError):
+        pass
+    return None
 
 def check_patterns(file_path, content, is_edit=False):
     """Check if file path or content matches any security patterns. Returns ALL matches.

@@ -14,7 +14,7 @@ A line whose place is not clear counts as a script.
 """
 import re
 
-_EXPRESSION = re.compile(r"\$\{\{(.{1,1000}?)\}\}")
+_EXPRESSION = re.compile(r"\$\{\{((?:(?!\$\{\{|\}\})[\s\S]){1,1000})\}\}")
 
 # What an outsider can set. Not here: workflow_dispatch inputs, github.ref_name,
 # labels and releases, which need write access to the repository.
@@ -32,8 +32,9 @@ _UNTRUSTED = re.compile(r"""(?ix)
           | \.pages \b [\w.*\[\]]{0,60} \.page_name \b
           | \.changes \.(?:title|body) \b
           | \.client_payload \b
-          | \s{0,5} [,)]
-          | \s{0,5} $
+          # All of it, as in toJSON(github.event.issue).
+          | (?: \.(?:issue|pull_request|discussion|comment|review|review_comment|commits|head_commit
+                |workflow_run|changes) (?:\.head)? )? \s{0,5} (?:[,)]|$)
         )
       | \s{0,5} \)
     )""")
@@ -44,23 +45,26 @@ _OUTSIDE_CODE = re.compile(
     r"|pull_request\.(?:head\.|number\b|merge_commit_sha\b)|issue\.number\b|number\b))")
 # The triggers that give an outsider's change the repository's own secrets.
 _PRIVILEGED = re.compile(
-    r"(?m)^(?:(?:on|'on'|\"on\")\s{0,5}:.{0,300}?|[ \t]+(?:- +)?)[\x22\x27]?\b"
+    r"(?m)^(?:(?:on|'on'|\"on\")\s{0,5}:.{0,300}?|[ \t]*(?:- +)?)[\x22\x27]?\b"
     r"(?:pull_request_target|workflow_run|issue_comment|repository_dispatch)[\x22\x27]?(?=\s{0,20}(?:[:,\]}#]|$))")
 # What an earlier step or job found out, often from the same text.
 _FROM_A_STEP = re.compile(r"(?<![\w.-])(?:steps|needs)\.[\w-]{1,80}\.outputs\b")
-_CHECKOUT_COMMAND = re.compile(r"(?i)\bgh pr checkout\b|\bgit\b.{0,80}(?:\bpull/|head_?(?:ref|branch|sha)\b)")
+_CHECKOUT_COMMAND = re.compile(r"(?i)\bgh pr checkout\b|\bgit (?:apply|am)\b|\bgit\b.{0,80}(?:\bpull/|head_?(?:ref|branch|sha)\b)")
 _TRIGGERS = re.compile(r"(?m)^(?:on|'on'|\"on\")\s{0,5}:")
 
 _KEY = re.compile(r"^([ \t]*(?:- +)*)([\w.-]{1,80}|'[^']{1,80}'|\"[^\"]{1,80}\")[ \t]{0,20}:(?=\s|$)")
 _BLOCK = re.compile(r"^[ \t]*[|>][-+0-9]{0,2}[ \t]*(?:#.*)?$")
-_SCRIPT_KEY = re.compile(r"(?i)^(?:run|args|cmd|entrypoint|[\w.-]*(?:script|command)s?)$")
+_SCRIPT_KEY = re.compile(r"(?i)^(?:run|shell|args|cmd|entrypoint|[\w.-]*(?:script|command)s?)$")
 _CHECKOUT_KEY = re.compile(r"(?i)^(?:ref|repository)$")
 _INDEX = re.compile(r"\[\s{0,3}['\"]([\w-]{1,80})['\"]\s{0,3}\]")
 _ENV_NAME = re.compile(r"(?<![\w.-])env\.([\w-]{1,80})")
 
 
-def _expressions(line):
-    return [_INDEX.sub(r".\1", e) for e in _EXPRESSION.findall(line)]
+def _one_spelling(text):
+    """text with each expression on one line and written as github.event.x."""
+    def respell(found):
+        return re.sub(r"\s+", " ", re.sub(r"\s{0,20}\.\s{0,20}", ".", _INDEX.sub(r".\1", found.group())))
+    return _EXPRESSION.sub(respell, text)
 
 
 def _indent(line):
@@ -70,21 +74,18 @@ def _indent(line):
 def _places(lines):
     """(line, key) for each line: the key whose value the line is, "" when that
     is not clear, "#" for a comment."""
-    block = None        # the key of the block (`run: |`) these lines are in
-    block_indent = None  # of its first line, which is what ends it
+    value = None         # the key whose value these lines go on with
+    column = indent = 0  # where that key starts, and the first line of `run: |`
     for line in lines:
-        if block is not None:
+        if value is not None:
             if not line.strip():
                 continue
-            if block_indent is None:
-                block_indent = _indent(line)
-                if block_indent <= block_key_column:
-                    block = None
-            elif _indent(line) < block_indent:
-                block = None
-            if block is not None:
-                yield line, block
+            if indent is None and _indent(line) > column:
+                indent = _indent(line)
+            if _indent(line) >= (indent or column + 1):
+                yield line, value
                 continue
+            value = None
         if line.lstrip().startswith("#"):
             yield line, "#"
             continue
@@ -92,14 +93,18 @@ def _places(lines):
         if not found:
             yield line, ""
             continue
-        key = found.group(2).strip("'\"")
-        if _BLOCK.match(line[found.end():]):
-            block, block_indent, block_key_column = key, None, len(found.group(1))
+        key, column = found.group(2).strip("'\""), len(found.group(1))
+        rest = line[found.end():].strip()
+        if _BLOCK.match(rest):
+            value, indent = key, None
+        elif rest and rest[0] not in "#&!":
+            value, indent = key, 0
         yield line, key
 
 
 def risky_workflow(content):
     """Does this text of a workflow put an outsider's text or code to use?"""
+    content = _one_spelling(content)
     lines = content.splitlines()
     places = list(_places(lines))
 
@@ -112,7 +117,7 @@ def risky_workflow(content):
     # script, but as `${{ env.TITLE }}` it is pasted in all the same.
     carried = set()
     for line, key in places:
-        if key and not _SCRIPT_KEY.match(key) and any(_UNTRUSTED.search(e) for e in _expressions(line)):
+        if key and not _SCRIPT_KEY.match(key) and any(_UNTRUSTED.search(e) for e in _EXPRESSION.findall(line)):
             carried.add(key)
 
     # Such a run has secrets and is started by outsiders, so there the less
@@ -122,7 +127,7 @@ def risky_workflow(content):
     for line, key in places:
         if key == "#":
             continue
-        expressions = _expressions(line)
+        expressions = _EXPRESSION.findall(line)
         if not key or _SCRIPT_KEY.match(key):
             if any(untrusted(e) for e in expressions):
                 return True
@@ -141,7 +146,8 @@ def risky_edit(new_text, read_file):
     """The same for an edit that put new_text into the file. A few lines don't
     show which key they belong to or what starts the workflow, so when they
     could matter, the whole file decides."""
-    signs = (_UNTRUSTED, _OUTSIDE_CODE, _ENV_NAME, _FROM_A_STEP, _CHECKOUT_COMMAND, _PRIVILEGED, _INDEX)
+    new_text = _one_spelling(new_text)
+    signs = (_UNTRUSTED, _OUTSIDE_CODE, _ENV_NAME, _FROM_A_STEP, _CHECKOUT_COMMAND, _PRIVILEGED)
     if not any(sign.search(new_text) for sign in signs):
         return False
     content = read_file()
