@@ -70,7 +70,10 @@ while another record shows it down, unless the stop or order is still open. An
 open repair order or open stop that says *seized* in the newest export keeps it
 on. A diagnosis never takes it off. A closed record whose date cannot be read
 lists the machine when it is down or its output has stopped while other machines
-run; otherwise the machine is named in `cannot_tell`.
+run; otherwise the machine is named in `cannot_tell`. A date like 12/4/2026
+counts as the later of 4 December and 12 April that is no later than tomorrow.
+Columns that name a line, cell, site, customer or product, and bare part numbers,
+are searched only for *seized*.
 
 ## `periods.json` and `figures-short-page.csv`
 

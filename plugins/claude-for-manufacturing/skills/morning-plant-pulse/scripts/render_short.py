@@ -791,6 +791,8 @@ def main(argv=None):
     ap.add_argument("--full-page-url", help="the Operations Command Center URL, when this run published it")
     ap.add_argument("--day", help="the production day asked for, when it differs from the engine's")
     args = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):   # Windows defaults to a code page that cannot print every plant note
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     if not os.path.exists(os.path.join(args.out, "periods.json")):
         print("no periods.json in %s: run pulse_compute.py first; no short page written" % args.out, file=sys.stderr)
         return 2

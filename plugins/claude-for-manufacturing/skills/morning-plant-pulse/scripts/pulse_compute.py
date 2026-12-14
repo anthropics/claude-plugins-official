@@ -48,9 +48,10 @@ LOOKBACK_DAYS = 180
 TERSE_NOTES = {"fixed", "fixed.", "done", "done.", "ok", "ok.", "repaired", "repaired.", "n/a", ""}
 REAL_YEARS = range(1971, 2999)   # some systems write a missing date as 0001-01-01, 1900-01-01 or 9999-12-31
 SEIZED = r"s(?:ei|ie)z"
-SEIZURE_WORDS = SEIZED + r"|lock(?:ed)?[- ]?up|crash"
+SEIZURE_WORDS = SEIZED + r"|lock(?:ed)?up|(?<![a-z])b?lock(?:ed)?[- ]ups?(?![a-z])|crash"   # not "clock updated" or "blocked upstream"
 STUCK_WORDS = SEIZURE_WORDS + r"|\bjam(?:s|med|ming)?\b(?! nut)|\bstuck\b|\bfroze|\blocked\b(?![- ]out)"   # everyday words: only on an open record or a long stop
 NOT_A_SEIZURE = r"anti[- ]?s(?:ei|ie)z|\b(?:no|not)\s+s(?:ei|ie)z"
+NAME_COLUMNS = r"(?:line|cell|site|customer|sku|spare_parts?|parts?|products?|(?:parts?|product|item|material)_(?:used|number|no|id|name|code))$"
 LOCKOUT_ALWAYS = ("Follow your plant's lockout procedure before anyone works on a machine. This is not a safety "
                   "assessment, and a machine this report does not name is not cleared.")
 
@@ -504,7 +505,7 @@ class Figures:
 
 def num(s):
     s = str(s).strip().replace(",", "")
-    if s == "":
+    if s.lower() in ("", "nan", "inf", "-inf"):
         return None
     try:
         return float(s)
@@ -560,11 +561,21 @@ def machine(asset):
     return "-".join(re.findall(r"\d+|[^\W\d_]+", str(asset or "").lower()))
 
 
+def readings(*cells):
+    """Every day that 12/4/2026 or 04.12.2026 can mean, month first or day first."""
+    found = [(y, a, b) for c in cells for a, b, y in re.findall(r"(?<!\d)(\d\d?)[/.-](\d\d?)[/.-](\d{4})(?!\d)", c)]
+    return list(filter(None, (parse_day("%s-%02d-%02d" % (y, int(m), int(d))) for y, a, b in found for m, d in ((a, b), (b, a)))))
+
+
+def latest_reading(today, *cells):
+    return max((d for d in readings(*cells) if (d - today).days <= 1), default=None)
+
+
 def order_is_open(tb, r):
     status = fold(tb.get(r, "status"))
     if status in ("open", "in_progress", "reopened"):
         return True
-    if status in ("closed", "complete", "completed", "done", "resolved", "cancelled", "canceled"):
+    if status in ("closed", "close", "comp", "complete", "completed", "done", "resolved", "cancelled", "canceled"):
         return False
     closed = tb.get(r, "closed_date")
     if not (status or parse_day(tb.get(r, "opened_date")) or parse_day(closed)) and len(re.findall(r"\d+", closed)) >= 2:
@@ -1687,7 +1698,7 @@ class Pulse:
             lo = (self.day - timedelta(days=LOOKBACK_DAYS)) if self.day else None
             for r in maint.rows:
                 a = maint.get(r, "asset_id").strip()
-                od = parse_day(maint.get(r, "opened_date"))
+                od = parse_day(maint.get(r, "opened_date")) or parse_day(maint.get(r, "closed_date"))
                 if lo and od and od < lo:
                     continue
                 h = hist.setdefault(a, OrderedDict([("records", 0), ("corrective", 0), ("seizure", []), ("notes", [])]))
@@ -1725,17 +1736,19 @@ class Pulse:
         found, down, state, moved, last_stop = [], set(), {}, {}, {}
         codes = (self.profile or {}).get("reason_codes", {})
 
-        def add(key, source, asset, record, day, is_open, urgent, words, texts):
+        def add(key, source, asset, record, day, began, is_open, urgent, words, texts, shown=None):
             first = state.setdefault(key, (source, day, is_open, urgent))
             if first[0] is not source:
                 (_, day, is_open, urgent), words = first, SEIZED if record == "a stop" else SEIZURE_WORDS
             said = (words == STUCK_WORDS and says(SEIZURE_WORDS, *texts)) or says(words, *texts)   # the strongest words first
             if said:
-                found.append({"asset": str(asset or "").strip(), "record": record, "day": day, "said": said, "open": is_open,
+                found.append({"asset": str(asset or "").strip(), "record": record, "day": day, "began": began or day, "shown": shown or day, "said": said, "open": is_open,
                               "keep": urgent and says(SEIZED, *texts)})
 
         def cells(tb, r):
-            return [v for h, v in r.items() if h not in (tb.cols.get("asset_id"), tb.cols.get("asset_name"))]
+            notes = [tb.cols.get(c) for c in ("reason_code", "reason_text", "close_out_note", "description")]
+            return [v for h, v in r.items() if h not in (tb.cols.get("asset_id"), tb.cols.get("asset_name"))
+                    and (h in notes or not re.match(NAME_COLUMNS, fold(h)) or says(SEIZED, v) or "part" in fold(h) and " " in (v or "").strip())]
         stops = [(tb, r, machine(tb.get(r, "asset_id")), parse_ts(tb.get(r, "started_at"), self.tz))
                  for one in self.files["downtime"] for tb, r in self.site_rows(one)]
         for tb, r, a, s in stops:
@@ -1746,11 +1759,17 @@ class Pulse:
             day = self.last_date(tb.get(r, "started_at"), tb.get(r, "ended_at"))
             is_open = not e and (tb.has("ended_at") or not stated) and (not s or s == last_stop[a])
             long_stop = (stated or 0) >= 60 or bool(s and e and e - s >= timedelta(hours=1))
+            today = self.run_time.date()
+            began = self.last_date(tb.get(r, "started_at")) or latest_reading(today, tb.get(r, "started_at"))
+            ended = max(readings(tb.get(r, "ended_at").strip()[:10]), default=None)
+            if is_open and began and ended and began <= ended <= today:   # an end like 12/4/2026 that cannot mean a day still ahead
+                day, is_open, long_stop = ended, False, long_stop or not stated
+            day = day or began
             if is_open and tb.current or long_stop and day and day >= newest:
                 down.add(a)
-            add((a, s or id(r)), tb, tb.get(r, "asset_id"), "a stop", day, is_open, is_open and tb.current,
+            add((a, s or id(r)), tb, tb.get(r, "asset_id"), "a stop", day, began, is_open, is_open and tb.current,
                 STUCK_WORDS if long_stop or (is_open and tb.current) else SEIZED,
-                cells(tb, r) + [codes.get(tb.get(r, "reason_code").strip())])
+                cells(tb, r) + [codes.get(tb.get(r, "reason_code").strip())], None if s else tb.get(r, "started_at"))
         for one in self.files["maintenance"]:
             for tb, r in self.site_rows(one):
                 a, wo = machine(tb.get(r, "asset_id")), tb.get(r, "maintenance_wo").strip()
@@ -1761,14 +1780,15 @@ class Pulse:
                 repair = is_open and fold(tb.get(r, "type")) not in ("preventive", "inspection")
                 if repair:
                     down.add(a)
+                dates = tb.get(r, "opened_date"), tb.get(r, "closed_date")
                 add((a, order), tb, tb.get(r, "asset_id"), wo or "a maintenance order",
-                    self.last_date(tb.get(r, "opened_date"), tb.get(r, "closed_date")), is_open, repair,
+                    self.last_date(*dates), self.last_date(dates[0]) or latest_reading(self.run_time.date(), *dates), is_open, repair,
                     STUCK_WORDS if repair else SEIZURE_WORDS, cells(tb, r))
         for rec in self.diagnoses:
-            unflagged = re.match(r"false|n|0", str(rec.get("safety_flagged")).strip("'\" ").lower())
+            unflagged = re.fullmatch(r"(false|no?|0)(\s*#.*)?", str(rec.get("safety_flagged")).strip("'\" ").lower())
             if not rec.get("ended_at"):
                 down.add(machine(rec.get("asset_id")))
-            add(id(rec), rec, rec.get("asset_id"), "a diagnosis", self.last_date(rec.get("started_at"), rec.get("ended_at")), False, False,
+            add(id(rec), rec, rec.get("asset_id"), "a diagnosis", self.last_date(rec.get("started_at"), rec.get("ended_at")), None, False, False,
                 SEIZURE_WORDS, [rec.get("reason_text"), rec.get("leading_cause"), None if unflagged else rec.get("safety_reason")])
         return sorted(found[::-1], key=lambda z: z["day"] or date.min), down
 
@@ -1790,7 +1810,7 @@ class Pulse:
             if age > LOOKBACK_DAYS and not z["open"]:
                 continue
             sentence = says(STUCK_WORDS, *re.split(r"(?<=[.!?])\s", z["said"])) or z["said"]
-            item = OrderedDict([("asset", name), ("record", z["record"]), ("date", str(z["day"] or "an unreadable date")),
+            item = OrderedDict([("asset", name), ("record", z["record"]), ("date", str(z["shown"] if z["day"] else "an unreadable date")), ("began", str(z["began"] or "")),
                                 ("note", " ".join(sentence.split()).rstrip(".")[:200])])
             if says(SEIZURE_WORDS, z["said"]):
                 self.seized[a] = item
@@ -1798,6 +1818,8 @@ class Pulse:
                 listed = True
             elif not z["day"]:   # could be years old: listed unless nothing shows the machine stopped
                 listed = z["open"] or a in down or ran.get(a, date.max) < max(ran.values(), default=date.min)
+                if z["began"] and not listed:   # a date like 12/4/2026 that can mean the last few days
+                    listed = (ran[a] - z["began"]).days < 2 if a in ran else (newest - z["began"]).days <= 7
                 if not listed:
                     undated.append(name)
             elif a in ran:   # two days, because output can be booked late or under the next day's date
@@ -2152,9 +2174,9 @@ class Pulse:
             repeat = bool(hist.get("repeat_failure"))
             locked = self.lock.get(machine(a))
             seized = locked or self.seized.get(machine(a))
-            # A diagnosis older than the last failure is about another breakdown (an order can be opened a day late),
+            # A diagnosis older than the start of the last failure is about another breakdown (an order can be opened a day late),
             # and one that raised no safety flag is not about a seizure.
-            failed = [n["date"] for n in hist.get("notes", []) if repeat and n["type"] == "corrective"] + ([seized["date"]] if seized else [])
+            failed = [n["date"] for n in hist.get("notes", []) if repeat and n["type"] == "corrective"] + ([seized["began"]] if seized else [])
             last = max(filter(None, map(parse_day, failed)), default=date.min)
             diagnosed = any((last - day).days <= 1 and (flag or not locked) for day, flag in self.diagnosed[a])
             lockout = bool(locked) or (not diagnosed and (repeat or bool(seized)))
@@ -2496,6 +2518,8 @@ def main(argv=None):
     ap.add_argument("--run-time")
     ap.add_argument("--tz")
     args = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):   # Windows defaults to a code page that cannot print every plant note
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     p = Pulse(args)
     print("\n".join("safety: " + x for x in p.safety_lines()), flush=True)
     if args.safety_only:
