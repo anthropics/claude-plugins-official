@@ -817,7 +817,7 @@ def check_patterns(file_path, content, is_edit=False):
                     matched = True
                     break
 
-        if not matched and "check" in pattern and content:
+        if not matched and "check" in pattern and (content or is_edit and "check_edit" in pattern):
             try:
                 if is_edit and "check_edit" in pattern:
                     matched = pattern["check_edit"](content, lambda: _read_text(file_path))
@@ -4037,6 +4037,9 @@ def main():
                 baseline_content = get_baseline_file_content(session_id, file_path, cwd)
                 if baseline_content is not None:
                     baseline_matches = set(r for r, _ in check_patterns(file_path, baseline_content))
+                    # This one rule covers many risks, so an old one in the file
+                    # doesn't excuse a new one.
+                    baseline_matches.discard("github_actions_workflow")
                     pattern_matches = [(r, msg) for r, msg in pattern_matches if r not in baseline_matches]
                     if pattern_matches:
                         debug_log(f"New patterns (not in baseline): {[r for r, _ in pattern_matches]}")

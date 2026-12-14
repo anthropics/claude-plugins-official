@@ -64,6 +64,14 @@ ON_TARGET = "on: pull_request_target\njobs:\n  a:\n    steps:\n"
     '- run: "echo\n    title: ${{ github.event.issue.title }}"',
     "shell: ${{ github.event.comment.body }}",
     ON_TARGET + "      - run: curl $URL | git apply",
+    ON_TARGET + "      - run: git checkout ${{ github.event.pull_request.head.sha }}",
+    ON_TARGET + "      - run: git clone ${{ github.event.pull_request.head.repo.clone_url }}",
+    "\ufeffon: pull_request_target\nrun: gh pr checkout 1",
+    "with: { script: \"f('${{ github.event.issue.title }}')\" }",
+    "jobs: {a: {steps: [{run: 'echo ${{ github.event.issue.title }}'}]}}",
+    "steps: [\n    {run: 'echo ${{ github.event.issue.title }}'}]",
+    "env: {T: '${{ github.event.issue.title }}'}\nrun: echo ${{ env.T }}",
+    "env:\n  COMMAND: ${{ github.event.comment.body }}\nrun: ${{ env.COMMAND }}",
     "on: [push, issue_comment]\nref: ${{ github.event.issue.number }}",
 ])
 def test_outside_text_or_code_put_to_use(text):
@@ -78,6 +86,8 @@ def test_outside_text_or_code_put_to_use(text):
     '- run: |\n    echo "$TITLE"\n  env:\n    TITLE: ${{ github.event.issue.title }}',
     "concurrency:\n  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}",
     "if: ${{ github.head_ref != 'main' }}",
+    "env:\n  COMMAND: ${{ github.event.comment.body }}\n  RUN: ${{ github.head_ref }}\nrun: ./bot \"$COMMAND\"",
+    "env: {T: '${{ github.event.issue.title }}'}\nrun: echo \"$T\"",
     "if: true &&\n  ${{ github.head_ref != 'main' }}",
     "- run: make\n  env:\n    TITLE: ${{ github.event.issue.title }}",
     "env: # names\n  TITLE: ${{ github.event.issue.title }}",
@@ -113,7 +123,7 @@ def test_custom_rule_filters_get_the_path_as_it_is(monkeypatch):
 @pytest.fixture
 def edit(hook_env, tmp_path):
     repo = make_repo(tmp_path / "wf-repo", {
-        ".github/workflows/ci.yml": OLD, "a.js": "el.innerHTML = a\n"})
+        ".github/workflows/ci.yml": OLD, ".github/workflows/risky.yml": NEW, "a.js": "el.innerHTML = a\n"})
     env = dict(hook_env, CLAUDE_PROJECT_DIR=str(repo), ENABLE_CODE_SECURITY_REVIEW="0")
     env.pop("CLAUDE_CODE_REMOTE_SESSION_ID", None)  # it would join the two sessions
 
@@ -162,6 +172,10 @@ def test_the_whole_file_decides_about_an_edit(edit):
     assert WORKFLOW in edit("Edit", wf + "b.yml", ref, after="on: pull_request_target\n" + job)
     # The trigger is what was added.
     assert WORKFLOW in edit("Edit", wf + "c.yml", "on: pull_request_target", after="on: pull_request_target\n" + job)
+    assert WORKFLOW in edit("Edit", wf + "f.yml", "[push, pull_request_target]",
+                            after="on: [push, pull_request_target]\n" + job)
+    # Taking a line out can be what makes it risky.
+    assert WORKFLOW in edit("Edit", wf + "g.yml", "", after="on: pull_request_target\n" + job)
     # Inside a script, where the line alone looks like a setting.
     body = "  title: ${{ github.event.issue.title }}\n"
     assert WORKFLOW in edit("Edit", wf + "d.yml", body, after="on: issues\nrun: |\n  cat <<EOF\n" + body)
@@ -177,6 +191,11 @@ def test_a_file_that_cannot_be_read(tmp_path):
         assert hook._read_text(str(tmp_path / "pipe")) is None
     (tmp_path / "big").write_text("a" * 1_500_000)
     assert len(hook._read_text(str(tmp_path / "big"))) == 1_000_000
+
+
+def test_a_second_risk_in_a_risky_file(edit):
+    """One rule covers many risks: the old one doesn't hide the new one."""
+    assert WORKFLOW in edit("Write", ".github/workflows/risky.yml", NEW + "      - run: echo ${{ github.head_ref }}\n")
 
 
 def test_content_rules_are_still_compared_with_the_baseline(edit):
