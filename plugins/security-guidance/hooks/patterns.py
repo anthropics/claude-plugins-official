@@ -101,7 +101,7 @@ def _safe_html_value():
     code ("el.innerHTML = '" + html + "';"). Every repeat is bounded.
     """
     quote = r"[\x22\x27`]"
-    put_in = rf"(?!\$\{{|\{{\{{|<%|%s|{quote}\s{{0,5}}[+,]|[+,]\s{{0,5}}{quote})"
+    put_in = rf"(?!\$\{{|\{{\{{|<%|%s|{quote}\s{{0,5}}[+,.)]|[+,]\s{{0,5}}{quote})"
     string = "|".join(
         rf"{q}(?:{put_in}[^{q}\\{stop}]|\\.){{0,4000}}{q}"
         for q, stop in ((r"\x22", r"\n"), (r"\x27", r"\n"), ("`", ""))
@@ -224,8 +224,9 @@ Only use exec() if you absolutely need shell features and the input is guarantee
         # innerHTML strings with zero user input (#410).
         "path_filter": lambda p: p.endswith(_JS_EXTS),
         # An assignment, not a `==` or `===` comparison, and not of a value that
-        # is safe as written. `+=` always counts.
-        "regex": rf"\.innerHTML\s*(?:\+=|=(?!=)(?!{_SAFE_HTML_VALUE}))",
+        # is safe as written. `+=` always counts, and so does Vue's attribute
+        # `.innerHTML="name"`, where the string is code: nothing is before its dot.
+        "regex": rf"\.innerHTML\s*(?:\+=|=(?!=)(?!{_SAFE_HTML_VALUE}))|(?<![\w$)\]!?])\.innerHTML\s*=(?!=)",
         "reminder": "⚠️ Security Warning: Setting innerHTML with untrusted content can lead to XSS vulnerabilities. Use textContent for plain text or safe DOM methods for HTML content. If you need HTML support, consider using an HTML sanitizer library such as DOMPurify.",
     },
     {

@@ -137,10 +137,15 @@ CAUGHT = [
     # Code that builds code: the quotes are not a string of their own.
     (INNER, "c.js", "run(\"el.innerHTML = '\" + html + \"';\")\n"),
     (INNER, "c.js", "run(\"el.innerHTML = '\", html, \"';\")\n"),
+    (INNER, "c.js", "run(\"el.innerHTML = '\".concat(html).concat(\"';\"))\n"),
+    (INNER, "c.js", "w(\"el.innerHTML = '\"); w(html); w(\"';\");\n"),
     (INNER, "c.js", "run(util.format(\"el.innerHTML = '%s';\", html))\n"),
     (INNER, "c.js", "run(`el.innerHTML = '${html}';`)\n"),
     (INNER, "c.js", "page = \"<script>el.innerHTML = '{{ html }}';</script>\"\n"),
     (INNER, "c.js", "page = \"<script>el.innerHTML = '<%- html %>';</script>\"\n"),
+    # Vue binds an attribute to code: this is the variable rawHtml.
+    (INNER, "c.vue", "<div\n  .innerHTML=\"rawHtml\"\n  class=\"box\"\n/>\n"),
+    (INNER, "c.vue", "<template lang='pug'>\ndiv(.innerHTML=\"rawHtml\")\n</template>\n"),
     (OUTER, "c.js", "el.outerHTML += html\n"),
     (OUTER, "c.js", "el.outerHTML\n  = html\n"),
     (EXEC, "c.js", "child_process.exec(`ls ${dir}`, cb)\n"),
