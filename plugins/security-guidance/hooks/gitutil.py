@@ -309,7 +309,8 @@ def _diff_pathspec(cwd, paths):
             r = os.path.relpath(os.path.realpath(p), cwd_abs)
         except ValueError:
             continue
-        if r.startswith(".."):
+        # `..` is the parent folder; `..name` is a file in this one.
+        if r == os.pardir or r.startswith(os.pardir + os.sep):
             continue
         rel.append(r)
     return ["--"] + rel if rel else []
@@ -410,9 +411,14 @@ def _run_git_on_review_paths(args, paths, timeout, run=_run_captured, **kwargs):
     the review. Any other rename is paired only when both of its paths are
     reviewable source and in the same command; otherwise it shows as a delete
     or an add.
+
+    Every path is taken as a file name, not as a pattern.
     """
     cmd = [*GIT_CMD, *args, "--"]
     paths = list(paths)
+    # None is the hook's own environment; {} would be an empty one.
+    env = kwargs.get("env")
+    kwargs["env"] = _literal_paths_env(os.environ if env is None else env)
     deadline = time.monotonic() + timeout
     try:
         return [run(cmd + paths, timeout, **kwargs)]
@@ -741,8 +747,6 @@ def _add_new_files(cwd, paths, env, tmp_index):
     reader threads that decode stderr — git error messages can reference
     non-ASCII filenames and crash on cp1252. See #2099. Drop text=True so bytes
     stay raw."""
-    # For this git add only.
-    env = _literal_paths_env(env)
 
     def add(add_env):
         results = _run_git_on_review_paths(
