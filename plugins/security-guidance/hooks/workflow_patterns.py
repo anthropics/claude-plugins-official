@@ -57,6 +57,7 @@ _KEY = re.compile(r"^([ \t]*(?:- +)*)([\w.-]{1,80}|'[^']{1,80}'|\"[^\"]{1,80}\")
 _BLOCK = re.compile(r"^[ \t]*[|>][-+0-9]{0,2}[ \t]*(?:#.*)?$")
 _SCRIPT_KEY = re.compile(r"(?i)^(?:run|shell|args|cmd|entrypoint|[\w.-]*(?:script|command)s?)$")
 _CHECKOUT_KEY = re.compile(r"(?i)^(?:ref|repository)$")
+_CHECKOUT_KEY_INSIDE = re.compile(r"(?:^|[\s{,])['\"]?(?:ref|repository)['\"]?\s{0,5}:(?=\s)")
 _INDEX = re.compile(r"\[\s{0,3}['\"]([\w-]{1,80})['\"]\s{0,3}\]")
 _NAME = re.compile(r"([\w-]{1,80})['\"]?\s{0,5}:(?=\s)")
 _ENV_NAME = re.compile(r"(?<![\w.-])env\.([\w-]{1,80})")
@@ -147,7 +148,7 @@ def risky_workflow(content):
                                or any(_FROM_A_STEP.search(e) for e in expressions)
                                or "git " in line and any(_OUTSIDE_CODE.search(e) for e in expressions)):
                 return True
-        elif _CHECKOUT_KEY.match(key):
+        if _CHECKOUT_KEY.match(key) or not key and _CHECKOUT_KEY_INSIDE.search(line):
             if not checkout_is_safe and any(_OUTSIDE_CODE.search(e) for e in expressions):
                 return True
             if privileged and any(_FROM_A_STEP.search(e) or _ENV_NAME.search(e) for e in expressions):
