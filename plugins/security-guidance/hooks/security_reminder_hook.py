@@ -773,8 +773,16 @@ def _notebook_cell_sources(content):
     except Exception:
         return None
 
-def check_patterns(file_path, content):
-    """Check if file path or content matches any security patterns. Returns ALL matches."""
+def _read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+def check_patterns(file_path, content, is_edit=False):
+    """Check if file path or content matches any security patterns. Returns ALL matches.
+    is_edit: content is only what an edit put into the file."""
     normalized_path = file_path.lstrip("/")
     matches = []
 
@@ -790,8 +798,7 @@ def check_patterns(file_path, content):
 
     for pattern in list(SECURITY_PATTERNS) + extensibility.user_patterns():
         # path_filter is a gate: when present, the rule only applies to
-        # matching paths. Distinct from path_check, which is itself a
-        # positive match condition (e.g. .github/workflows/).
+        # matching paths.
         if "path_filter" in pattern:
             try:
                 if not pattern["path_filter"](normalized_path):
@@ -801,16 +808,7 @@ def check_patterns(file_path, content):
 
         matched = False
 
-        if "path_check" in pattern:
-            try:
-                # Claude Code sends backslashes on Windows. Only here: the
-                # filter of a custom rule has to see the path as it is.
-                if pattern["path_check"](normalized_path.replace("\\", "/")):
-                    matched = True
-            except Exception:
-                pass
-
-        if not matched and "substrings" in pattern and content:
+        if "substrings" in pattern and content:
             for substring in pattern["substrings"]:
                 if substring in content:
                     matched = True
@@ -818,7 +816,10 @@ def check_patterns(file_path, content):
 
         if not matched and "check" in pattern and content:
             try:
-                matched = pattern["check"](content)
+                if is_edit and "check_edit" in pattern:
+                    matched = pattern["check_edit"](content, lambda: _read_text(file_path))
+                else:
+                    matched = pattern["check"](content)
             except Exception:
                 pass
 
@@ -4021,7 +4022,7 @@ def main():
         all_guidance = []
         raw_pattern_matches = []
         if ENABLE_PATTERN_RULES:
-            pattern_matches = check_patterns(file_path, content)
+            pattern_matches = check_patterns(file_path, content, is_edit=tool_name != "Write")
             raw_pattern_matches = pattern_matches
             if pattern_matches:
                 debug_log(f"Pattern matches for {file_path}: {[r for r, _ in pattern_matches]}")
@@ -4033,9 +4034,6 @@ def main():
                 baseline_content = get_baseline_file_content(session_id, file_path, cwd)
                 if baseline_content is not None:
                     baseline_matches = set(r for r, _ in check_patterns(file_path, baseline_content))
-                    # A path rule matches every version of the file, so the
-                    # baseline says nothing about it.
-                    baseline_matches -= {p["ruleName"] for p in SECURITY_PATTERNS if "path_check" in p}
                     pattern_matches = [(r, msg) for r, msg in pattern_matches if r not in baseline_matches]
                     if pattern_matches:
                         debug_log(f"New patterns (not in baseline): {[r for r, _ in pattern_matches]}")

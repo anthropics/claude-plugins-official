@@ -1,15 +1,17 @@
 # Copyright 2026 Anthropic, PBC
 # SPDX-License-Identifier: Apache-2.0
 
-"""The GitHub Actions reminder matches on the file's path alone, so it comes once
-per file and session, whatever the file held before and however the path is
-written."""
+"""The GitHub Actions reminder comes when a workflow puts text or code that an
+outsider controls to use, once per file and session, however the path is written."""
+
+import time
 
 import pytest
 
 from conftest import make_repo, run_hook
 
 import security_reminder_hook as hook
+import workflow_patterns
 
 RULE = "github_actions_workflow"
 OLD = "on: push\njobs:\n  a:\n    steps:\n      - run: echo hi\n"
@@ -24,13 +26,67 @@ NEW = 'on: issues\njobs:\n  a:\n    steps:\n      - run: echo "${{ github.event.
     "\\\\server\\share\\r\\.github\\workflows\\ci.yml",
 ])
 def test_path_is_matched_in_either_spelling(path):
-    assert [name for name, _ in hook.check_patterns(path, OLD)] == [RULE]
+    assert [name for name, _ in hook.check_patterns(path, NEW)] == [RULE]
 
 
 @pytest.mark.parametrize("path", [
     "C:\\r\\.github\\dependabot.yml", "C:\\r\\workflows\\ci.yml", "/r/.github/workflows/README.md"])
 def test_other_files_get_none(path):
-    assert hook.check_patterns(path, OLD) == []
+    assert hook.check_patterns(path, NEW) == []
+
+
+ON_TARGET = "on: pull_request_target\njobs:\n  a:\n    steps:\n"
+
+
+@pytest.mark.parametrize("text", [
+    'run: echo "${{ github.event.issue.title }}"',
+    "- run: |\n    make\n    echo ${{ github.head_ref }}\n",
+    "- run: |\r\n    echo ${{ github.head_ref }}\r\n",
+    "- run: echo\n    ${{ github.event.comment.body }}",
+    "- { name: x, run: 'echo ${{ github.head_ref }}' }",
+    "with:\n  script: |\n    f(`${{ github.event.review.body }}`)",
+    "run: echo ${{ github.event.commits[0].message }}",
+    "run: echo ${{ join(github.event.commits.*.message, ',') }}",
+    "run: echo ${{ github.event['issue']['title'] }}",
+    "run: echo '${{ toJSON(github.event) }}'",
+    "run: deploy ${{ github.event.client_payload.version }}",
+    "env:\n  TITLE: ${{ github.event.issue.title }}\nrun: echo ${{ env.TITLE }}",
+    "ref: refs/pull/${{ github.event.client_payload.pr_number }}/head",
+    ON_TARGET + "      - with:\n          ref: ${{ github.event.pull_request.head.sha }}",
+    ON_TARGET + "      - with:\n          ref: ${{ steps.pr.outputs.sha }}",
+    ON_TARGET + "      - run: gh pr checkout $PR",
+    ON_TARGET + "      - run: echo ${{ steps.title.outputs.title }}",
+    "on: [push, issue_comment]\nref: ${{ github.event.issue.number }}",
+])
+def test_outside_text_or_code_put_to_use(text):
+    assert workflow_patterns.risky_workflow(text)
+
+
+@pytest.mark.parametrize("text", [
+    OLD,
+    "run: echo ${{ matrix.os }} ${{ github.sha }} ${{ github.event.pull_request.number }}",
+    "run: echo ${{ github.event.inputs.version }}",
+    "- env:\n    TITLE: ${{ github.event.issue.title }}\n  run: echo \"$TITLE\"",
+    '- run: |\n    echo "$TITLE"\n  env:\n    TITLE: ${{ github.event.issue.title }}',
+    "concurrency:\n  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}",
+    "if: ${{ github.head_ref != 'main' }}",
+    "with:\n  body: |\n    Thanks for ${{ github.event.issue.title }}",
+    "# ${{ github.head_ref }}",
+    "on: pull_request\nref: ${{ github.event.pull_request.head.sha }}",
+    "on: push\nrun: echo ${{ steps.version.outputs.version }}",
+    "on: push\nname: not pull_request_target\nrun: git fetch origin pull/1/head",
+])
+def test_other_workflows_get_none(text):
+    assert not workflow_patterns.risky_workflow(text)
+
+
+@pytest.mark.parametrize("text", [
+    "${{ " * 20000, "run: ${{ github.event.commits" + "." * 900 + "}}\n", "- " * 50000 + "${{",
+    " " * 100000 + "on: ${{", "run: |\n" + "  x: ${{ github.event." * 5000, "git " * 50000])
+def test_long_text_is_checked_quickly(text):
+    start = time.monotonic()
+    workflow_patterns.risky_workflow(text)
+    assert time.monotonic() - start < 5
 
 
 def test_custom_rule_filters_get_the_path_as_it_is(monkeypatch):
@@ -54,10 +110,11 @@ def edit(hook_env, tmp_path):
         return run_hook({"session_id": session, "hook_event_name": event,
                          "cwd": str(repo), **payload}, env)
 
-    def run(tool, name, content, session="s1"):
+    def run(tool, name, content, session="s1", after=None):
+        """after: what the file holds once an edit that added content is done."""
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        path.write_text(after or content)
         tool_input = {"file_path": str(path)}
         tool_input.update({"content": content} if tool == "Write"
                           else {"old_string": "x", "new_string": content})
@@ -79,6 +136,26 @@ def test_reminder_comes_once_per_session(edit, tool, name):
     assert WORKFLOW in edit(tool, name, NEW)
     assert WORKFLOW not in edit(tool, name, NEW + "# again\n")
     assert WORKFLOW in edit(tool, name, NEW + "# again\n", session="s2")
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_no_reminder_for_a_harmless_change(edit, tool):
+    assert WORKFLOW not in edit(tool, ".github/workflows/ci.yml", OLD + "# more\n")
+
+
+def test_the_whole_file_decides_about_an_edit(edit):
+    ref = "          ref: ${{ github.event.pull_request.head.sha }}\n"
+    job = "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n        with:\n" + ref
+    wf = ".github/workflows/"
+    assert WORKFLOW not in edit("Edit", wf + "a.yml", ref, after="on: pull_request\n" + job)
+    assert WORKFLOW in edit("Edit", wf + "b.yml", ref, after="on: pull_request_target\n" + job)
+    # The trigger is what was added.
+    assert WORKFLOW in edit("Edit", wf + "c.yml", "on: pull_request_target", after="on: pull_request_target\n" + job)
+    # Inside a script, where the line alone looks like a setting.
+    body = "  title: ${{ github.event.issue.title }}\n"
+    assert WORKFLOW in edit("Edit", wf + "d.yml", body, after="on: issues\nrun: |\n  cat <<EOF\n" + body)
+    # What was already there.
+    assert WORKFLOW not in edit("Edit", wf + "e.yml", "name: ci", after="name: ci\n" + NEW)
 
 
 def test_content_rules_are_still_compared_with_the_baseline(edit):
