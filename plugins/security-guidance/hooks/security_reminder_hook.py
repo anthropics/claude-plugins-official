@@ -520,6 +520,9 @@ def _llm_review_off(session_id):
     if not llm.can_review(session_id):
         return ("no API credentials and no Claude apps gateway sign-in",
                 {"no_creds": True})
+    # Where the gateway sign-in came after the session's start, or the plugin
+    # did, this is the first place that knows of it.
+    _maybe_bootstrap_agent_sdk_async()
     return None
 
 
@@ -3833,7 +3836,7 @@ def handle_stop_hook(input_data):
 
 _SDK_BOOTSTRAP_THROTTLE = os.path.join(agent_sdk_dir(), ".sdk_bootstrap_spawned")
 
-def _maybe_bootstrap_agent_sdk_async():
+def _maybe_bootstrap_agent_sdk_async(session_id=None):
     """Fire-and-forget SDK bootstrap, for remote-pod environments.
 
     Under CLAUDE_CODE_SYNC_PLUGIN_INSTALL=true (CCR-style remote pods),
@@ -3849,6 +3852,9 @@ def _maybe_bootstrap_agent_sdk_async():
     the build window. No-ops in ~10ms on local installs (SDK already
     importable, or already installed in agent_sdk_dir(), which is not on
     sys.path here) and when the environment turns the LLM reviews off.
+
+    With `session_id`, for a session of which it is not known whether a review
+    can run: ensure_agent_sdk.py finds out, once per session.
     """
     try:
         import importlib.util
@@ -3856,20 +3862,24 @@ def _maybe_bootstrap_agent_sdk_async():
             return
         if llm_reviews_switched_off() or agent_sdk_installed(agent_sdk_dir()):
             return
-        import time as _t
-        try:
-            if _t.time() - os.path.getmtime(_SDK_BOOTSTRAP_THROTTLE) < 300:
+        if session_id is not None:
+            if not atomic_check_counter(session_id, "sdk_sign_in_asked", 1):
                 return
-        except OSError:
-            pass
-        make_state_dir(os.path.dirname(_SDK_BOOTSTRAP_THROTTLE))
-        # Touch the throttle BEFORE spawning so a burst of PostToolUse
-        # fires in the same second don't each spawn a subprocess.
-        open(_SDK_BOOTSTRAP_THROTTLE, "w").close()
+        else:
+            import time as _t
+            try:
+                if _t.time() - os.path.getmtime(_SDK_BOOTSTRAP_THROTTLE) < 300:
+                    return
+            except OSError:
+                pass
+            make_state_dir(os.path.dirname(_SDK_BOOTSTRAP_THROTTLE))
+            # Touch the throttle BEFORE spawning so a burst of PostToolUse
+            # fires in the same second don't each spawn a subprocess.
+            open(_SDK_BOOTSTRAP_THROTTLE, "w").close()
         script = os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "ensure_agent_sdk.py")
         subprocess.Popen(
-            [sys.executable, script],
+            [sys.executable, script, *(["--review-can-run"] if session_id is None else [])],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL, start_new_session=True,
         )
@@ -3925,7 +3935,9 @@ def main():
     # Fires on Edit/Write too (not just Bash), so the venv is usually built
     # before the first `git commit`.
     if hook_event_name == "PostToolUse":
-        _maybe_bootstrap_agent_sdk_async()
+        can_review = llm.known_to_review(session_id)
+        if can_review is not False:
+            _maybe_bootstrap_agent_sdk_async(None if can_review else session_id)
 
     # Handle UserPromptSubmit — capture git baseline
     if hook_event_name == "UserPromptSubmit":

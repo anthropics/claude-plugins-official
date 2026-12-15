@@ -1061,7 +1061,13 @@ def _gateway_check_cli() -> Optional[str]:
     SG_AGENTIC_CLI_PATH is set."""
     if HAS_API_CREDENTIALS:
         return None if "SG_AGENTIC_CLI_PATH" in os.environ else _installed_cli()
-    return _user_cli_path()
+    cli = _user_cli_path()
+    if cli is None and _WINDOWS:
+        # The native installer's fixed path, as on macOS and Linux. Not PATH:
+        # this check starts the program with no user action.
+        native = os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe")
+        cli = native if os.path.isfile(native) else None
+    return cli
 
 
 def _windows_user_cli() -> Optional[str]:
@@ -1179,13 +1185,7 @@ def gateway_review_cli(session_id) -> Optional[str]:
     global _gateway_cli, _gateway_check_unanswered
     if _gateway_cli is not None:
         return _gateway_cli or None
-    cli = _gateway_check_cli()
-    if cli is None and _WINDOWS and not HAS_API_CREDENTIALS:
-        # The native installer's fixed path, as on macOS and Linux. Not PATH:
-        # this check starts the program with no user action.
-        native = os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe")
-        cli = native if os.path.isfile(native) else None
-    cli = cli or ""
+    cli = _gateway_check_cli() or ""
     ok = None
     # No skip for CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, as on Bedrock and Vertex:
     # the gateway docs suggest setting it, and the review goes through the
@@ -1233,6 +1233,31 @@ def can_review(session_id) -> bool:
         debug_log("gateway sign-in: the exported API credential is not used")
         HAS_API_CREDENTIALS, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN = False, "", ""
     return True
+
+
+def no_review_can_run() -> bool:
+    """True only when it is certain that can_review() would say no. Saves
+    nothing, so it needs no session."""
+    if ON_GOOGLE_CLOUD:
+        return True
+    if HAS_API_CREDENTIALS:
+        return False
+    cli = _gateway_check_cli() or ""
+    return not os.path.isabs(cli) or _gateway_signed_in(cli) is False
+
+
+def known_to_review(session_id) -> Optional[bool]:
+    """Whether the session has a credential, or has been found to be signed in
+    to a gateway. None when no review has asked for that yet. Never starts
+    Claude Code to find out."""
+    if ON_GOOGLE_CLOUD:
+        return False
+    if HAS_API_CREDENTIALS:
+        return True
+    saved = load_state(session_id).get(_GATEWAY_STATE_KEY)
+    if isinstance(saved, dict) and isinstance(saved.get("ok"), bool):
+        return saved["ok"]
+    return None if os.path.isabs(_gateway_check_cli() or "") else False
 
 
 def _may_be_behind_gateway_sign_in() -> bool:
