@@ -110,6 +110,9 @@ SKIP_COOLDOWN = 9    # a recent build was signal-killed (memory pressure) — no
 SKIP_REVIEWS_OFF = 10  # the environment turns off every review that would
                        # load the SDK (kill switch included), so nothing is
                        # installed. See #5331.
+SKIP_NO_CREDENTIALS = 11  # no credential, cloud provider or gateway sign-in, so
+                          # no review can run and nothing is installed. The
+                          # tool hooks try again once a review can run.
 
 # How long to skip rebuilds after a signal kill. Retries at most once per
 # window so a machine whose memory frees up still recovers (just not every
@@ -1036,6 +1039,16 @@ def _install_context_metrics(outcome, state_dir) -> dict:
     return out
 
 
+def _no_review_can_run() -> bool:
+    if "--review-can-run" in sys.argv[1:]:  # from a tool hook, which has checked
+        return False
+    try:
+        import llm
+        return llm.no_review_can_run()
+    except Exception:
+        return False
+
+
 def _sdk_on_syspath() -> bool:
     # find_spec is ~10ms; actually importing the SDK pulls in
     # transitive deps and costs ~800ms — too heavy for a
@@ -1121,6 +1134,11 @@ def _bootstrap() -> tuple[int, str, str]:
 
     if _sdk_on_syspath():
         return NOOP_SYSTEM, "", ""
+
+    # Asking can take some seconds, so before the checks for another build. An
+    # install that is there goes on to them: one that is broken gets repaired.
+    if not agent_sdk_installed(_resolve_state_dir()) and _no_review_can_run():
+        return SKIP_NO_CREDENTIALS, "", ""
 
     state_dir = Path(_resolve_state_dir())
     venv = state_dir / "agent-sdk-venv"

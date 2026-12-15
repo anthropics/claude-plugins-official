@@ -88,6 +88,13 @@ def _no_net_err_from_an_earlier_test():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _sdk_is_wanted(monkeypatch):
+    """Tests of the SDK install do not depend on this machine's credentials."""
+    import ensure_agent_sdk
+    monkeypatch.setattr(ensure_agent_sdk, "_no_review_can_run", lambda: False)
+
+
 @pytest.fixture
 def workspace(tmp_path):
     ws = tmp_path / "ws"
@@ -155,6 +162,8 @@ def stub_api():
 def hook_env(tmp_path, stub_api):
     state = tmp_path / "state"
     state.mkdir()
+    # The hooks take the SDK install for just started, so no test starts one.
+    (state / ".sdk_bootstrap_spawned").touch()
     env = {k: v for k, v in os.environ.items()
            if k not in ("ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_REMOTE",
                         "CLAUDE_PROJECT_DIR", "HTTP_PROXY", "HTTPS_PROXY",

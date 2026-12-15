@@ -139,7 +139,7 @@ def _session_start(tmp_path, branch, **extra):
         old_py = "old"
     env = {k: v for k, v in os.environ.items() if k not in HOST_MARKERS}
     env.update(SECURITY_WARNINGS_STATE_DIR=str(state), HOME=str(tmp_path),
-               PYTHONDONTWRITEBYTECODE="1", **extra)
+               PYTHONDONTWRITEBYTECODE="1", ANTHROPIC_API_KEY="test-key", **extra)
     r = subprocess.run(
         [sys.executable, "-c", _BOOTSTRAP, str(HOOKS_DIR / "ensure_agent_sdk.py"), sdk, old_py],
         input="{}", capture_output=True, text=True, env=env, timeout=60,
