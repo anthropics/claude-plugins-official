@@ -180,7 +180,12 @@ def _rename(old, new):
 
 @pytest.mark.parametrize("old, new", [
     ("env.j2", "app.yml"), ("env.j2", "env.sh.j2"), ("secrets.j2", "secrets.yml.j2"), ("secrets.j2", "run.sh"),
-    ("secrets.erb", "app.yml.erb"), ("secrets.erb", "app.yml")])
+    ("secrets.erb", "app.yml.erb"), ("secrets.erb", "app.yml"), ("secrets.erb", "k.py"), ("api_keys.hbs", "conf.rb"),
+    ("ssl_private_key.erb", "k.py"), ("ssl_private_key.erb", "Key.vue"), ("db_password.erb", "db.php"), ("pgpass.hbs", "p.js"),
+    ("vault_token.liquid", "t.js"), ("env.erb", "env.js"), ("environment.erb", "environment.ts"), ("conf/env.erb", "env.html.erb"), ("env.erb", "Env.vue"),
+    ("env.production.erb", "EnvProduction.tsx"), ("env.local.erb", "EnvLocal.vue"), ("terraformrc.erb", "rc.ts"),
+    ("api_key.erb", "conf.js"), ("prod.env.erb", "ProdEnv.vue"), ("server.key.erb", "ServerKey.vue"), ("environment.erb", "environment.py"),
+    ("db_credentials.erb", "db.php"), ("aws_credentials.erb", "config.js"), ("db_password.erb", "db_password.php")])
 def test_secret_template_renamed_to_a_reviewed_name(old, new):
     assert gitutil._is_reviewable_source(new)
     assert gitutil.parse_diff_into_files(_rename(old, new)) == []
@@ -197,3 +202,18 @@ def test_a_large_commit_is_still_reviewed(tmp_path, hook_env, stub_api, order):
     m = metrics_of(out)
     assert m["files_reviewed"] == 30 and m["diff_files_dropped"] == 371, m
     assert "int marker_" in stub_api.bodies[-1]
+
+
+@pytest.mark.parametrize("old, new", [
+    ("views/api_keys.hbs", "src/ApiKeys.vue"), ("app/views/_secrets.erb", "src/Secrets.tsx"),
+    ("user-credentials.hbs", "UserCredentials.svelte"), ("passwords.erb", "passwords.html.erb"),
+    ("api_keys.mustache", "api_keys.cshtml"), ("welcome.erb", "welcome.py"), ("api_keys.hbs", "api_keys.ejs"),
+    ("views/api_key.hbs", "src/ApiKey.vue"), ("environment.hbs", "Environment.vue"), ("credential.erb", "Credential.tsx"),
+    ("ssh_key.hbs", "SshKey.vue"), ("app/views/ssh_key.erb", "app/views/ssh_key.html.erb"), ("db_password.erb", "DbPassword.tsx"),
+    ("views/api_key.erb", "views/api_key.ejs"), ("ssh_key.hbs", "ssh_key.twig"), ("secret.hbs", "secret.cshtml"),
+    ("docs/api-keys.md", "docs/api-keys.html"), ("docs/secrets.md", "docs/secrets.astro"), ("api_keys.hbs", "apiKeys.ts"),
+    ("views/ssh_key.erb", "views/ssh_keys.html.erb"), ("ssh_key.hbs", "SshKeyForm.vue"),
+    ("environment.hbs", "EnvironmentList.vue"), ("secret.erb", "secrets/show.html.erb"),
+    ("first_pass.txt", "first_pass.py"), ("environment.txt", "environment.yml")])
+def test_page_renamed_to_another_page(old, new):
+    assert [f for f, _ in gitutil.parse_diff_into_files(_rename(old, new))] == [new]

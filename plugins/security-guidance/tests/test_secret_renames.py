@@ -150,3 +150,135 @@ def test_origin_still_pairs_beside_a_nested_repo_and_a_split_path_list(
     assert sorted(f for f, _ in reviewed) == [
         "a_much_longer_module_name.py", "another_quite_long_module_name.py", "app.py"]
     assert "SECRET_VALUE" not in "".join(d for _, d in reviewed)
+
+
+KEY_FILES = ("server.pem", "tls/server.key", "prod.env", "env.production", "cfg/app.env.local", "store.JKS",
+             "server.key.erb", "prod.env.j2", "api_keys.txt", "private.asc", "client.ovpn",
+             "env.production.local", "server.key.bak", "password.txt", "prod.env.txt", "id_rsa.txt",
+             "id_rsa.bak", "github_token.txt", "access-token.txt")
+
+
+@pytest.mark.parametrize("old", [*KEY_FILES, "ssl_private_key.erb"])
+@pytest.mark.parametrize("how", ["moved", "staged", "committed"])
+@pytest.mark.parametrize("edited", [False, True])
+def test_key_file_under_a_code_name_is_left_out(tmp_path, hook_env, stub_api, old, how, edited):
+    repo = make_repo(tmp_path / "repo", {old: SECRET_BODY, "app.py": "x = 1\n"})
+    run_hook(ups_payload(repo), hook_env)
+    if how == "moved":
+        os.rename(repo / old, repo / "settings.py")
+    else:
+        git(repo, "mv", old, "settings.py")
+    if edited:
+        with open(repo / "settings.py", "a") as f:
+            f.write("x = 1\n")
+    if how == "committed":
+        git(repo, "commit", "-qam", "rename")
+    (repo / "app.py").write_text(EDIT)
+    m = metrics_of(run_hook(stop_payload(repo), hook_env)[1])
+    assert m["files_reviewed"] == 1, m
+    assert "os.system" in _sent(stub_api) and "SECRET_VALUE" not in _sent(stub_api)
+
+
+@pytest.mark.parametrize("old", KEY_FILES)
+def test_commit_review_leaves_a_renamed_key_file_out(tmp_path, hook_env, stub_api, old):
+    repo = make_repo(tmp_path / "repo", {old: SECRET_BODY, "app.py": "x = 1\n"})
+    git(repo, "mv", old, "settings.py")
+    with open(repo / "settings.py", "a") as f:
+        f.write("x = 1\n")
+    git(repo, "add", "settings.py")
+    _sha, out = commit_file(repo, "app.py", EDIT)
+    run_hook(bash_payload(repo, "git commit -m change", stdout=out), hook_env)
+    assert "os.system" in _sent(stub_api) and "SECRET_VALUE" not in _sent(stub_api)
+
+
+@pytest.mark.parametrize("old", ["notes.txt", "bypass.txt", "hotkeys.md"])
+def test_text_moved_to_a_code_name(tmp_path, hook_env, stub_api, old):
+    repo = make_repo(tmp_path / "repo", {old: SECRET_BODY, "app.py": "x = 1\n"})
+    run_hook(ups_payload(repo), hook_env)
+    git(repo, "mv", old, "settings.py")
+    (repo / "app.py").write_text(EDIT)
+    run_hook(stop_payload(repo), hook_env)
+    assert "os.system" in _sent(stub_api) and "SECRET_VALUE_9" in _sent(stub_api)
+
+
+@pytest.mark.parametrize("name", [
+    "next-env.d.ts", "env.py", "src/env.ts", "app.env.js", "env", "environment.rb", "monkey", "keys.py",
+    "key.go", "pem.rs", "env.yaml", "welcome.erb", "env.html.erb", "Dockerfile.env", "Makefile.key",
+    "requirements/env.txt", "vendor/x/env.go", "dist/env.js", "docs/env.png", "env.css",
+    "monkey.txt", "environment.md", "docs/api-keys.md", "secrets.md", "id_rsa", "notes.bak", "app.py.bak", "tokens.css", "README.md"])
+def test_names_that_are_no_key_file(name):
+    assert not gitutil._is_key_file(name)
+
+
+def test_many_deleted_certificates_do_not_stop_the_review(tmp_path, git_env, monkeypatch):
+    certs = [f"certs/c{i:03d}.pem" for i in range(60)]
+    repo = make_repo(tmp_path / "repo", {"prod.env": SECRET_BODY, **dict.fromkeys(certs, "x\n")})
+    git(repo, "mv", "prod.env", "settings.py")
+    git(repo, "rm", "-q", *certs)
+    for n in "abc":
+        (repo / f"{n}.py").write_text(EDIT)
+    paths, base, root, untracked, _ = diffstate.compute_v2_review_set(str(repo), None, None, {})
+    real_popen = subprocess.Popen
+    limit = sum(len(a) + 1 for a in gitutil.GIT_CMD) + 220
+
+    def popen(cmd, *args, **kwargs):
+        if sum(len(a) + 1 for a in cmd) > limit:
+            raise OSError(errno.E2BIG, "Argument list too long")
+        return real_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(gitutil, "_MAX_PATH_ARGS_BYTES", 80)
+    diff = gitutil.get_git_diff(root, base, paths=paths, untracked_paths=untracked)
+    assert sorted(f for f, _ in gitutil.parse_diff_into_files(diff)) == ["a.py", "b.py", "c.py"]
+
+
+@pytest.mark.parametrize("old", ["signing.p8", "prod.env"])
+def test_commit_review_of_a_key_file_that_became_text_first(tmp_path, hook_env, stub_api, old):
+    repo = make_repo(tmp_path / "repo", {old: SECRET_BODY, "app.py": "x = 1\n"})
+    git(repo, "mv", old, "notes.txt")
+    git(repo, "commit", "-qm", "one")
+    git(repo, "mv", "notes.txt", "settings.py")
+    _sha, out = commit_file(repo, "app.py", EDIT)
+    run_hook(bash_payload(repo, "git commit -m change", stdout=out), hook_env)
+    assert "os.system" in _sent(stub_api) and "SECRET_VALUE" not in _sent(stub_api)
+
+
+def test_moved_certificates_do_not_stop_the_review(tmp_path, git_env, monkeypatch):
+    certs = [f"certs/c{i:03d}.pem" for i in range(60)]
+    repo = make_repo(tmp_path / "repo", {"tls/server.key": SECRET_BODY, **dict.fromkeys(certs, "x\n")})
+    git(repo, "mv", "certs", "old_certs")
+    git(repo, "mv", "tls/server.key", "settings.py")
+    for n in "abc":
+        (repo / f"{n}.py").write_text(EDIT)
+    paths, _base, root, _untracked, _ = diffstate.compute_v2_review_set(str(repo), None, None, {})
+    tried = []
+
+    def run(cmd, timeout, **kwargs):
+        tried.append(cmd)
+        if len(tried) == 1:
+            raise OSError(errno.E2BIG, "Argument list too long")
+        return cmd
+    monkeypatch.setattr(gitutil, "_MAX_PATH_ARGS_BYTES", 400)
+    names = [os.path.relpath(p, root) for p in paths]
+    ran = gitutil._run_git_on_review_paths(["diff"], names, 30, run, cwd=root)
+    assert all(os.path.join("tls", "server.key") in c for c in ran)
+    assert not any("certs" in a for c in ran for a in c)
+
+
+def test_secret_with_a_text_ending_stops_the_whole_read():
+    diff = ("diff --git a/b/.env.txt b/b/.env.txt\ndeleted file mode 100644\n"
+            "diff --git a/notes.txt b/run.py\nsimilarity index 100%\nrename from notes.txt\nrename to run.py\n")
+    assert gitutil.renamed_into_review(diff) == []
+
+
+def test_deleted_certificate_does_not_stop_the_whole_read():
+    diff = ("diff --git a/old.pem b/old.pem\ndeleted file mode 100644\n"
+            "diff --git a/run.txt b/run.py\nsimilarity index 100%\nrename from run.txt\nrename to run.py\n")
+    assert gitutil.renamed_into_review(diff) == ["run.py"]
+
+
+@pytest.mark.parametrize("old", ["cfg/.env", "cfg/server.pem", "cfg/env.production.erb"])
+def test_one_renamed_file_is_counted_once(monkeypatch, old):
+    monkeypatch.setattr(gitutil, "_secret_shaped_skipped", set())
+    assert not gitutil._section_is_reviewable("settings.py", old)
+    assert gitutil._secret_shaped_skipped == {old}

@@ -17,6 +17,8 @@ Functions that DO compose patched leaves (``compute_v2_review_set``,
 ``_list_untracked``, ``_append_reviewed_shas``) deliberately remain in
 ``security_reminder_hook.py`` for that reason.
 """
+import codecs
+import collections
 import contextlib
 import errno
 import hashlib
@@ -430,12 +432,16 @@ def _run_git_on_review_paths(args, paths, timeout, run=_run_captured, **kwargs):
     batches = list(_path_batches(
         [p for p in paths if _is_reviewable_source(p)], budget))
     root = kwargs.get("cwd") or os.getcwd()
-    secret = [p for p in paths if _is_secret_shaped(p)
+    secret = [p for p in paths if _holds_secrets(p)
               and not os.path.lexists(os.path.join(root, p))]
     debug_log(f"git {args[0]}: {len(paths)} paths do not fit one command; "
               f"{len(batches)} command(s) for the reviewable ones")
     # The secret-shaped paths ride along with every batch, so they get a
     # small share of a command of their own.
+    if sum(map(_arg_cost, secret)) > budget // 4:
+        # A folder of test certificates can go without its names.
+        origins = set(_secret_rename_origins.values())
+        secret = [p for p in secret if _is_secret_shaped(p) or p.replace(os.sep, "/") in origins]
     if (len(batches) > _MAX_PATH_BATCHES
             or sum(map(_arg_cost, secret)) > budget // 4):
         raise too_long
@@ -2045,7 +2051,7 @@ def _git_reflog_recent_commits(repo_root, max_age_s=120, max_n=5):
     return fresh, stale
 
 
-# New name -> secret-shaped old name, for the renames and copies git reported
+# New name -> old name of a secret file, for the renames and copies git reported
 # during this hook run. The Stop review limits its diff to a list of paths:
 # with only the new name in it, git shows the secret's content as a new file,
 # and the diff parsers cannot tell it came from a name they leave out.
@@ -2053,7 +2059,8 @@ _secret_rename_origins = {}
 
 
 def _note_rename(old_path, new_path):
-    if _is_secret_shaped(old_path):
+    if _is_secret_shaped(old_path) or (
+            _is_key_file(old_path) and not _is_secret_shaped(new_path) and _is_reviewable_source(new_path)):
         _secret_rename_origins[new_path] = old_path
 
 
@@ -2950,6 +2957,39 @@ def _is_secret_shaped(file_path, dotless=True):
     return False
 
 
+# Files no review reads, for their ending. Under another name they are still keys
+# and settings: `server.pem`, `prod.env`, `env.production`, `server.key.erb`.
+_KEY_FILE_RE = re.compile(
+    r"(?:.*\.(?:pem|der|key|p8|pk8|p12|pfx|ppk|jks|keystore|kdbx|gpg|pgp|asc|age|ovpn)"
+    r"|.*\.env|(?:.*\.)?env\.(?:local|dev|development|test|testing|ci|qa|uat|stag(?:e|ing)|preview|prod|production"
+    r"|live|docker|shared|default|secrets?))")
+_KEPT_COPY_RE = re.compile(r"(?:\.(?:local|bak|backup|old|orig))+$")
+# `first_pass.txt` holds no password, and `environment.txt` lists packages.
+_NO_SECRET_TEXT_RE = re.compile(r"environment|.*(?:first|second|third|last|final|next|one|two|single|multi|by)[_-]pass")
+# What a text is called that holds nothing else: `github_token.txt`.
+_TOKEN_TEXT_RE = re.compile(r"password|(?:[\w-]*[_-])?tokens?")
+
+
+def _is_key_file(file_path):
+    """Also a text named for the secrets in it, `api_keys.txt`."""
+    base = _without_template_ending(os.path.basename(file_path.replace("\\", "/")).lower())
+    original = _KEPT_COPY_RE.sub("", base)
+    stem, ext = os.path.splitext(base)
+    return (bool(_KEY_FILE_RE.fullmatch(base) or _KEY_FILE_RE.fullmatch(original)
+                 or original != base and _is_secret_shaped(original)
+                 # `api-keys.md` is a page about them.
+                 or ext in ('.txt', '.text') and not _NO_SECRET_TEXT_RE.fullmatch(stem)
+                 and (_SECRET_TEMPLATE_RE.fullmatch(stem) or _KEY_FILE_RE.fullmatch(stem)
+                      or _is_secret_shaped(stem) or _TOKEN_TEXT_RE.fullmatch(stem)))
+            # Vendored code is unread for its folder, not for its ending.
+            and (_is_secret_shaped(base) or not _is_reviewable_source(base)) and not _is_later_kind(_without_template_ending(file_path)))
+
+
+def _holds_secrets(file_path):
+    """Whether what a file was called keeps it out of reviews under a new name."""
+    return _is_secret_shaped(file_path) or _is_key_file(file_path)
+
+
 # Data files whose name says they hold secrets (`secrets.yml`,
 # `client_secret.json`). They are reviewed like any other data file; the Stop
 # hook only counts how many are in its review set (never the names), to show
@@ -3194,6 +3234,38 @@ def _parse_diff_header(header):
 # this parser misses shows up in telemetry instead of passing silently.
 _unparsed_diff_headers = set()
 
+# Names of pages as well as of secret files. `ssl_private_key.erb`, `pgpass.hbs`
+# and `env.erb` are no pages, and a page does not become `conf.py`.
+_PAGE_OR_SECRET_RE = re.compile(
+    r"_?(?:[\w-]*[_-])?(?:secrets|credentials|passwords|api[_-]?keys)")
+# `env.erb` is a page under no name.
+_ENV_NAME_RE = re.compile(r"(?:[\w-]*[_-])?(?:dot)?env(?:rc|[_-]?(?:file|vars?))?")
+_ONLY_PAGE_EXTENSIONS = frozenset((
+    '.vue', '.svelte', '.jsx', '.tsx', '.html', '.htm', '.ejs',
+)) | _VIEW_EXTENSIONS | _SERVER_PAGE_EXTENSIONS
+_PAGE_CODE_EXTENSIONS = _ONLY_PAGE_EXTENSIONS | frozenset((
+    '.js', '.ts', '.mjs', '.cjs', '.mts', '.cts', '.php', '.ex',
+))
+
+
+def _is_page_renamed(old_path, new_path):
+    """Whether a template named like a secret file became another page:
+    `api_keys.hbs` one that can be nothing but a page, or code of its name, and
+    each other template a page with its name, as `ssh_key.hbs` became
+    `SshKeyForm.vue`."""
+    name, ext = os.path.splitext(os.path.basename(old_path).lower())
+    new, new_ext = os.path.splitext(_without_template_ending(os.path.basename(new_path).lower()))
+    if (ext not in _PAGE_TEMPLATES or new_ext not in _PAGE_CODE_EXTENSIONS
+            or _is_secret_shaped(old_path, dotless=False)):
+        return False
+    page = new_ext in _ONLY_PAGE_EXTENSIONS
+    bare, new_bare = (re.sub(r"[\W_]", "", n) for n in (name, new))
+    if _PAGE_OR_SECRET_RE.fullmatch(name):
+        return page or bare == new_bare
+    folder = os.path.basename(os.path.dirname(new_path.replace("\\", "/"))).lower()
+    return (page and not _ENV_NAME_RE.fullmatch(name)
+            and any(bare in n for n in (new_bare, re.sub(r"[\W_]", "", folder))))
+
 
 def _section_is_reviewable(file_path, old_path):
     """Whether a diff section is sent for review: a source file, and not one
@@ -3201,10 +3273,10 @@ def _section_is_reviewable(file_path, old_path):
     content."""
     if not _is_reviewable_source(file_path):
         return False
-    # `api_keys.hbs` can as well be a page that became `ApiKeys.vue`.
-    new = os.path.splitext(_without_template_ending(os.path.basename(file_path).lower()))[1]
-    if (old_path.lower().endswith(_PAGE_TEMPLATES) and new in _CODE_EXTENSIONS
-            and not _is_secret_shaped(old_path, dotless=False)):
+    if file_path != old_path and _is_key_file(old_path):
+        _secret_shaped_skipped.add(old_path)
+        return False
+    if _is_page_renamed(old_path, file_path):
         return True
     return not _skip_secret_shaped(old_path)
 
@@ -3398,13 +3470,17 @@ def came_from_secret(repo_root, rev, paths, timeout):
         for names in had.values():
             if old and new in names:
                 names.add(old)
-    secret = {path for path, names in had.items() if any(map(_is_secret_text, names))}
+
+    def secrets(names):
+        return any(_is_secret_text(n) or _is_key_file(n) for n in names)
+
+    secret = {path for path, names in had.items() if secrets(names)}
     if exact_only:
         # A rename that also changed the file is listed as one file gone and
         # one added. Where a secret went in these commits, a path that was
         # added may be it.
         gone, added = _gone_and_added(stdout)
-        if any(map(_is_secret_text, gone)) and any(
+        if secrets(gone) and any(
                 names & added for path, names in had.items() if path not in secret):
             debug_log("came_from_secret: cannot tell without the old files")
             return None
@@ -3461,14 +3537,109 @@ _ENCRYPTED_STARTS = (
     b"age-encryption.org/", b"-----BEGIN AGE ENCRYPTED FILE-----",
     b"-----BEGIN PGP MESSAGE-----",
 )
+# SOPS encrypts the values and leaves the names. Code can name the mark.
+_ENCRYPTED_VALUE_RE = re.compile(rb"ENC\[AES256_GCM,data:[A-Za-z0-9+/]")
+_VALUES_BYTES = 1 << 20
+# The key a value has in YAML, JSON, dotenv or INI.
+_VALUE_KEY_RE = re.compile(
+    rb"""^[ \t{,-]*(?:"([^"\r\n]*)"[ \t]*|'([^'\r\n]*)'[ \t]*|([^\s"'#:=\[\]{},-][^"'#:=\[\]{},\r\n]*))[:=]([^\r\n]*)""", re.M)
+# A file it has no format for, a script say, is one value.
+_ENCRYPTED_WHOLE_RE = re.compile(rb'\s*\{\s*"data":\s*"ENC\[AES256_GCM,data:')
+_ENCRYPTED_WHOLE_JSON_RE = re.compile(_ENCRYPTED_WHOLE_RE.pattern + rb'[^"]*",?\s*(?:"sops"|\})')
+# `secrets.yaml` from `secrets.enc.yaml`.
+_STORED_NAME_RE = re.compile(r"\.(?:enc|encrypted|sops|dec|decrypted)$")
+# What tells whether a file is text: 2,000 characters, of at most four bytes.
+_START_CHARS = 2000
+# Control characters that text has in no encoding but UTF-16 and UTF-32.
+_NOT_TEXT_RE = re.compile("[\x00-\x07\x0e-\x19\x1c-\x1f]")
+# Programs: for Linux, Windows, macOS and Java, and a script with data behind it.
+_PROGRAM_RE = re.compile("\x7fELF|MZ|#!|\ufffd{4}(?:[\x07\x0c\x12]\0\0[\0\x01]|\0\0\0[\x02-\x7f])")
+# What tools of the user's own name a file that they encrypted.
+_ENCRYPTED_ENDINGS = ('.gpg', '.pgp', '.age', '.enc', '.encrypted', '.crypt', '.secret', '.aes', '.cpt',
+                      '', '.txt', '.bin', '.dat', '.conf')
 STORED_ENCRYPTED_TIMEOUT_S = 10
+
+
+def _is_unreadable(text):
+    """Whether a file that starts with `text`, decoded with replacements, is no
+    text, as one is that a tool of the user's own encrypted. Text in an older
+    encoding has the replacements, and not the control characters."""
+    return "\ufffd" in text and bool(_NOT_TEXT_RE.search(text)) and not _PROGRAM_RE.match(text)
+
+
+def _can_have_values(path):
+    # `secrets.yaml.j2` is data.
+    ext = os.path.splitext(_without_template_ending(path.lower()))[1]
+    return bool(ext) and ext not in _CODE_EXTENSIONS
+
+
+def _bytes_to_read(path):
+    return _VALUES_BYTES if _can_have_values(path) else 4 * _START_CHARS
+
+
+def _values_by_key(text):
+    """How often each key in a data file has an encrypted and another value.
+    Under None, values with no key, as in a list."""
+    encrypted, plain = collections.Counter(), collections.Counter()
+    for line in text.splitlines():
+        line = line.strip()
+        m = _VALUE_KEY_RE.match(line)
+        key, value = (b"".join(filter(None, m.groups()[:3])).strip(), m.group(4)) if m else (None, line)
+        value = value.strip(b" \t-,[]{}\"'")
+        if not value or value.startswith(b"#"):
+            continue   # SOPS encrypts comments too
+        found = len(_ENCRYPTED_VALUE_RE.findall(value))
+        if found:
+            encrypted[key] += 1
+            encrypted[None] += found - 1
+        else:
+            plain[key] += 1
+    return encrypted, plain
+
+
+def _how_stored(path, start):
+    whole = _ENCRYPTED_WHOLE_JSON_RE if path.lower().endswith(".json") else _ENCRYPTED_WHOLE_RE
+    if start.startswith(_ENCRYPTED_STARTS) or whole.match(start):
+        return True
+    if _can_have_values(path) and _ENCRYPTED_VALUE_RE.search(start):
+        return "values", *_values_by_key(start)
+    if start.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        with contextlib.suppress(UnicodeDecodeError):
+            codecs.getincrementaldecoder("utf-16")().decode(start[:4 * _START_CHARS])
+            return False
+    text = start[:4 * _START_CHARS].decode("utf-8", "replace")[:_START_CHARS]
+    return "unreadable" if _is_unreadable(text) else False
+
+
+def _differs_on_disk(repo_root, path, stored):
+    """Whether the work tree has in plaintext a file stored as `stored`. Also
+    when it cannot be read."""
+    try:
+        fd = os.open(os.path.join(repo_root, path),
+                     os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return True
+            text = f.read(_bytes_to_read(path))
+            now = _how_stored(path, text)
+            if not type(now) is type(stored) is tuple:
+                return now != stored
+            # One value in plaintext is enough.
+            (_, was_encrypted, was_plain), (_, encrypted, plain) = stored, now
+            # A value with no key can look as if it had one: `- http://host`.
+            return any(encrypted[k] < n and (plain[k] > was_plain[k] if k is not None
+                                             else sum(plain.values()) > sum(was_plain.values()))
+                       for k, n in was_encrypted.items())
+    except (OSError, ValueError):
+        return True
 
 
 def stored_encrypted(repo_root, paths, where="HEAD:"):
     """What HEAD holds under each of `paths` (relative to the repository's
-    root): {path: True where it is encrypted, False where it is not, None where
-    HEAD has no such file}. A path git gave no answer for is not in it. With
-    `where` ":0:", what the index holds.
+    root): {path: True where it is encrypted, ("values", what
+    _values_by_key gives) where values are, "unreadable" where it is no text, False where it is none of these, None
+    where HEAD has no such file}. A path git gave no answer for is not in it.
+    With `where` ":0:", what the index holds.
 
     Only the start of each file is kept."""
     # One name per line is all `cat-file --batch` takes in older versions.
@@ -3499,7 +3670,7 @@ def stored_encrypted(repo_root, paths, where="HEAD:"):
                 found[path] = None
                 continue
             left = int(m.group(2)) + 1  # and the line end after the content
-            wanted = min(left, 64)
+            wanted = min(left, _bytes_to_read(path))
             start = proc.stdout.read(wanted)
             if len(start) < wanted:
                 break
@@ -3509,7 +3680,8 @@ def stored_encrypted(repo_root, paths, where="HEAD:"):
                 if not chunk:
                     break
                 left -= len(chunk)
-            found[path] = m.group(1) == b"blob" and start.startswith(_ENCRYPTED_STARTS)
+            # Without the line end that follows the content.
+            found[path] = m.group(1) == b"blob" and _how_stored(path, start[:int(m.group(2))])
     except (OSError, ValueError) as e:
         debug_log(f"stored_encrypted: {e}")
     finally:
@@ -3556,7 +3728,12 @@ def plaintext_of_encrypted(repo_root, paths, renamed=None):
     Where an encrypted file is gone, a new file can be that file under another
     name: one with its name, whatever the extension, or one in its folder with
     its extension. It is left out too, and so is one that git shows as renamed
-    from it (`renamed`, see renamed_in_diff)."""
+    from it (`renamed`, see renamed_in_diff). Where only values were encrypted,
+    or by no known tool, a file with its name in its folder.
+
+    Where no known tool's mark shows that HEAD's file is encrypted, it counts
+    only if the work tree's is another kind: a binary that stays one, or a file
+    with some encrypted values, is an ordinary change."""
     paths = [p for p in paths if "\n" not in p]
     renamed = {p: renamed[p] for p in paths if renamed and "\n" not in renamed.get(p, "\n")}
     asked = list(dict.fromkeys([*paths, *renamed.values()]))
@@ -3566,17 +3743,30 @@ def plaintext_of_encrypted(repo_root, paths, renamed=None):
         stored.update(stored_encrypted(repo_root, unanswered))
     old = {p: stored.get(o, "unknown") for p, o in renamed.items()}
     stored = {p: stored[p] for p in paths if p in stored and old.get(p) != "unknown"}
-    stored.update((p, True) for p, encrypted in old.items() if encrypted is True and p in stored)
-    names, kinds = set(), set()
+
+    def in_plaintext(path, how):
+        return how is True or bool(how) and _differs_on_disk(repo_root, path, how)
+
+    stored = {p: how and in_plaintext(p, how) for p, how in stored.items()}
+    stored.update((p, True) for p, how in old.items() if p in stored and in_plaintext(p, how))
+    names, kinds, beside = set(), set(), set()
     new = [p for p, encrypted in stored.items() if encrypted is None]
     if new:
         # `git mv` keeps the encrypted content in the index.
-        stored.update((p, True) for p, encrypted in stored_encrypted(repo_root, new, ":0:").items()
-                      if encrypted)
-        for path, encrypted in stored_encrypted(repo_root, _gone_files(repo_root)).items():
-            if encrypted:
-                folder, name = os.path.split(path)
-                stem, extension = os.path.splitext(name)
+        stored.update((p, True) for p, how in stored_encrypted(repo_root, new, ":0:").items()
+                      if in_plaintext(p, how))
+        for path, how in stored_encrypted(repo_root, _gone_files(repo_root)).items():
+            folder, name = os.path.split(path)
+            stem, extension = os.path.splitext(name)
+            if type(how) is tuple or how == "unreadable" and (
+                    # `logo.png` is no encrypted file.
+                    extension.lower() in SOURCE_CODE_EXTENSIONS or extension.lower() in _ENCRYPTED_ENDINGS):
+                # Others of their kind can be beside them.
+                beside.add((folder, _STORED_NAME_RE.sub("", stem)))
+            if how == "unreadable":
+                if extension.lower() in _DATA_EXTENSIONS:
+                    kinds.add((folder, extension))
+            elif how is True:
                 names.add(stem)
                 if extension:
                     kinds.add((folder, extension))
@@ -3585,7 +3775,11 @@ def plaintext_of_encrypted(repo_root, paths, renamed=None):
         folder, name = os.path.split(path)
         stem, extension = os.path.splitext(name)
         # The whole name: settings.yaml from settings.yaml.age.
-        return stem in names or name in names or (folder, extension) in kinds
+        return (stem in names or name in names or (folder, extension) in kinds
+                or (folder, name) in beside
+                # `db.py` was not in `db.enc.yaml`.
+                or extension.lower() not in _CODE_EXTENSIONS
+                and (folder, _STORED_NAME_RE.sub("", stem)) in beside)
     return ({p for p, encrypted in stored.items()
              if encrypted or encrypted is None and can_be_a_gone_one(p)},
             {p for p in paths if p not in stored})
