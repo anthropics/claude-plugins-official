@@ -12,6 +12,7 @@ from enum import IntEnum
 from crypto_config_patterns import CRYPTO_CONFIG_PATTERNS
 from crypto_patterns import CRYPTO_PATTERNS
 from crypto_languages import LANGUAGE_CRYPTO_PATTERNS
+from workflow_patterns import is_workflow, risky_edit, risky_workflow
 
 
 _JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte")
@@ -122,9 +123,10 @@ _SAFE_HTML_VALUE = _safe_html_value()
 SECURITY_PATTERNS = [
     {
         "ruleName": "github_actions_workflow",
-        "path_check": lambda path: ".github/workflows/" in path
-        and (path.endswith(".yml") or path.endswith(".yaml")),
-        "reminder": """⚠️ Security Warning: You are editing a GitHub Actions workflow file. Be aware of these security risks:
+        "path_filter": is_workflow,
+        "check": risky_workflow,
+        "check_edit": risky_edit,
+        "reminder": """⚠️ Security Warning: This edit of a GitHub Actions workflow uses text or code that an outsider can control. Check for these risks:
 
 1. **Command Injection**: Never use untrusted input (like issue titles, PR descriptions, commit messages) directly in run: commands without proper escaping
 2. **Use environment variables**: Instead of ${{ github.event.issue.title }}, use env: with proper quoting
