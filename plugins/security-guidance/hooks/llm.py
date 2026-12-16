@@ -34,7 +34,7 @@ import time
 import traceback
 import urllib.parse
 import urllib.request
-from typing import Optional, Tuple, Dict, Any, List, Callable, Union
+from typing import Optional, Tuple, Dict, Any, List, Callable, Sequence, Union
 
 try:
     import ssl
@@ -2507,8 +2507,43 @@ def _agentic_context_dir(repo_dir: str) -> str:
     return os.environ.get("SG_AGENTIC_CONTEXT_DIR") or repo_dir
 
 
+_MIN_TOLD_CODE = 12
+
+
+def _same_told_code(a: Any, b: Any) -> bool:
+    """Whether two findings quote the same code: the same text, or one inside
+    the other. Without a diff's marks, which a quote can carry along."""
+    a, b = (" ".join(re.sub(r"(?m)^[+-]", "", str(f.get("vulnerableCode") or "")).split()) for f in (a, b))
+    return a == b != "" or min(len(a), len(b)) >= _MIN_TOLD_CODE and (a in b or b in a)
+
+
+def _told_path(repo_dir: Any, f: Dict[str, Any]) -> str:
+    return os.path.normcase(os.path.normpath(os.path.join(str(repo_dir or ""), str(f.get("filePath") or ""))))
+
+
+def _repeats(vulns: Sequence[Any], repo_dir: str, told: Sequence[Dict[str, Any]]) -> Optional[int]:
+    """Three counts over the findings of a review, before any told meanwhile by
+    another review are left out (vulns_found + deduped), as one number, since a
+    row with findings has no key to spare under Claude Code's cap:
+    10000 * those that cite no line of the diff + 100 * those that quote code of
+    the same file that a finding told before in the session quoted + those that
+    do both, each up to 99. None without a finding, or where the findings were
+    not held against the diff, so a 0 says that it was counted. It says "the same
+    text", not "the same fault": a copy elsewhere in the file counts too, and a
+    finding that quotes a live key, which is not kept, never does."""
+    n_off = n_again = n_both = n = 0
+    for v in vulns:
+        if not isinstance(v, dict) or "_diff_anchor" not in v:
+            continue
+        off = v["_diff_anchor"] == "off_diff"
+        again = any(_told_path(f.get("repo"), f) == _told_path(repo_dir, v) and _same_told_code(v, f) for f in told)
+        n, n_off, n_again, n_both = n + 1, n_off + off, n_again + again, n_both + (off and again)
+    return 10_000 * min(n_off, 99) + 100 * min(n_again, 99) + min(n_both, 99) if n else None
+
+
 def agentic_review(
     repo_dir: str, diff_files: List[Tuple[str, str]], touched_paths: List[str],
+    told: Sequence[Dict[str, Any]] = (),
 ) -> Tuple[Optional[str], List[Dict[str, Any]], Dict[str, Any]]:
     """Run the two-stage agentic review (_agentic_review) and add reviewer
     context diagnostics to its metrics. Counts only, no paths:
@@ -2531,6 +2566,9 @@ def agentic_review(
     ctx = {"rv_tool_err": 0, "rv_tool_calls": 0, "rv_turns": 0, "rv_api_ms": 0,
            "rv_so_err": 0, "rv_so_wrapped": 0}
     guidance, vulns, metrics = _agentic_review(repo_dir, diff_files, touched_paths, ctx)
+    repeats = _repeats(vulns, repo_dir, told)
+    if repeats is not None:
+        metrics["repeats"] = repeats
     if not gone and not os.path.isdir(context_dir):
         gone = 2
     ctx_m = {"rv_cwd_gone": gone, **ctx}

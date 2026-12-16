@@ -76,7 +76,7 @@ import time
 import urllib.request
 from datetime import datetime
 from enum import IntEnum
-from typing import Optional, Tuple, Dict, Any, List
+from typing import Optional, Tuple, Dict, Any, List, Sequence
 
 # review_api is the importable surface for the agentic-review prompts,
 # schemas, and pure filters.  External callers (e.g. agentic review harnesses)
@@ -1706,6 +1706,7 @@ def _agentic_review_with_race(
     rel_touched: List[str],
     previous_findings: List[Dict[str, Any]],
     spent_s: float = 0.0,
+    told: Sequence[Dict[str, Any]] = (),
 ) -> Tuple[Optional[str], List[Dict[str, Any]], Dict[str, Any]]:
     """Race the agentic reviewer against a delayed single-shot fallback.
 
@@ -1735,7 +1736,7 @@ def _agentic_review_with_race(
     import time as _t
 
     if os.environ.get("SG_AGENTIC_NO_RACE") == "1":
-        return agentic_review(repo_root, diff_files, rel_touched)
+        return agentic_review(repo_root, diff_files, rel_touched, told)
 
     delay_s = max(0, env_number("SG_AGENTIC_RACE_DELAY_S", 180) - int(spent_s))
     if spent_s >= 1:
@@ -1750,7 +1751,7 @@ def _agentic_review_with_race(
 
     def _agentic() -> None:
         try:
-            r = agentic_review(repo_root, diff_files, rel_touched)
+            r = agentic_review(repo_root, diff_files, rel_touched, told)
         except Exception as e:  # pragma: no cover — crash → let fallback win
             r = (None, [], {"agentic_fallback": f"race_crash:{type(e).__name__}"})
         try:
@@ -1963,8 +1964,36 @@ def _exit_review_failed(kind, session_id, metrics, status, pushed="no", told=Non
         told()
     sys.exit(2)
 
-def _remember_findings(session_id, vulns):
-    """Keep findings Claude is told of, so that a later review does not repeat them."""
+# For llm._repeats. Telemetry only.
+_MAX_TOLD = 100
+_MAX_TOLD_CHARS = 1000
+
+
+def _told_in(state):
+    told = state.get("told_quotes")
+    return [f for f in told if isinstance(f, dict)] if isinstance(told, list) else []
+
+
+def _note_told(state, vulns, repo_root):
+    """Keep what each finding told quoted, for llm._repeats, beside
+    previous_findings, which holds one for each file and category for an hour."""
+    told = _told_in(state)
+    for v in vulns:
+        quote = str(v.get("vulnerableCode") or "")
+        if quote.strip() and key_scan.without_keys(quote) == quote:
+            f = {"repo": repo_root, "filePath": v.get("filePath", ""), "vulnerableCode": quote[:_MAX_TOLD_CHARS]}
+            told = [e for e in told if e != f] + [f]
+    state["told_quotes"] = told[-_MAX_TOLD:]
+
+
+def _told_quotes(session_id):
+    # Read only: with_locked_state saves too, and on Windows nothing is locked.
+    return _told_in(load_state(session_id))
+
+
+def _remember_findings(session_id, vulns, quoted=(), repo_root=None):
+    """Keep findings Claude is told of, so that a later review does not repeat
+    them. `quoted`: the model's own, for _note_told."""
     def _record(state):
         existing = [f for f in state.get("previous_findings", []) if isinstance(f, dict)]
         seen = {(f.get("filePath", ""), f.get("category", "")) for f in existing}
@@ -1981,6 +2010,8 @@ def _remember_findings(session_id, vulns):
                 existing.append(f)
         state["previous_findings"] = existing
         state["previous_findings_ts"] = time.time()
+        if quoted:
+            _note_told(state, quoted, repo_root)
     with_locked_state(session_id, _record)
 
 
@@ -2540,7 +2571,8 @@ def handle_commit_review_posttooluse(input_data):
     if _agentic_commit_review_enabled():
         rel_touched = [fp for fp, _ in diff_files]
         concrete_guidance, vulns, _am = _agentic_review_with_race(
-            repo_root, diff_files, rel_touched, previous_findings, spent_s=_hook_spent_s()
+            repo_root, diff_files, rel_touched, previous_findings, spent_s=_hook_spent_s(),
+            told=_told_quotes(session_id),
         )
         agentic_metrics.update(_am)
         if _am.get("child_stderr"):
@@ -2597,8 +2629,10 @@ def handle_commit_review_posttooluse(input_data):
          **({"agentic_fallback": _fb_code} if _fb_code is not None else {}),
          # 1 = agentic won, 2 = single-shot fallback won. review_ms already
          # captures timing; race_winner lets telemetry segment recall by which path
-         # actually produced the result.
-         **({"race_winner": _race} if _race is not None else {})}
+         # actually produced the result. `repeats` is only there when agentic won,
+         # and takes its place: a row with findings has no key to spare.
+         **({"repeats": agentic_metrics["repeats"]} if "repeats" in agentic_metrics
+            else {"race_winner": _race} if _race is not None else {})}
         if agentic_metrics.get("agentic") or _fb or _race is not None
         else {}
     )
@@ -2673,7 +2707,7 @@ def handle_commit_review_posttooluse(input_data):
 
     shown = key_scan.merge(key_findings, new_vulns, _amendable()) if keys else new_vulns
     _remember_keys(session_id, key_findings)
-    _remember_findings(session_id, key_scan.redact(new_vulns) if keys else new_vulns)
+    _remember_findings(session_id, key_scan.redact(new_vulns) if keys else new_vulns, new_vulns, repo_root)
     _mark_keys_told(session_id, key_findings)
 
     sev = {"critical": 0, "high": 0, "medium": 0}
@@ -3086,6 +3120,7 @@ def handle_push_sweep_posttooluse(input_data):
     if _agentic_commit_review_enabled() and not _head_moved:
         concrete_guidance, vulns, agentic_metrics = _agentic_review_with_race(
             repo_root, diff_files, rel_touched, previous_findings, spent_s=_hook_spent_s(),
+            told=_told_quotes(session_id),
         )
         if agentic_metrics.get("child_stderr"):
             _TAIL_METRICS["child_stderr"] = agentic_metrics["child_stderr"]
@@ -3135,6 +3170,10 @@ def handle_push_sweep_posttooluse(input_data):
         **({"deduped": n_deduped} if n_deduped else {}),
         **_wait_m,
     }
+    if "repeats" in agentic_metrics:
+        # In the place of a key that says the same as push_sweep.
+        _push_metrics.pop("push_sweep_on", None)
+        _push_metrics["repeats"] = agentic_metrics["repeats"]
     _push_rewake_summary = _format_vulns_summary(new_vulns, prefix="Push security review found")
 
     if not new_vulns:
@@ -3176,6 +3215,7 @@ def handle_push_sweep_posttooluse(input_data):
             k = (f["filePath"], f["category"])
             if k not in seen:
                 seen.add(k); existing.append(f)
+        _note_told(state, snapshots, repo_root)
         state["previous_findings"] = existing
         state["previous_findings_ts"] = _time.time()
     with_locked_state(session_id, _record)
@@ -3727,6 +3767,7 @@ def handle_stop_hook(input_data):
                     existing.append(f)
             state["previous_findings"] = existing
             state["previous_findings_ts"] = _time.time()
+            _note_told(state, finding_snapshots, repo_root)
             if new_sha:
                 state["baseline_sha"] = new_sha
                 state["untracked_at_baseline"] = new_untracked_baseline
