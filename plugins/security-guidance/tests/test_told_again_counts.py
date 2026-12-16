@@ -180,6 +180,8 @@ def rows(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(llm, "HAS_API_CREDENTIALS", True)
     monkeypatch.setattr(hook, "_agentic_commit_review_enabled", lambda: True)
     monkeypatch.setattr(hook, "_TAIL_METRICS", {})
+    # Not the time since pytest loaded the hook: late in a run, the fallback would start at once and could win.
+    monkeypatch.setattr(hook, "_hook_spent_s", lambda: 0.0)
 
     def run(handler, command, output):
         capsys.readouterr()
