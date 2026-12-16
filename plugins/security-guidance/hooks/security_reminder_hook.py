@@ -1966,34 +1966,35 @@ def _exit_review_failed(kind, session_id, metrics, status, pushed="no", told=Non
 
 # For llm._repeats. Telemetry only.
 _MAX_TOLD = 100
-_MAX_TOLD_CHARS = 1000
+_MAX_TOLD_MARKS = 100  # about ten lines of code
 
 
 def _told_in(state):
-    told = state.get("told_quotes")
-    return [f for f in told if isinstance(f, dict)] if isinstance(told, list) else []
+    told = state.get("told_marks")
+    return [f for f in told if isinstance(f, dict) and isinstance(f.get("marks"), list)
+            and all(isinstance(x, str) for x in f["marks"])] if isinstance(told, list) else []
 
 
 def _note_told(state, vulns, repo_root):
-    """Keep what each finding told quoted, for llm._repeats, beside
-    previous_findings, which holds one for each file and category for an hour."""
+    """Keep hashes of the code that each finding told quoted, for
+    llm._repeats, for the whole session. previous_findings holds one finding
+    for each file and category, for an hour."""
     told = _told_in(state)
     for v in vulns:
-        quote = str(v.get("vulnerableCode") or "")
-        if quote.strip() and key_scan.without_keys(quote) == quote:
-            f = {"repo": repo_root, "filePath": v.get("filePath", ""), "vulnerableCode": quote[:_MAX_TOLD_CHARS]}
+        f = {"repo": repo_root, "filePath": v.get("filePath", ""), "marks": llm.told_marks(v)[:_MAX_TOLD_MARKS]}
+        if f["marks"]:
             told = [e for e in told if e != f] + [f]
-    state["told_quotes"] = told[-_MAX_TOLD:]
+    state["told_marks"] = told[-_MAX_TOLD:]
 
 
-def _told_quotes(session_id):
+def _told_marks(session_id):
     # Read only: with_locked_state saves too, and on Windows nothing is locked.
     return _told_in(load_state(session_id))
 
 
 def _remember_findings(session_id, vulns, quoted=(), repo_root=None):
     """Keep findings Claude is told of, so that a later review does not repeat
-    them. `quoted`: the model's own, for _note_told."""
+    them. `quoted`: the same without keys taken out, for _note_told."""
     def _record(state):
         existing = [f for f in state.get("previous_findings", []) if isinstance(f, dict)]
         seen = {(f.get("filePath", ""), f.get("category", "")) for f in existing}
@@ -2572,7 +2573,7 @@ def handle_commit_review_posttooluse(input_data):
         rel_touched = [fp for fp, _ in diff_files]
         concrete_guidance, vulns, _am = _agentic_review_with_race(
             repo_root, diff_files, rel_touched, previous_findings, spent_s=_hook_spent_s(),
-            told=_told_quotes(session_id),
+            told=_told_marks(session_id),
         )
         agentic_metrics.update(_am)
         if _am.get("child_stderr"):
@@ -3120,7 +3121,7 @@ def handle_push_sweep_posttooluse(input_data):
     if _agentic_commit_review_enabled() and not _head_moved:
         concrete_guidance, vulns, agentic_metrics = _agentic_review_with_race(
             repo_root, diff_files, rel_touched, previous_findings, spent_s=_hook_spent_s(),
-            told=_told_quotes(session_id),
+            told=_told_marks(session_id),
         )
         if agentic_metrics.get("child_stderr"):
             _TAIL_METRICS["child_stderr"] = agentic_metrics["child_stderr"]

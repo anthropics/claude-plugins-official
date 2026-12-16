@@ -19,7 +19,7 @@ CODE = "cursor.execute(query + name)"
 
 
 def told(code=CODE, path="app.py", repo=REPO):
-    return {"filePath": path, "category": "SQL Injection", "vulnerableCode": code, "repo": repo}
+    return {"filePath": path, "marks": llm.told_marks({"vulnerableCode": code}), "repo": repo}
 
 
 def counts(*previous, path="app.py", code=CODE, anchor="off_diff"):
@@ -61,57 +61,71 @@ def test_without_a_finding_nothing_is_sent():
     assert llm._repeats([told()], REPO, [told()]) is None  # not held against the diff
 
 
-def note(state, *codes, repo=REPO, category="c", path="a.py"):
+def test_a_short_quote_tells_nothing():
+    assert counts(told("x = 1\n}"), code="x = 1\n}") == 1_00_00
+    assert counts(told(f"rows = {CODE}")) == counts(told(), code=f"rows = {CODE};") == 1_01_01
+
+
+@pytest.mark.parametrize("code", ["dangerouslySetInnerHTML", "pickle.loads", "return untrusted_value"])
+def test_a_few_long_words_are_enough(code):
+    assert counts(told(code), code=code) == 1_01_01
+
+
+def note(state, *codes, repo=REPO, path="a.py"):
+    """Tells findings that quote `codes`. Gives the number kept."""
     import security_reminder_hook as hook
-    hook._note_told(state, [{"filePath": path, "category": category, "vulnerableCode": c} for c in codes], repo)
-    return [f["vulnerableCode"] for f in state["told_quotes"]]
+    hook._note_told(state, [{"filePath": path, "category": "c", "vulnerableCode": c} for c in codes], repo)
+    return len(state["told_marks"])
 
 
 def test_each_quote_is_kept_once_and_the_last_told_is_last():
+    one, two = "first_sink(value)", "second_sink(value)"
     state = {}
-    note(state, "one(x)", "one(x)\ntwo(y)", "two(y)")
-    assert note(state, "one(x)") == ["one(x)\ntwo(y)", "two(y)", "one(x)"]
+    assert note(state, one, f"{one}\n{two}", two) == 3
+    assert note(state, one) == 3
+    assert state["told_marks"][-1]["marks"] == llm.told_marks({"vulnerableCode": one})
     assert "previous_findings" not in state
 
 
 def test_only_the_last_ones_are_kept():
     state = {}
     for n in range(150):
-        note(state, f"sink number {n}")
-    assert len(state["told_quotes"]) == 100 and state["told_quotes"][-1]["vulnerableCode"] == "sink number 149"
+        note(state, f"run_query({n})")
+    assert len(state["told_marks"]) == 100
+    assert state["told_marks"][-1]["marks"] == llm.told_marks({"vulnerableCode": "run_query(149)"})
+
+
+def test_the_code_itself_is_not_kept():
+    state = {}
+    assert note(state, "password = 'hunter2-Sup3r'\n" + "\n".join(f"line_number_{n} = call()" for n in range(200))) == 1
+    assert "hunter2" not in json.dumps(state) and "line_number" not in json.dumps(state)
+    assert len(state["told_marks"][0]["marks"]) == 100
+
+
+def test_a_long_quote_from_a_line_earlier():
+    code = "\n".join(f"value_{n} = request.args.get('p{n}')" for n in range(40))
+    state = {}
+    note(state, code, path="app.py")
+    assert counts(*state["told_marks"], code=f"def handler(request):\n{code}") == 1_01_01
 
 
 def test_an_answer_of_another_shape_is_no_error():
-    assert note({}, None, "", 5, ["x"]) == ["5", "['x']"]
+    assert note({}, None, "", 5, ["a long enough item"]) == 1
     assert counts(told(None), code=None) == 1_00_00
 
 
 def test_state_of_another_shape_is_no_error():
-    assert note({"told_quotes": "x"}, "one(x)") == ["one(x)"]
-    assert note({"told_quotes": [None, "y"]}, "one(x)") == ["one(x)"]
-
-
-def test_a_quote_with_a_key_is_not_kept():
-    key = "AKIA" + "IOSFODNN7EXAMPLQ"
-    assert note({}, f'Client("{key}")', "x" * 990 + f' "{key}"') == []
-    assert note({}, "target[key] = source[key]") == ["target[key] = source[key]"]
-
-
-def test_a_long_quote_is_cut():
-    state = {}
-    code = "one(x); " * 200
-    note(state, code)
-    assert len(state["told_quotes"][0]["vulnerableCode"]) == 1000
-    assert counts({**state["told_quotes"][0], "filePath": "app.py"}, code=code) == 1_01_01
+    for kept in ("x", [None, "y", {"marks": 5}, {"marks": [["x"]]}]):
+        assert note({"told_marks": kept}, CODE) == 1
 
 
 def test_reading_them_saves_nothing(tmp_path, monkeypatch):
     import security_reminder_hook as hook
     monkeypatch.setenv("SECURITY_WARNINGS_STATE_DIR", str(tmp_path))
     hook._remember_findings("told-read", [{"filePath": "a.py", "category": "c", "vulnerableCode": CODE}],
-                            [told()], REPO)
+                            [{"filePath": "a.py", "vulnerableCode": CODE}], REPO)
     before = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
-    assert hook._told_quotes("told-read")
+    assert hook._told_marks("told-read")
     assert {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")} == before
 
 
@@ -145,7 +159,7 @@ def review(sdk, prompts, tmp_path, *previous):  # noqa: F811
 def test_the_review_is_the_same_whatever_was_told(old_fault, prompts, sdk, tmp_path):  # noqa: F811
     (guidance, vulns, plain), prompt = review(sdk, prompts, tmp_path)
     (guidance2, vulns2, metrics), prompt2 = review(
-        sdk, prompts, tmp_path, {"filePath": "a.py", "vulnerableCode": CODE, "repo": str(tmp_path)})
+        sdk, prompts, tmp_path, told(path="a.py", repo=str(tmp_path)))
     assert (guidance, vulns, prompt) == (guidance2, vulns2, prompt2)
     assert (plain["repeats"], metrics["repeats"]) == (1_00_00, 1_01_01)
 
