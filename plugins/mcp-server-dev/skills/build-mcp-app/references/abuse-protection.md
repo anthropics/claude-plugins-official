@@ -12,6 +12,7 @@ user arrives from the same small set of IPs:
 
 ```
 160.79.104.0/21
+153.61.216.0/21
 2607:6bc0::/48
 ```
 
@@ -26,7 +27,7 @@ trigger to add OAuth.
 ## Tiered token-bucket (per-replica backstop)
 
 ```ts
-const ANTHROPIC_CIDRS = ["160.79.104.0/21", "2607:6bc0::/48"];
+const ANTHROPIC_CIDRS = ["160.79.104.0/21", "153.61.216.0/21", "2607:6bc0::/48"];
 const TIERS = {
   anthropic: { capacity: 600, refillPerSec: 100 }, // shared pool
   other:     { capacity: 30,  refillPerSec: 2   }, // per-IP
@@ -48,7 +49,7 @@ Cloudflare → origin LB) and **never `true` in production**.
 
 ## Hard-allowlisting Anthropic IPs is a product decision
 
-Blocking everything outside `160.79.104.0/21` locks out Desktop, Claude Code,
+Blocking everything outside these ranges locks out Desktop, Claude Code,
 and every other MCP host. Use the CIDRs to **tier** rate limits, not to gate
 access, unless claude.ai-only is an explicit goal.
 
