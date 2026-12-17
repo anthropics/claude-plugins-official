@@ -1,0 +1,21 @@
+{
+  "name": "claude-academy",
+  "displayName": "Claude Academy",
+  "version": "1.0.0",
+  "description": "Adds matching Claude Academy courses, tutorials, and use cases to Claude's answers about how to use or build with Claude, without you having to ask. Suggests them only on a strong match. Uses the read-only Claude Academy connector.",
+  "author": {
+    "name": "Anthropic"
+  },
+  "homepage": "https://academy.claude.com",
+  "documentationUrl": "https://academy.claude.com/help/mcp",
+  "supportUrl": "https://academy.claude.com/help/faq",
+  "privacyPolicyUrl": "https://www.anthropic.com/legal/privacy",
+  "repository": "https://github.com/anthropics/claude-plugins-official",
+  "license": "Apache-2.0",
+  "keywords": [
+    "academy",
+    "learning",
+    "courses",
+    "tutorials"
+  ]
+}
