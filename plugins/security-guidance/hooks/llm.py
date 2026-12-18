@@ -77,7 +77,9 @@ def _inject_agent_sdk_venv_into_syspath(state_dir):
     # manual venv insert).
     candidates = agent_sdk_site_dirs(state_dir)
     added = False
-    for sp in candidates:
+    # Insert in reverse priority order so earlier candidates (e.g. agent-sdk-venv)
+    # end up ahead of later fallbacks (agent-sdk-libs) at the front of sys.path.
+    for sp in reversed(candidates):
         if not os.path.isdir(sp) or sp in sys.path:
             continue
         sys.path.insert(0, sp)
