@@ -134,6 +134,13 @@ records who said so and that the model was unconfirmed. A
 `drawing_revision_priced_to` that differs from the intake line's `revision`
 blocks: that estimate is another part.
 
+**In Chain 1, a line with no geometry estimate needs Gate 3 too.** Where
+`rfq-to-quote` is running, or the form's `gates_passed` lists Gate 1 or 2, and no
+Gate 3 entry names this line at this revision, show the line's operation list and tolerance reading and stop for the
+estimator's yes before pricing it. Record the yes in `gates_passed`;
+where the line has no revision, use the routing's. An explicit override is recorded as above.
+A price counter on a quote already released does not ask again.
+
 ### Step 2 — Find comparables
 
 Prior jobs for the same part number first, then similar parts by material,
@@ -340,8 +347,8 @@ counter: it goes back to `rfq-to-quote` step 7. Read `reference/revisions.md`.
 **Nothing reaches a customer without the estimator releasing it.** This is
 Chain 1's **fourth** gate, at step 11. Gate 1 is the estimator sending the
 open questions at step 4; Gate 2 is confirming the bid/no-bid at step 5; Gate 3
-is confirming the design, tolerance reading and operation list at step 8 — no
-geometry-derived hour is priced without it or a recorded override. The quote
+is confirming the design, tolerance reading and operation list at step 8 — in
+Chain 1 no line is priced without it or a recorded override, a repeat part included. The quote
 is drafted, shown with its cost basis, and sent by a person.
 
 **Every revision goes through the same gate.** A second version of an approved
@@ -455,7 +462,7 @@ Runs on the intake form plus pasted cost figures with no connector at all.
 | Prior quotes | No precedent for this customer. State it rather than reading absence as a new relationship |
 | The plant's quote template | Use a neutral quote structure covering every section above, and flag that the controlled template was unavailable |
 | Routings and actuals | The ladder starts at rung 3, or rung 4 where there is no confirmed geometry estimate. Name both tabs missing |
-| Geometry estimate | No rung 3 for that line. Say the design step did not run and why; the ladder runs on what exists |
+| Geometry estimate | No rung 3 for that line. Say the design step did not run and why; the ladder runs on what exists, after Gate 3 in Chain 1 |
 | A drawing (path A, text specs only) | **A ROM, never a firm quote**: ROM on the internal sheet, a budgetary estimate on the customer document, nothing about method. An override does not make it firm. `reference/hours-ladder.md`, *Path A* |
 | Fusion, or its Manufacturing workspace | Feature path only, and the internal sheet says so. No toolpath check is claimed |
 | Plant cutting data | The CAM path runs on library feeds, labelled `fusion_default`, rung 4. The feature path cannot time a cut; that op is rung 4 |

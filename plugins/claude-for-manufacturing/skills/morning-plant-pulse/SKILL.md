@@ -81,9 +81,9 @@ below and say which happened; never mix the two.
 
 **The `safety:` lines the engine prints lead the reply and the page, word for
 word without the prefix, on every run**, even when a check fails or the short
-page is not written. Add a line in the same form for a seized machine seen
-only through a CMMS connector. If the engine printed
-none, name each machine whose records say it seized, then write *"Follow your
+page is not written. Add a line in the same form for a machine seen seized,
+down or under repair only through a CMMS connector. If the engine printed
+none, name each machine whose records say so, then write *"Follow your
 plant's lockout procedure before anyone works on a machine. This is not a
 safety assessment, and a machine this report does not name is not cleared."*
 

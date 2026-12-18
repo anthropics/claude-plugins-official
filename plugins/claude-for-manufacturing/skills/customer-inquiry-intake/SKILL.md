@@ -101,7 +101,7 @@ name, type, revision, source — and set `geometry_path`:
 | `C1` | A STEP or 3D file and no drawing | Imported and read, nothing generated. STEP import is unverified |
 | `B` | A drawing plus a **different** prior part's model named as the starting point | That model is adapted and saved as new; without it, C2 |
 | `A` | Written specifications, no drawing | Built from the text. A ROM at most, never a firm quote |
-| `none` | A part number only — a repeat part | Priced from its routing, or a question |
+| `none` | A part number only — a repeat part | Priced from its routing after Gate 3, or a question |
 
 Classifying is reading the package; it never builds anything, and **a line is
 never relabelled to a path it is not**. **A new revision of a part we have run before

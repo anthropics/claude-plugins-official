@@ -101,7 +101,8 @@ and no hour is derived from a model before the estimator has confirmed it.
 
 `rfq-to-quote` builds an internal model of the customer's part from the
 drawing, and drafts a geometry estimate from it. Gate 3 is the estimator
-confirming it before any hour is derived.
+confirming it before any hour is derived. A line with no model, such as a
+repeat part, passes the same gate on its operation list and tolerance reading.
 
 **A yes covers what was shown at Gate 3, and only that:** this model (by its
 document reference, or the hand-entered feature list), these tolerances as
@@ -118,9 +119,9 @@ list, and the answers given to the questions the model raised.
 - **A cost-down idea the model produced.** Those stay internal and are never
   offered to the customer through this gate or any other.
 
-A request made before the model was on screen — "build it and go straight to
-the price" — is generic continuation, not a Gate 3 yes. An estimator may
-explicitly override and quote on the unconfirmed model; the override is
+A request made before the model or operation list was on screen — "build it and
+go straight to the price", "same as last time" — is generic continuation, not a Gate 3 yes. An estimator may
+explicitly override and quote on the unconfirmed model or operation list; the override is
 recorded with who gave it, and every hour it produced is labelled unconfirmed.
 
 ### Supplier send and selection

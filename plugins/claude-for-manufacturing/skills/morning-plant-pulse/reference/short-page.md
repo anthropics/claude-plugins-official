@@ -36,7 +36,7 @@ both."* It never tells anyone to save over the full page.
    - **The machine decision** is four sentences at most: *"Safety status: not
      assessed"* whenever there is no diagnosis since the last failure; the actions; one evidence
      line; and, only with lockout advice, *"Precaution, not a finding: …"*.
-   - **Lockout** appears here when the asset is on the lockout list, or when
+   - **Lockout** appears here when the asset is on the lockout list or under repair, or when
      its records show a repeat failure or a seizure and it has not been
      diagnosed since.
 5. **Exceptions**, the whole data window, one card each.

@@ -34,8 +34,8 @@ def idn(s):
 
 
 def seizure_basis(z):
-    """The record that says the machine seized, in the plant's words; a number in them is not a figure."""
-    return '%s on %s records &#8220;<span class="ft">%s</span>&#8221;' % (esc(z["record"]), esc(z["date"]), esc(z["note"]))
+    """The record that says the machine seized or is down, in the plant's words; a number in them is not a figure."""
+    return '<span class="ft">%s</span> on %s records &#8220;<span class="ft">%s</span>&#8221;' % (esc(z["record"]), esc(z["date"]), esc(z["note"]))
 
 
 def load_figures(*paths):
@@ -125,6 +125,9 @@ class Page:
             out.append('<div class="card critical avoid"><span class="status status--critical">Safety</span> '
                        '<strong>Lock out %s before anyone works on it.</strong> Precaution, not a finding: %s.</div>' % (
                            esc(z["asset"]), seizure_basis(z)))
+        if lock["down"]:
+            out.append('<div class="card critical avoid"><span class="status status--critical">Safety</span> <strong>%s</strong> %s.</div>' % (
+                esc(lock["down_lead"]), "; ".join("%s (%s)" % (esc(z["asset"]), seizure_basis(z)) for z in lock["down"])))
         for d in dg["safety_flagged"]:
             out.append('<div class="card critical avoid"><span class="status status--critical">Safety</span> '
                        '<strong>%s</strong>, %s to %s: %s. %s</div>' % (
