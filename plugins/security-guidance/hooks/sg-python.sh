@@ -668,10 +668,9 @@ fi
 # Exit 1, never 2: on an asyncRewake hook exit 2 means "the review has
 # findings, wake the model", and a launcher failure is not a finding.
 #
-# Exit 0 on a prompt: when a hook that holds Claude's tools fails, Claude Code
-# puts a general warning of its own after every prompt and leaves out the text
-# below. The session's start has shown that text, and so do edits and the end of
-# a turn. The event's name is in the hook's input, ahead of the prompt; a quote
+# Exit 0 on a prompt: a failed prompt hook could put a message after every
+# prompt. The session's start has shown the text below, and edits and the end of
+# a turn show it too. The event's name is in the hook's input, ahead of the prompt; a quote
 # inside a JSON string is escaped, so text in the input cannot look like it.
 sg_exit=1
 sg_input=""

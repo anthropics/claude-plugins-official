@@ -1,9 +1,8 @@
 # Copyright 2026 Anthropic, PBC
 # SPDX-License-Identifier: Apache-2.0
 
-"""The prompt hook's entry in hooks.json: Claude Code 2.1.329 and later send the
-prompt at once and Claude's tools wait for this hook. In older versions the
-prompt waits, as before."""
+"""The prompt hook's entry in hooks.json: the prompt waits for this hook, in
+every version of Claude Code."""
 import json
 
 import pytest
@@ -13,14 +12,11 @@ from conftest import HOOKS_DIR, make_repo, run_hook, ups_payload
 HOOKS = json.loads((HOOKS_DIR / "hooks.json").read_text())["hooks"]
 
 
-def test_only_the_prompt_hook_holds_tools():
-    ((event, entry),) = [(event, hook) for event, groups in HOOKS.items()
-                         for group in groups for hook in group["hooks"] if "holdsTools" in hook]
-    assert event == "UserPromptSubmit"
-    assert entry["holdsTools"] is True
-    # With any of these, the prompt would wait again or Claude's tools would not.
-    assert not {"async", "asyncRewake", "once", "onFailure"} & set(entry)
-    assert entry.get("timeout", 30) <= 30
+def test_no_hook_holds_tools():
+    hooks = [(event, hook) for event, groups in HOOKS.items()
+             for group in groups for hook in group["hooks"]]
+    assert [event for event, hook in hooks if "holdsTools" in hook] == []
+    assert [event for event, hook in hooks if event == "UserPromptSubmit"]
 
 
 @pytest.mark.parametrize("extra, prints", [
