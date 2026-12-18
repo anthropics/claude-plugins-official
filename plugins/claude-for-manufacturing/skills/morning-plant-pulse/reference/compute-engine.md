@@ -56,7 +56,7 @@ the page with no row here is a defect.
 | `downtime` | `day`, `week`, `month` and `window` rankings: `by_asset` and `by_code`, each with events, minutes, ongoing, held out, `rank_minutes`, `rank_events` (1, 2, 2, 4); `held_out` rows; uncoded events and minutes | Both rankings, always. `by_code` never holds `Other` or blank: state `uncoded_events` of `events` as its own finding first. An ongoing stop counts as an event with no minutes |
 | `data_problems` | `numbered` (classes 1–5 and 8, class 6 contradicted, and unit conflicts, each with `n`), `count`, `waiting_on_decision` (unit conflicts, normalizations awaiting approval, provisional row count, NCR keys that disagree with the ERP), `class7`, `checked_nothing_wrong`, `integrity` | The numbered table is `numbered` and its count is `count`. `checked_nothing_wrong` is a separate block, never numbered, never counted |
 | `exceptions` | `items` (late job, machine down, quality hold, one-sided contradicted), `late_jobs`, `late_undeterminable`, `so_link`, `maintenance_history` per asset | A null `commitment_impact` is yours to trace through `sales_order`; with `so_link` false say *"commitment impact not traceable: no work order to sales order link in the ERP"* once, with the count |
-| `lockout` | `assets` (the machines to lock out, below), `cannot_tell` (a downtime or maintenance export is missing, unreadable, empty or may not be last night's), `always` (the standing lockout line) | Leads the page and the reply on every run, in the words of the `safety:` lines the engine prints |
+| `lockout` | `assets` and `down` (the machines to lock out, below), `cannot_tell` (a downtime or maintenance export is missing, unreadable, empty or may not be last night's), `always` (the standing lockout line) | Leads the page and the reply on every run, in the words of the `safety:` lines the engine prints |
 | `diagnoses` | `safety_flagged` records (lead the page), `blocked_safety_unknown` (first list, outside every figure), `matched_to_mes_row` (records matched to an MES downtime row on asset plus start time, each with `matched_mes_row`; the stoppage is counted once), `assets_with_diagnosis` (assets with a record whose safety status is known; a blocked record does not count) | A record with the flag true or false is already in the rankings, as its own row or on the MES row it matched; a blocked one is in none |
 | `week_over_week` | This week and last, from the exports, with the days each rests on; `skip` when last week has no data | Labelled *from this run's exports, not stored history* unless stored records were read |
 | `checks` | How many self-checks ran, and any that failed | |
@@ -74,6 +74,16 @@ run; otherwise the machine is named in `cannot_tell`. A date like 12/4/2026
 counts as the later of 4 December and 12 April that is no later than tomorrow.
 Columns that name a line, cell, site, customer or product, and bare part numbers,
 are searched only for *seized*.
+
+**Down or under repair.** Wording varies too much to rely on, so one more line
+(`down`) names every other machine that is down, whatever its records say: an
+open stop in the newest export, until the machine reports good output 7 or more
+days later; an open repair order there, until it reports good output two or more
+days later (for 30 days if it has no output rows); or a stop of an hour or more, an
+older stop with no end or an open diagnosis in the last 7 days, while it has made nothing since and others have (last night's
+only, if it has no output rows). Last night's final stop, where its end time
+can be read, counts as open when it ran an hour or more on one machine alone,
+because some systems close every stop at the end of a shift.
 
 ## `periods.json` and `figures-short-page.csv`
 

@@ -81,12 +81,12 @@ from the steps below.
 **The `safety:` lines lead the reply and the page, above everything else, word
 for word without the prefix**, even when the request picks sections. The script
 reads files only. Above its lines, add one for each other machine that a CMMS
-connector or a diagnosis in this conversation puts on *The lockout list* in
+connector or a diagnosis in this conversation puts on *The lockout list* or *Down or under repair* in
 `../morning-plant-pulse/reference/compute-engine.md`: *Lock out <machine>
 before anyone works on it. Precaution, not a finding: <record> on <date>
 records "<its words>".*
 
-If the script cannot run or fails, build that list from all the records, then
+If the script cannot run or fails, build both lists from all the records, then
 write *"Follow your plant's lockout procedure before anyone works on a machine.
 This is not a safety assessment, and a machine this report does not name is
 not cleared."*

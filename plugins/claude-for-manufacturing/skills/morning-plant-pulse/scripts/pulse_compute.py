@@ -52,6 +52,8 @@ SEIZURE_WORDS = SEIZED + r"|lock(?:ed)?up|(?<![a-z])b?lock(?:ed)?[- ]ups?(?![a-z
 STUCK_WORDS = SEIZURE_WORDS + r"|\bjam(?:s|med|ming)?\b(?! nut)|\bstuck\b|\bfroze|\blocked\b(?![- ]out)"   # everyday words: only on an open record or a long stop
 NOT_A_SEIZURE = r"anti[- ]?s(?:ei|ie)z|\b(?:no|not)\s+s(?:ei|ie)z"
 NAME_COLUMNS = r"(?:line|cell|site|customer|sku|spare_parts?|parts?|products?|(?:parts?|product|item|material)_(?:used|number|no|id|name|code))$"
+NOTE_COLUMNS = r"reason|desc|note|fail|problem|comment|symptom"
+LOCKOUT_DOWN = "May still be down or under repair, so lock out before anyone works on them:"
 LOCKOUT_ALWAYS = ("Follow your plant's lockout procedure before anyone works on a machine. This is not a safety "
                   "assessment, and a machine this report does not name is not cleared.")
 
@@ -1730,10 +1732,10 @@ class Pulse:
                     for ts, day, bare in stamps if ts or day), default=None)
 
     def seizure_records(self, newest):
-        """Every stop, maintenance order and diagnosis record that says a machine seized, oldest first, and the
-        machines still shown as down. Where files repeat a record, the newest says whether it is open and when;
+        """Every stop, maintenance order and diagnosis record that says a machine seized, oldest first, the
+        machines still shown as down, and the stops and repair orders that show it. Where files repeat a record, the newest says whether it is open and when;
         an older one still counts if it says seized (or, on an order, locked up or crash)."""
-        found, down, state, moved, last_stop = [], set(), {}, {}, {}
+        found, down, why_down, state, moved, last_stop = [], set(), [], {}, {}, {}
         codes = (self.profile or {}).get("reason_codes", {})
 
         def add(key, source, asset, record, day, began, is_open, urgent, words, texts, shown=None):
@@ -1745,6 +1747,13 @@ class Pulse:
                 found.append({"asset": str(asset or "").strip(), "record": record, "day": day, "began": began or day, "shown": shown or day, "said": said, "open": is_open,
                               "keep": urgent and says(SEIZED, *texts)})
 
+        def show_down(key, tb, r, record, day, is_open, shown=None):
+            if state.get(key, (tb,))[0] is tb:   # an older file's copy of the record adds nothing
+                notes = [(not fold(h).endswith("code"), len((v or "").strip()), v) for h, v in r.items()
+                         if (v or "").strip() and re.search(NOTE_COLUMNS, fold(h)) and not re.match(r"asset|machine|equip|" + NAME_COLUMNS, fold(h))]
+                why_down.append({"asset": tb.get(r, "asset_id").strip(), "record": record, "day": day, "shown": shown or day, "open": is_open,
+                                 "said": max(notes)[2] if notes else "no reason given"})
+
         def cells(tb, r):
             notes = [tb.cols.get(c) for c in ("reason_code", "reason_text", "close_out_note", "description")]
             return [v for h, v in r.items() if h not in (tb.cols.get("asset_id"), tb.cols.get("asset_name"))
@@ -1754,6 +1763,9 @@ class Pulse:
         for tb, r, a, s in stops:
             if s and (a not in last_stop or s > last_stop[a]):
                 last_stop[a] = s
+        spans = {(a, s, parse_ts(tb.get(r, "ended_at"), self.tz)) for tb, r, a, s in stops}
+        last_end = max((e for a, s, e in spans if e and e <= self.run_time), default=self.run_time)
+        shared = Counter((s, e) for a, s, e in spans)   # a break or an unscheduled shift stops several machines at once
         for tb, r, a, s in stops:
             e, stated = parse_ts(tb.get(r, "ended_at"), self.tz), num(tb.get(r, "duration_minutes"))
             day = self.last_date(tb.get(r, "started_at"), tb.get(r, "ended_at"))
@@ -1767,6 +1779,10 @@ class Pulse:
             day = day or began
             if is_open and tb.current or long_stop and day and day >= newest:
                 down.add(a)
+            if is_open and tb.current or (long_stop or not (e or stated or ended)) and day and (newest - day).days <= 7:
+                # Some systems close every stop at the end of the shift, or write a far-off date for no end.
+                cut_off = bool(e) and last_end - e <= timedelta(minutes=15) and day >= newest and shared[s, e] == 1
+                show_down((a, s or id(r)), tb, r, "a stop", began if cut_off and began else day, is_open and tb.current or cut_off, began if s else tb.get(r, "started_at"))
             add((a, s or id(r)), tb, tb.get(r, "asset_id"), "a stop", day, began, is_open, is_open and tb.current,
                 STUCK_WORDS if long_stop or (is_open and tb.current) else SEIZED,
                 cells(tb, r) + [codes.get(tb.get(r, "reason_code").strip())], None if s else tb.get(r, "started_at"))
@@ -1778,9 +1794,11 @@ class Pulse:
                     continue   # a newer file gives this order to another machine
                 is_open = order_is_open(tb, r) and tb.current
                 repair = is_open and fold(tb.get(r, "type")) not in ("preventive", "inspection")
+                dates = tb.get(r, "opened_date"), tb.get(r, "closed_date")
                 if repair:
                     down.add(a)
-                dates = tb.get(r, "opened_date"), tb.get(r, "closed_date")
+                if repair and not re.match(r"prev|pm(?!0?1$)|insp|pred|calib", fold(tb.get(r, "type"))):
+                    show_down((a, order), tb, r, wo or "a maintenance order", self.last_date(dates[0]) or latest_reading(self.run_time.date(), dates[0]), True)
                 add((a, order), tb, tb.get(r, "asset_id"), wo or "a maintenance order",
                     self.last_date(*dates), self.last_date(dates[0]) or latest_reading(self.run_time.date(), *dates), is_open, repair,
                     STUCK_WORDS if repair else SEIZURE_WORDS, cells(tb, r))
@@ -1788,9 +1806,13 @@ class Pulse:
             unflagged = re.fullmatch(r"(false|no?|0)(\s*#.*)?", str(rec.get("safety_flagged")).strip("'\" ").lower())
             if not rec.get("ended_at"):
                 down.add(machine(rec.get("asset_id")))
+                day = self.last_date(rec.get("started_at"))
+                if day and (newest - day).days <= 7:   # nobody goes back to close a diagnosis, so it counts like a closed stop
+                    why_down.append({"asset": str(rec.get("asset_id") or "").strip(), "record": "a diagnosis", "day": day, "shown": day, "open": False,
+                                     "said": str(rec.get("reason_text") or "no reason given")})
             add(id(rec), rec, rec.get("asset_id"), "a diagnosis", self.last_date(rec.get("started_at"), rec.get("ended_at")), None, False, False,
                 SEIZURE_WORDS, [rec.get("reason_text"), rec.get("leading_cause"), None if unflagged else rec.get("safety_reason")])
-        return sorted(found[::-1], key=lambda z: z["day"] or date.min), down
+        return sorted(found[::-1], key=lambda z: z["day"] or date.min), down, why_down
 
     def lockouts(self):
         """The machines to lock out, by the rules under "The lockout list" in reference/compute-engine.md. A
@@ -1802,7 +1824,7 @@ class Pulse:
                 ran[a] = max(day, ran.get(a, day))
         yesterday = self.run_time.date() - timedelta(days=1)
         newest = min(yesterday, max([tb.day for tbs in self.files.values() for tb in tbs], default=yesterday))
-        found, down = self.seizure_records(newest)
+        found, down, why_down = self.seizure_records(newest)
         self.seized, self.lock, undated = {}, OrderedDict(), []
         for z in found:
             a, name = machine(z["asset"]), z["asset"] or "an unnamed machine"
@@ -1829,10 +1851,27 @@ class Pulse:
             if listed:
                 self.lock.pop(a, None)
                 self.lock[a] = item
+        self.down, last_run = OrderedDict(), max(ran.values(), default=date.max)
+        for z in sorted(why_down, key=lambda z: (z["record"] not in ("a stop", "a diagnosis"), z["day"] or date.min), reverse=True):   # whatever the record's words
+            a, day = machine(z["asset"]), z["day"]
+            if day and (day - yesterday).days > 2:   # planned for a day still ahead
+                listed = False
+            elif not z["open"]:   # counts while the machine has made nothing since and others have
+                listed = ran[a] <= day and ran[a] < last_run if a in ran else (newest - day).days <= 1
+            elif not day:
+                listed = z["record"] == "a stop" or ran.get(a, date.min) < last_run
+            elif z["record"] == "a stop":   # a week of output says the stop was never closed in the system
+                listed = (ran.get(a, date.min) - day).days < 7
+            else:
+                listed = (ran[a] - day).days < 2 if a in ran else (newest - day).days <= 30
+            if listed and a not in self.lock and a not in self.down:
+                self.down[a] = OrderedDict([("asset", z["asset"] or "an unnamed machine"), ("record", z["record"]),
+                                            ("date", str(z["shown"] if day else "an unreadable date")), ("note", " ".join(z["said"].split()).rstrip(".")[:200])])
         gaps = self.lockout_gaps()
         if undated:
             gaps.append("the date of a seizure record could not be read for " + ", ".join(sorted(set(undated))))
-        self.model["lockout"] = OrderedDict([("assets", list(self.lock.values())[::-1]), ("cannot_tell", gaps), ("always", LOCKOUT_ALWAYS)])
+        self.model["lockout"] = OrderedDict([("assets", list(self.lock.values())[::-1]), ("down", list(self.down.values())),
+                                             ("down_lead", LOCKOUT_DOWN), ("cannot_tell", gaps), ("always", LOCKOUT_ALWAYS)])
 
     def lockout_gaps(self):
         """Why the list may be short: a downtime or maintenance export is missing, unreadable, empty or not last night's."""
@@ -2179,7 +2218,9 @@ class Pulse:
             failed = [n["date"] for n in hist.get("notes", []) if repeat and n["type"] == "corrective"] + ([seized["began"]] if seized else [])
             last = max(filter(None, map(parse_day, failed)), default=date.min)
             diagnosed = any((last - day).days <= 1 and (flag or not locked) for day, flag in self.diagnosed[a])
-            lockout = bool(locked) or (not diagnosed and (repeat or bool(seized)))
+            down = self.down.get(machine(a))
+            repair = down if down and down["record"] not in ("a stop", "a diagnosis") else None   # a stop alone can be for material or a changeover
+            lockout = bool(locked or repair) or (not diagnosed and (repeat or bool(seized)))
             share = round(100.0 * worst["minutes"] / rk["minutes"]) if rk["minutes"] else None
             f.add("decision.machine.share", "Share of downtime minutes on %s [%s]" % (a, mk), share, "downtime export",
                   "asset minutes / total minutes, month to date; trusted rows", period=mk, unit="%")
@@ -2189,7 +2230,7 @@ class Pulse:
                 ("reason_text", text), ("down_since", open_ev["start_local"] if open_ev else None),
                 ("as_of", fr["newest_production_day"]), ("stale", stale), ("diagnosed", diagnosed),
                 ("safety", next((("flagged", d["safety_reason"]) for d in self.model["diagnoses"]["safety_flagged"] if d["asset"] == a), None)),
-                ("lockout", lockout), ("repeat_failure", repeat), ("seizure", seized)]))
+                ("lockout", lockout), ("repeat_failure", repeat), ("seizure", locked or (repair if diagnosed else None) or seized or (None if repeat else repair))]))
         # 3. Customer quality hold, for any open NCR tied to a customer.
         holds = [x for x in ex["items"] if x["kind"] == "quality_hold"]
         ncrs = self.t("ncrs")
@@ -2414,6 +2455,8 @@ class Pulse:
         lock = self.model["lockout"]
         lines = ['Lock out %(asset)s before anyone works on it. Precaution, not a finding: %(record)s on %(date)s '
                  'records "%(note)s".' % x for x in lock["assets"]]
+        if lock["down"]:
+            lines.append(lock["down_lead"] + " " + "; ".join('%(asset)s (%(record)s on %(date)s records "%(note)s")' % x for x in lock["down"]) + ".")
         if lock["cannot_tell"]:
             lines.append("A seized machine may be missing from this report: %s." % "; ".join(lock["cannot_tell"]))
         return lines + [lock["always"]]

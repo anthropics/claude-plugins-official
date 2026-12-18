@@ -101,7 +101,7 @@ package; it never builds anything.
 | `C1` | A STEP or other 3D file, and no drawing | Imported and read, nothing generated. STEP import is unverified |
 | `B` | A drawing, plus a **different** prior part whose CAD model is named as the starting point ("like PN-4402-A but 10 mm longer") | The prior model is opened, the changes applied, and the result saved as a new document; the prior model is never overwritten. Without it, `rfq-to-quote` runs the line as C2 and says so |
 | `A` | Written specifications only, no drawing | Built from the text, every dimension `from_text`. Any price on it is a ROM, never a firm quote |
-| `none` | No geometry at all — a repeat part named by number only | Not applicable. Priced from its routing, or a question to the customer |
+| `none` | No geometry at all — a repeat part named by number only | Not applicable. Priced from its routing after Gate 3, or a question to the customer |
 
 A line is classified by what the package holds, **never relabelled** to a path
 it is not.
@@ -186,7 +186,7 @@ quantities:
 | `bid_decision_reset` | string or null | Degrades | Set when a confirmation lapsed because re-scoring changed the recommendation: what changed, and when. |
 | `paused_at_step` | integer or null | Required | The Chain 1 step the inquiry is waiting at, or null while it runs. |
 | `waiting_on` | string or null | Required when `paused_at_step` is set | Who or what: *"Example Valve: answers to questions 2 and 5"*, *"estimator: Gate 2"* |
-| `gates_passed` | list of objects | Required, may be empty | Each Chain 1 gate passed: `gate` (1 to 4), `by`, `at`. |
+| `gates_passed` | list of objects | Required, may be empty | Each Chain 1 gate passed: `gate` (1 to 4), `by`, `at`. A Gate 3 entry also names the `lines` and `revision` it covered, and covers nothing else. |
 
 The recommendation the skill produces is always `draft`. Only an estimator moves
 it to `confirmed` or `declined`. `quote-build` reads this state rather than

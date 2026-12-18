@@ -17,7 +17,7 @@ Step 6 has already run. Per line:
 
 - **A current-revision routing exists** — skip step 7. The routing is the
   basis. Build the model only if the estimator asks for a cross-check, and say
-  which it is.
+  which it is. The line still stops at Gate 3.
 - **The only routing is for another revision** — superseded. Treat the line as
   having no routing. Name the superseded routing so nobody prices from it.
 - **No routing** — step 7 runs.
@@ -40,7 +40,7 @@ makes a C2 line a B line. An earlier revision of the same part never does.
 | `B` drawing + a different prior part's model | **Opens the prior model, applies the drawing's changes, saves as a new document.** The prior model is never overwritten. Falls back to C2 when the prior model is unavailable or the changes are not its parameters | *Path B* |
 | `A` text only | **Builds from the text** with the same calls as C2. Every dimension `from_text`. **ROM only, never a firm quote** | *Path A* |
 | `C1` STEP, no drawing | **Imports the STEP and reads it.** Nothing generated. STEP import through the connector is **unverified** | *Path C1* |
-| `none` repeat part | Nothing to build. Priced from its routing or actuals, or a question back | |
+| `none` repeat part | Nothing to build. Priced from its routing or actuals after Gate 3, or a question back | *Gate 3* |
 
 **Name the path that actually ran.** A path B line built from the drawing
 because the prior model was not there is reported as C2 with the reason, never
@@ -268,8 +268,10 @@ Show, per line:
 - The integrity result
 - `questions_for_estimator`
 
-A line with a current-revision routing is shown its routing's operation list
-and the tolerance reading instead. It still passes Gate 3.
+**A line with no model still stops here.** A repeat part, or any line with a
+current-revision routing, is shown the operation list it would be priced from
+and the tolerance reading instead, and nothing is priced until the yes. It has
+no geometry estimate, so the yes goes in the intake form's `gates_passed`.
 
 **A yes covers what was shown** — this model, these tolerances as read, these
 datums, this operation list. It does not cover a later drawing revision, it

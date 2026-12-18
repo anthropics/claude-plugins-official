@@ -57,7 +57,7 @@ in.
 | `C1` | A STEP or other 3D file, and no drawing. The file is imported and read; nothing is generated. **STEP import through the connector is unverified**, and so is reading the STEP as text without CAD. A C1 line with a drawing is C2 | `customer_step`, or `hand_entered` |
 | `B` | A drawing plus a different prior part whose model on file is named as the starting point. The prior model is opened, the drawing's changes applied, and the result saved as a new document; **the prior model is never overwritten**. A new revision of the same part is C2. Where the prior model is unavailable the line falls back to C2 and the estimate says so | `adapted_from_prior` |
 | `A` | Text specifications, no drawing. Built with the same calls as C2, every dimension and tolerance `from_text`. **The estimate supports a ROM only, never a firm quote** | `built_from_text`, or `hand_entered` |
-| `none` | No geometry in the package — a repeat part named by number only | No estimate. Priced from its routing or actuals, or a question back to the customer |
+| `none` | No geometry in the package — a repeat part named by number only | No estimate. Priced from its routing or actuals after Gate 3, or a question back to the customer |
 
 ## Model
 
@@ -279,7 +279,7 @@ model: { origin: customer_step, cad_backend: none, document_integrity: { result:
 
 | Situation | What `quote-build` does |
 |---|---|
-| No geometry estimate for a line with no current-revision routing | Degrades. The ladder starts at closed-job actuals if they exist, else first principles (rung 4), labelled. The internal sheet says the design step did not run and why |
+| No geometry estimate for a line with no current-revision routing | Degrades. After Gate 3 in Chain 1, the ladder starts at closed-job actuals if they exist, else first principles (rung 4), labelled. The internal sheet says the design step did not run and why |
 | `approval.status` is `draft` | **Blocks rung 3 for that line.** Hours derived from an unconfirmed model do not reach a quote unless the estimator says so in the run; then the internal sheet records who said so and that the model was unconfirmed |
 | `approval.status` is `declined` | Blocks rung 3 for that line. The ladder runs without it |
 | `document_integrity.result` is `foreign_geometry` | **Blocks.** The design step failed. No hours are derived from this model |

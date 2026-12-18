@@ -34,7 +34,8 @@ check.
 → Step 6 BEFORE step 7: a current-revision routing makes the design a cross-check, not the basis
 → Step 7 builds an internal model per path: C2 drawing, B prior model saved as new, A text (ROM only), C1 STEP (unverified)
 → Integrity check before and after every CAD step. The prior model is never overwritten
-→ Fusion missing? Hand-entered features or no design step. Labelled, never a stop
+→ Fusion missing? Hand-entered features or no design step. Labelled, never a stop at step 7
+→ Step 7 can be skipped; Gate 3 never is. A repeat part stops there too, on its routing and tolerances
 → Four gates: send questions, confirm bid/no-bid, confirm the design, release the quote
 ```
 
@@ -133,15 +134,23 @@ C2 when it is unavailable; **A** from text specs, every dimension `from_text`,
 it, nothing generated, **the import unverified**. Emit the
 **geometry estimate**, `approval.status: draft`, per
 `../../shared/contracts/geometry-estimate.md`. **Skipped for a line with a
-current-revision routing** unless the estimator asks for a cross-check. Read
+current-revision routing** unless the estimator asks for a cross-check. Skipping
+step 7 never skips step 8. Read
 `reference/design-step.md` before the first CAD call.
 
 **8. Gate 3 — the estimator confirms the design.** The model, the tolerance
 reading, the datum assumptions (every `inferred` datum, by name), the operation
-list, and the open questions the model raised. A line priced from a current
-routing still passes Gate 3 on the routing's operation list and the tolerance
-reading. **No geometry-derived hour is computed for the quote until this yes,
-or an override the estimator gives and the record keeps.**
+list, and the open questions the model raised. **Every line stops here,
+a repeat part included.** A line with no model (a repeat part, a current
+routing, no Fusion) is shown the operation list it would be priced from and the
+tolerance reading (for a part named by number only, the revision its routing is for, and
+that no drawing was read): *"Paused at Gate 3, step 8. Line 1 is a repeat part, so no
+model was built. Confirm or correct its operation list and tolerance reading
+below; I price it after your yes."* A Gate 2 yes or "same as last time" is not a Gate 3 yes, and the
+turn that shows the list does not also price it. **No hour or price is computed
+for a line until this yes, or an override the estimator gives and the record
+keeps.** Record the yes, with its lines and revision, in the intake form's
+`gates_passed`.
 
 **9. The hours step**, through `quote-build` — load `../quote-build/SKILL.md`
 and `../quote-build/reference/hours-ladder.md` first: the CAM path where Fusion
@@ -172,7 +181,7 @@ there are two has lost the one that stops mail reaching a customer.
 |---|---|---|
 | 1 | Step 4 | The estimator sends the questions. No mail leaves on anyone's behalf |
 | 2 | Step 5 | The estimator confirms bid/no-bid. This is what makes the chain valuable rather than merely fast |
-| 3 | Step 8 | The estimator confirms the model, the tolerance reading, the datum assumptions and the operation list. Hours are derived from what was confirmed, not from what was generated |
+| 3 | Step 8 | The estimator confirms the model, the tolerance reading, the datum assumptions and the operation list; for a repeat part, the operation list and tolerance reading. Hours are derived from what was confirmed, not from what was generated |
 | 4 | Step 11 | The estimator releases the quote |
 
 Nothing reaches a customer without human release. The generated model never
@@ -268,7 +277,10 @@ nothing is written to a system. Read `../../shared/command-center.md`.
 - **The estimator declines at Gate 2** — `quote-build` blocks. Reopening is a
   new decision, not a quote.
 - **The estimator declines the model at Gate 3** — no geometry-derived hours.
-  Correct the model and re-confirm, or price from the rungs that remain.
+  Correct the model and re-confirm, or confirm the operation list from the
+  rungs that remain, then price.
+- **A repeat part with a current routing** — no model, and Gate 3 still runs.
+  The routing or the drawing may have changed since the last job.
 - **A revised RFQ arrives mid-chain** — it supersedes, and the chain resumes
   against the revision rather than running twice.
 - **The customer answers only some questions** — re-score on what arrived, and
@@ -293,7 +305,7 @@ nothing is written to a system. Read `../../shared/command-center.md`.
 | The ERP (NetSuite or Infor M3) | **Steps 5 and 6 both degrade** to document-based comparables, and the chain says so rather than quietly producing weaker output |
 | The capability profile | Step 3 cannot run its constraint check. Say so; do not report a clean check that never happened |
 | M365 | Accept the RFQ pasted or uploaded. The chain is otherwise unchanged |
-| Fusion | **The chain still completes.** Step 7 offers a hand-entered feature list — prefilled from the drawing as read, every row cited, `origin: hand_entered` — for the estimator to confirm at Gate 3. Without it, step 7 is skipped and the ladder starts at whatever rung exists, down to first principles, labelled. Say "Fusion not connected — no model built" on the internal sheet |
+| Fusion | **The chain still completes.** Step 7 offers a hand-entered feature list — prefilled from the drawing as read, every row cited, `origin: hand_entered` — for the estimator to confirm at Gate 3. Without it, step 7 is skipped and, after Gate 3, the ladder starts at whatever rung exists, down to first principles, labelled. Say "Fusion not connected — no model built" on the internal sheet |
 | Fusion Manufacturing (CAM) | Feature path only, and the label says so |
 | Plant cutting data | The CAM path runs on library feeds, labelled `fusion_default`, rung 4 |
 | Routings and actuals | Tabs named missing. The ladder starts at rung 3 |
