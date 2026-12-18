@@ -1,0 +1,6 @@
+# Written by start.ts when it installs dependencies, in whichever directory
+# the plugin is loaded from — including this one, for anyone running the
+# plugin straight from a checkout.
+node_modules/
+.install.lock/
+.install.stamp
