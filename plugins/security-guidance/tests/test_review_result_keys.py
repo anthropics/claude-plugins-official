@@ -89,6 +89,22 @@ def test_quiet_commit_loses_one_descriptive_key(capsys):
     assert set(_QUIET_COMMIT) - set(_kept(row)) == {"commit_review_on"}
 
 
+@pytest.mark.parametrize("metrics, implied", [(_QUIET_COMMIT, "race_winner"), (_COMMIT_FINDINGS, "race_winner"),
+                                              (_PUSH, "push_sweep_on")])
+def test_repeats_push_out_no_other_key(capsys, metrics, implied):
+    """As the handlers build a row with findings: in the place of a key."""
+    hook.emit_metrics(metrics)
+    before = set(_kept(_row(capsys))) - {implied}
+    with_it = {("repeats" if k == implied else k): v for k, v in metrics.items()}
+    if implied == "push_sweep_on":
+        with_it["repeats"] = with_it.pop("repeats")  # after the others
+    hook.emit_metrics(with_it)
+    after = set(_kept(_row(capsys)))
+    assert before <= after
+    # A row with more keys than that loses it, as it lost the other one.
+    assert "repeats" in after or metrics is not _QUIET_COMMIT
+
+
 @pytest.mark.parametrize("kind, metrics, split", [
     ("Commit", _COMMIT_FAILED, "commit_review"), ("Push", _PUSH_FAILED, "push_sweep")])
 def test_failed_review_keeps_result_and_time(capsys, monkeypatch, kind, metrics, split):

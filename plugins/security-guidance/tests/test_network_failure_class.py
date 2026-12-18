@@ -385,7 +385,7 @@ class TestClearedOnALaterResponse:
             tried.set()
             return None, []
 
-        def agentic(repo_root, diff_files, rel_touched):
+        def agentic(repo_root, diff_files, rel_touched, previous=()):
             assert tried.wait(10)
             return agentic_result
 
