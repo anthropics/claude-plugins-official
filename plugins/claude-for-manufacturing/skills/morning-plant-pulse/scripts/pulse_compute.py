@@ -583,7 +583,8 @@ def order_is_open(tb, r):
     if not (status or parse_day(tb.get(r, "opened_date")) or parse_day(closed)) and len(re.findall(r"\d+", closed)) >= 2:
         # A closing date such as 05/18/2026 closes the order; 1/1/1900 or 12/31/2099 stands for no date.
         return any(not REAL_YEARS[0] <= int(y) <= tb.arrived.year for y in re.findall(r"\d{4}", closed))
-    return bool(status or tb.has("closed_date")) and not parse_day(closed)
+    day = parse_day(closed)
+    return bool(status or tb.has("closed_date")) and (not day or day.year > tb.arrived.year + 1)
 
 
 def hm(s):
@@ -1781,7 +1782,7 @@ class Pulse:
                 down.add(a)
             if is_open and tb.current or (long_stop or not (e or stated or ended)) and day and (newest - day).days <= 7:
                 # Some systems close every stop at the end of the shift, or write a far-off date for no end.
-                cut_off = bool(e) and last_end - e <= timedelta(minutes=15) and day >= newest and shared[s, e] == 1
+                cut_off = bool(e) and last_end - e <= timedelta(minutes=15) and day >= newest and (shared[s, e] == 1 or e - self.run_time > timedelta(days=366))
                 show_down((a, s or id(r)), tb, r, "a stop", began if cut_off and began else day, is_open and tb.current or cut_off, began if s else tb.get(r, "started_at"))
             add((a, s or id(r)), tb, tb.get(r, "asset_id"), "a stop", day, began, is_open, is_open and tb.current,
                 STUCK_WORDS if long_stop or (is_open and tb.current) else SEIZED,
@@ -1797,7 +1798,8 @@ class Pulse:
                 dates = tb.get(r, "opened_date"), tb.get(r, "closed_date")
                 if repair:
                     down.add(a)
-                if repair and not re.match(r"prev|pm(?!0?1$)|insp|pred|calib", fold(tb.get(r, "type"))):
+                kind = re.sub(r"^pm_?01_(?=[a-z])|^pm.*?(?=corr|break|repair|emerg)", "", fold(tb.get(r, "type")))   # in "PM01 - Corrective" the words decide
+                if repair and not re.match(r"prev|pm(?!_?0?1$)|insp|pred|calib", kind):
                     show_down((a, order), tb, r, wo or "a maintenance order", self.last_date(dates[0]) or latest_reading(self.run_time.date(), dates[0]), True)
                 add((a, order), tb, tb.get(r, "asset_id"), wo or "a maintenance order",
                     self.last_date(*dates), self.last_date(dates[0]) or latest_reading(self.run_time.date(), *dates), is_open, repair,
