@@ -1749,8 +1749,8 @@ class Pulse:
 
         def show_down(key, tb, r, record, day, is_open, shown=None):
             if state.get(key, (tb,))[0] is tb:   # an older file's copy of the record adds nothing
-                notes = [(not fold(h).endswith("code"), len(v.strip()), v) for h, v in r.items()
-                         if v.strip() and re.search(NOTE_COLUMNS, fold(h)) and not re.match(r"asset|machine|equip|" + NAME_COLUMNS, fold(h))]
+                notes = [(not fold(h).endswith("code"), len((v or "").strip()), v) for h, v in r.items()
+                         if (v or "").strip() and re.search(NOTE_COLUMNS, fold(h)) and not re.match(r"asset|machine|equip|" + NAME_COLUMNS, fold(h))]
                 why_down.append({"asset": tb.get(r, "asset_id").strip(), "record": record, "day": day, "shown": shown or day, "open": is_open,
                                  "said": max(notes)[2] if notes else "no reason given"})
 
