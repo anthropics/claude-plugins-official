@@ -135,9 +135,9 @@ records who said so and that the model was unconfirmed. A
 blocks: that estimate is another part.
 
 **In Chain 1, a line with no geometry estimate needs Gate 3 too.** Where
-`rfq-to-quote` is running, or the form's `gates_passed` lists Gate 1 or 2, and no
+`rfq-to-quote` is running, or an intake form was loaded (saved earlier or not, whatever its bid decision), and no
 Gate 3 entry names this line at this revision, show the line's operation list and tolerance reading and stop for the
-estimator's yes before pricing it. Record the yes in `gates_passed`;
+estimator's yes, with no hours or price computed in that turn. A yes to the bid is not this yes. Record the yes in `gates_passed`;
 where the line has no revision, use the routing's. An explicit override is recorded as above.
 A price counter on a quote already released does not ask again.
 

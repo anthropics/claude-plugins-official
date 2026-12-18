@@ -81,14 +81,15 @@ missing field is a scoring input for step 5, not a stop.
 **4. Draft the open questions** back to the customer, as sendable email text —
 including a drawing with no revision and any change the customer says is
 pending. **Gate 1** — the estimator sends them. Nothing goes to a customer
-from here. When they say they have, record `questions_sent_at` and `_by`: the
-stale clock starts there.
+from here. When they say they have, record `questions_sent_at` and `_by`, and Gate 1
+in `gates_passed`: the stale clock starts there.
 
 **5. Return the provisional bid/no-bid**, with its reasoning and the specific
 unanswered questions that would change it, **per line as well as overall**: an
 RFQ whose lines deserve different answers is `partial`, with each line's
 `line_recommendation`. **Gate 2** — the estimator confirms or declines, per line
 where the lines differ, and `bid_decision_basis` records what they ruled on.
+Record a yes as Gate 2 in `gates_passed`.
 
 **Step 5 never waits.** Most RFQs arrive with at least one gap, so a
 recommendation that blocked on answers would stall the chain on nearly all of

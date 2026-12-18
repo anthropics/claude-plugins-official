@@ -83,7 +83,8 @@ days later (for 30 days if it has no output rows); or a stop of an hour or more,
 older stop with no end or an open diagnosis in the last 7 days, while it has made nothing since and others have (last night's
 only, if it has no output rows). Last night's final stop, where its end time
 can be read, counts as open when it ran an hour or more on one machine alone,
-because some systems close every stop at the end of a shift.
+because some systems close every stop at the end of a shift. A stop whose end
+is more than a year ahead counts as open even when machines share it.
 
 ## `periods.json` and `figures-short-page.csv`
 
