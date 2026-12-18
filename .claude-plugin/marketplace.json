@@ -140,7 +140,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/aiven/aiven-ai-plugins.git",
-        "sha": "634f41d6852957cb9280e9245f2ea6f74645b4f1"
+        "sha": "9f40340de2c322e8c59a7c36820b0e8081f0d7a8"
       },
       "homepage": "https://aiven.io"
     },
