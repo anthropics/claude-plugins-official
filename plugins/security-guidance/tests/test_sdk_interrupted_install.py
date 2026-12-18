@@ -88,7 +88,8 @@ def test_failing_import_still_rebuilds_a_complete_install(venv):
     _, pkg, builds = venv
     _finish(pkg)
     (pkg / "__init__.py").write_text("raise ImportError('broken')\n")
-    assert boot.main()[0] == boot.BUILT and builds
+    boot.main()
+    assert builds[0][1:4] == ["-m", "venv", "--clear"]
 
 
 def test_slow_import_check_keeps_the_fallback_install(tmp_path, monkeypatch):
