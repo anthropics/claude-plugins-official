@@ -79,7 +79,7 @@ Use this workflow for structured, high-quality plugin development from concept t
 
 **What it covers:**
 - MCP server configuration (.mcp.json vs plugin.json)
-- All server types: stdio (local), SSE (hosted/OAuth), HTTP (REST), WebSocket (real-time)
+- All server types: stdio (local), HTTP (hosted/OAuth), SSE (deprecated), WebSocket (real-time)
 - Environment variable expansion (${CLAUDE_PLUGIN_ROOT}, user vars)
 - MCP tool naming and usage in commands/agents
 - Authentication patterns: OAuth, tokens, env vars
@@ -342,7 +342,7 @@ All skills follow consistent standards:
 
 ```
 1. "Add Asana MCP server with OAuth"
-   → mcp-integration skill covers SSE servers
+   → mcp-integration skill covers HTTP servers
 
 2. "Use Asana tools in my commands"
    → mcp-integration tool-usage reference
@@ -387,6 +387,7 @@ This plugin is part of the claude-code-marketplace. To contribute improvements:
 
 ## Version
 
+0.1.3 - MCP guidance recommends Streamable HTTP instead of the deprecated SSE transport
 0.1.2 - Two MCP reference examples now run a bundled server instead of an npm package
 0.1.1 - Initial release with seven comprehensive skills and three validation agents
 

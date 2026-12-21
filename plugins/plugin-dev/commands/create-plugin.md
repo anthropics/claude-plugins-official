@@ -236,7 +236,7 @@ Guide the user through creating a complete, high-quality Claude Code plugin from
 
 1. Load mcp-integration skill using Skill tool
 2. Create .mcp.json configuration with:
-   - Server type (stdio for local, SSE for hosted)
+   - Server type (stdio for local, HTTP for hosted)
    - Command and args (with ${CLAUDE_PLUGIN_ROOT})
    - extensionToLanguage mapping if LSP
    - Environment variables as needed

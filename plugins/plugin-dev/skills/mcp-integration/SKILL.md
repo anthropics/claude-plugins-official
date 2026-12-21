@@ -92,36 +92,21 @@ Execute local MCP servers as child processes. Best for local tools and custom se
 - Communicates via stdin/stdout
 - Terminates when Claude Code exits
 
-### SSE (Server-Sent Events)
+### HTTP (Streamable HTTP)
 
-Connect to hosted MCP servers with OAuth support. Best for cloud services.
+Connect to hosted MCP servers with OAuth or token authentication. Recommended for remote servers.
 
-**Configuration:**
+**Configuration (OAuth):**
 ```json
 {
   "hosted-service": {
-    "type": "sse",
-    "url": "https://mcp.example.com/sse"
+    "type": "http",
+    "url": "https://mcp.example.com/mcp"
   }
 }
 ```
 
-**Use cases:**
-- Official hosted MCP servers (Asana, GitHub, etc.)
-- Cloud services with MCP endpoints
-- OAuth-based authentication
-- No local installation needed
-
-**Authentication:**
-- OAuth flows handled automatically
-- User prompted on first use
-- Tokens managed by Claude Code
-
-### HTTP (REST API)
-
-Connect to RESTful MCP servers with token authentication.
-
-**Configuration:**
+**Configuration (token):**
 ```json
 {
   "api-service": {
@@ -136,10 +121,29 @@ Connect to RESTful MCP servers with token authentication.
 ```
 
 **Use cases:**
-- REST API-based MCP servers
-- Token-based authentication
-- Custom API backends
-- Stateless interactions
+- Official hosted MCP servers (Linear, GitHub, etc.)
+- Cloud services with MCP endpoints
+- Custom hosted MCP servers
+- No local installation needed
+
+**Authentication:**
+- OAuth flows handled automatically
+- User prompted on first use
+- Tokens managed by Claude Code
+
+### SSE (Deprecated)
+
+The SSE (Server-Sent Events) transport is deprecated in the MCP specification. Use it only for an existing server that has no Streamable HTTP endpoint.
+
+**Configuration:**
+```json
+{
+  "legacy-service": {
+    "type": "sse",
+    "url": "https://mcp.example.com/sse"
+  }
+}
+```
 
 ### WebSocket (Real-time)
 
@@ -240,14 +244,14 @@ Use `/mcp` command to see all servers including plugin-provided ones.
 
 ## Authentication Patterns
 
-### OAuth (SSE/HTTP)
+### OAuth (HTTP)
 
 OAuth handled automatically by Claude Code:
 
 ```json
 {
-  "type": "sse",
-  "url": "https://mcp.example.com/sse"
+  "type": "http",
+  "url": "https://mcp.example.com/mcp"
 }
 ```
 
@@ -327,12 +331,15 @@ Integrate multiple MCP servers:
 ```json
 {
   "github": {
-    "type": "sse",
-    "url": "https://mcp.github.com/sse"
+    "type": "http",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "headers": {
+      "Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"
+    }
   },
-  "jira": {
-    "type": "sse",
-    "url": "https://mcp.jira.com/sse"
+  "linear": {
+    "type": "http",
+    "url": "https://mcp.linear.app/mcp"
   }
 }
 ```
@@ -346,8 +353,8 @@ Integrate multiple MCP servers:
 Always use secure connections:
 
 ```json
-✅ "url": "https://mcp.example.com/sse"
-❌ "url": "http://mcp.example.com/sse"
+✅ "url": "https://mcp.example.com/mcp"
+❌ "url": "http://mcp.example.com/mcp"
 ```
 
 ### Token Management
@@ -481,8 +488,8 @@ Look for:
 | Type | Transport | Best For | Auth |
 |------|-----------|----------|------|
 | stdio | Process | Local tools, custom servers | Env vars |
-| SSE | HTTP | Hosted services, cloud APIs | OAuth |
-| HTTP | REST | API backends, token auth | Tokens |
+| HTTP | Streamable HTTP | Hosted services, cloud APIs | OAuth, tokens |
+| SSE (deprecated) | HTTP+SSE | Servers without Streamable HTTP | OAuth, tokens |
 | ws | WebSocket | Real-time, streaming | Tokens |
 
 ### Configuration Checklist
@@ -527,21 +534,21 @@ For detailed information, consult:
 Working examples in `examples/`:
 
 - **`stdio-server.json`** - Local stdio MCP server
-- **`sse-server.json`** - Hosted SSE server with OAuth
-- **`http-server.json`** - REST API with token auth
+- **`http-server.json`** - Hosted servers with OAuth or token auth
+- **`sse-server.json`** - Server that only supports the deprecated SSE transport
 
 ### External Resources
 
 - **Official MCP Docs**: https://modelcontextprotocol.io/
 - **Claude Code MCP Docs**: https://docs.claude.com/en/docs/claude-code/mcp
-- **MCP SDK**: @modelcontextprotocol/sdk
+- **MCP TypeScript SDK**: `@modelcontextprotocol/server` (https://ts.sdk.modelcontextprotocol.io/v2/)
 - **Testing**: Use `claude --debug` and `/mcp` command
 
 ## Implementation Workflow
 
 To add MCP integration to a plugin:
 
-1. Choose MCP server type (stdio, SSE, HTTP, ws)
+1. Choose MCP server type (stdio, HTTP, ws)
 2. Create `.mcp.json` at plugin root with configuration
 3. Use ${CLAUDE_PLUGIN_ROOT} for all file references
 4. Document required environment variables in README
@@ -551,4 +558,4 @@ To add MCP integration to a plugin:
 8. Test error cases (connection failures, auth errors)
 9. Document MCP integration in plugin README
 
-Focus on stdio for custom/local servers, SSE for hosted services with OAuth.
+Focus on stdio for custom/local servers, HTTP for hosted services.

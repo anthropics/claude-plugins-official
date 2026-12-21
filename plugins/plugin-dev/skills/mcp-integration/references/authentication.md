@@ -24,8 +24,8 @@ Claude Code automatically handles the complete OAuth 2.0 flow for SSE and HTTP s
 ```json
 {
   "service": {
-    "type": "sse",
-    "url": "https://mcp.example.com/sse"
+    "type": "http",
+    "url": "https://mcp.example.com/mcp"
   }
 }
 ```
@@ -126,8 +126,8 @@ Services may use custom authentication headers.
 ```json
 {
   "service": {
-    "type": "sse",
-    "url": "https://mcp.example.com/sse",
+    "type": "http",
+    "url": "https://mcp.example.com/mcp",
     "headers": {
       "X-Auth-Token": "${AUTH_TOKEN}",
       "X-User-ID": "${USER_ID}",
@@ -232,7 +232,7 @@ For tokens that change or expire, use a helper script:
 ```json
 {
   "api": {
-    "type": "sse",
+    "type": "http",
     "url": "https://api.example.com",
     "headersHelper": "${CLAUDE_PLUGIN_ROOT}/scripts/get-headers.sh"
   }
@@ -443,8 +443,8 @@ curl -H "Authorization: Bearer $API_TOKEN" \
 **After:**
 ```json
 {
-  "type": "sse",
-  "url": "https://mcp.example.com/sse"
+  "type": "http",
+  "url": "https://mcp.example.com/mcp"
 }
 ```
 
