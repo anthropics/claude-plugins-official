@@ -205,6 +205,15 @@ class TraceRules(unittest.TestCase):
         self.assertEqual(len(nothing["rows"]), 4)
         self.assertEqual(nothing["p0NoTests"], ["RULE-001", "RULE-002"])          # this module's own tests name neither
 
+    def test_a_legacy_file_ties_by_path_not_by_basename(self):
+        put(self.root, "modernized/s/mod/src/test/CalcTest.java", "// RULE-001\n")
+        put(self.root, "modernized/s/mod/TRANSFORMATION_NOTES.md", "Legacy: `legacy/s/app/mod.cbl`, and `lib/other.cbl` elsewhere\n")
+        view = tr.module_view(tr.trace(self.root, "s"), "modernized/s/mod")
+        self.assertEqual([r["id"] for r in view["rows"]], ["RULE-001", "RULE-002"])       # lib/other.cbl is not app/other.cbl
+        put(self.root, "modernized/s/mod/TRANSFORMATION_NOTES.md", "Legacy: `legacy/s/app/mod.cbl` and `other.cbl`\n")
+        view = tr.module_view(tr.trace(self.root, "s"), "modernized/s/mod")
+        self.assertEqual([r["id"] for r in view["rows"]], ["RULE-001", "RULE-002", "RULE-003", "RULE-004"])   # a bare name ties every path ending in it
+
     def test_all_option_lists_every_rule(self):
         put(self.root, "modernized/s/mod/src/test/CalcTest.java", "// RULE-001 RULE-002\n")
         _, short, _ = run_main(tr.main, ["s", "--workspace", self.root])
