@@ -98,113 +98,11 @@ Execute local MCP servers as child processes with communication via stdin/stdout
 - Check for stray print/console.log statements
 - Verify JSON-RPC format
 
-## SSE (Server-Sent Events)
+## HTTP (Streamable HTTP)
 
 ### Overview
 
-Connect to hosted MCP servers via HTTP with server-sent events for streaming. Best for cloud services and OAuth authentication.
-
-### Configuration
-
-**Basic:**
-```json
-{
-  "hosted-service": {
-    "type": "sse",
-    "url": "https://mcp.example.com/sse"
-  }
-}
-```
-
-**With headers:**
-```json
-{
-  "service": {
-    "type": "sse",
-    "url": "https://mcp.example.com/sse",
-    "headers": {
-      "X-API-Version": "v1",
-      "X-Client-ID": "${CLIENT_ID}"
-    }
-  }
-}
-```
-
-### Connection Lifecycle
-
-1. **Initialization**: HTTP connection established to URL
-2. **Handshake**: MCP protocol negotiation
-3. **Streaming**: Server sends events via SSE
-4. **Requests**: Client sends HTTP POST for tool calls
-5. **Reconnection**: Automatic reconnection on disconnect
-
-### Authentication
-
-**OAuth (Automatic):**
-```json
-{
-  "hosted-service": {
-    "type": "sse",
-    "url": "https://mcp.example.com/sse"
-  }
-}
-```
-
-Claude Code handles OAuth flow:
-1. User prompted to authenticate on first use
-2. Opens browser for OAuth flow
-3. Tokens stored securely
-4. Automatic token refresh
-
-**Custom Headers:**
-```json
-{
-  "service": {
-    "type": "sse",
-    "url": "https://mcp.example.com/sse",
-    "headers": {
-      "Authorization": "Bearer ${API_TOKEN}"
-    }
-  }
-}
-```
-
-### Use Cases
-
-**Official Services:**
-- GitHub: `https://mcp.github.com/sse`
-- Other hosted MCP servers
-
-**Custom Hosted Servers:**
-Deploy your own MCP server and expose via HTTPS + SSE.
-
-### Best Practices
-
-1. **Always use HTTPS, never HTTP**
-2. **Let OAuth handle authentication when available**
-3. **Use environment variables for tokens**
-4. **Handle connection failures gracefully**
-5. **Document OAuth scopes required**
-
-### Troubleshooting
-
-**Connection refused:**
-- Check URL is correct and accessible
-- Verify HTTPS certificate is valid
-- Check network connectivity
-- Review firewall settings
-
-**OAuth fails:**
-- Clear cached tokens
-- Check OAuth scopes
-- Verify redirect URLs
-- Re-authenticate
-
-## HTTP (REST API)
-
-### Overview
-
-Connect to RESTful MCP servers via standard HTTP requests. Best for token-based auth and stateless interactions.
+Connect to hosted MCP servers with OAuth or token authentication. Recommended for remote servers.
 
 ### Configuration
 
@@ -235,12 +133,27 @@ Connect to RESTful MCP servers via standard HTTP requests. Best for token-based 
 
 ### Request/Response Flow
 
-1. **Tool Discovery**: GET to discover available tools
-2. **Tool Invocation**: POST with tool name and parameters
-3. **Response**: JSON response with results or errors
-4. **Stateless**: Each request independent
+1. **Tool Discovery**: POST a JSON-RPC `tools/list` request
+2. **Tool Invocation**: POST a `tools/call` request with tool name and arguments
+3. **Response**: JSON or an event stream with results or errors
 
 ### Authentication
+
+**OAuth (Automatic):**
+```json
+{
+  "hosted-service": {
+    "type": "http",
+    "url": "https://mcp.example.com/mcp"
+  }
+}
+```
+
+Claude Code handles OAuth flow:
+1. User prompted to authenticate on first use
+2. Opens browser for OAuth flow
+3. Tokens stored securely
+4. Automatic token refresh
 
 **Token-Based:**
 ```json
@@ -272,7 +185,7 @@ Connect to RESTful MCP servers via standard HTTP requests. Best for token-based 
 
 ### Use Cases
 
-- REST API backends
+- Official hosted MCP servers (Linear, GitHub, etc.)
 - Internal services
 - Microservices
 - Serverless functions
@@ -284,8 +197,22 @@ Connect to RESTful MCP servers via standard HTTP requests. Best for token-based 
 3. **Implement retry logic for transient failures**
 4. **Handle rate limiting**
 5. **Set appropriate timeouts**
+6. **Let OAuth handle authentication when available**
+7. **Document OAuth scopes required**
 
 ### Troubleshooting
+
+**Connection refused:**
+- Check URL is correct and accessible
+- Verify HTTPS certificate is valid
+- Check network connectivity
+- Review firewall settings
+
+**OAuth fails:**
+- Clear cached tokens
+- Check OAuth scopes
+- Verify redirect URLs
+- Re-authenticate
 
 **HTTP errors:**
 - 401: Check authentication headers
@@ -297,6 +224,24 @@ Connect to RESTful MCP servers via standard HTTP requests. Best for token-based 
 - Increase timeout if needed
 - Check server performance
 - Optimize tool implementations
+
+## SSE (Deprecated)
+
+The SSE (Server-Sent Events) transport is deprecated in the MCP specification. Use it only for an existing server that has no Streamable HTTP endpoint.
+
+**Configuration:**
+```json
+{
+  "legacy-service": {
+    "type": "sse",
+    "url": "https://mcp.example.com/sse"
+  }
+}
+```
+
+Authentication works the same way as for HTTP.
+
+To migrate, set `type` to `http` and `url` to the server's Streamable HTTP endpoint.
 
 ## WebSocket (Real-time)
 
@@ -369,16 +314,16 @@ Connect to MCP servers via WebSocket for real-time bidirectional communication. 
 
 ## Comparison Matrix
 
-| Feature | stdio | SSE | HTTP | WebSocket |
+| Feature | stdio | SSE (deprecated) | HTTP | WebSocket |
 |---------|-------|-----|------|-----------|
-| **Transport** | Process | HTTP/SSE | HTTP | WebSocket |
+| **Transport** | Process | HTTP/SSE | Streamable HTTP | WebSocket |
 | **Direction** | Bidirectional | Server→Client | Request/Response | Bidirectional |
-| **State** | Stateful | Stateful | Stateless | Stateful |
-| **Auth** | Env vars | OAuth/Headers | Headers | Headers |
-| **Use Case** | Local tools | Cloud services | REST APIs | Real-time |
+| **State** | Stateful | Stateful | Depends on server | Stateful |
+| **Auth** | Env vars | OAuth/Headers | OAuth/Headers | Headers |
+| **Use Case** | Local tools | Legacy servers | Cloud services | Real-time |
 | **Latency** | Lowest | Medium | Medium | Low |
 | **Setup** | Easy | Medium | Easy | Medium |
-| **Reconnect** | Process respawn | Automatic | N/A | Automatic |
+| **Reconnect** | Process respawn | Automatic | Automatic | Automatic |
 
 ## Choosing the Right Type
 
@@ -388,17 +333,13 @@ Connect to MCP servers via WebSocket for real-time bidirectional communication. 
 - Working with file systems or local databases
 - Distributing server with plugin
 
-**Use SSE when:**
-- Connecting to hosted services
-- Need OAuth authentication
-- Using official MCP servers (Asana, GitHub)
-- Want automatic reconnection
-
 **Use HTTP when:**
-- Integrating with REST APIs
-- Need stateless interactions
-- Using token-based auth
-- Simple request/response pattern
+- Connecting to hosted services
+- Need OAuth or token authentication
+- Using official MCP servers (Linear, GitHub)
+
+**Use SSE only when:**
+- An existing server has no Streamable HTTP endpoint
 
 **Use WebSocket when:**
 - Need real-time updates
@@ -408,7 +349,7 @@ Connect to MCP servers via WebSocket for real-time bidirectional communication. 
 
 ## Migration Between Types
 
-### From stdio to SSE
+### From stdio to HTTP
 
 **Before (stdio):**
 ```json
@@ -420,12 +361,12 @@ Connect to MCP servers via WebSocket for real-time bidirectional communication. 
 }
 ```
 
-**After (SSE - deploy server):**
+**After (HTTP - deploy server):**
 ```json
 {
   "hosted-server": {
-    "type": "sse",
-    "url": "https://mcp.example.com/sse"
+    "type": "http",
+    "url": "https://mcp.example.com/mcp"
   }
 }
 ```
@@ -467,8 +408,8 @@ Combine different types:
     "args": ["${CLAUDE_PLUGIN_ROOT}/servers/local-db.js", "--db-path", "${CLAUDE_PLUGIN_DATA}/data.db"]
   },
   "cloud-api": {
-    "type": "sse",
-    "url": "https://mcp.example.com/sse"
+    "type": "http",
+    "url": "https://mcp.example.com/mcp"
   },
   "internal-service": {
     "type": "http",
@@ -530,8 +471,8 @@ Set different values for dev/prod:
 
 Choose the MCP server type based on your use case:
 - **stdio** for local, custom, or NPM-packaged servers
-- **SSE** for hosted services with OAuth
-- **HTTP** for REST APIs with token auth
+- **HTTP** for hosted services with OAuth or token auth
+- **SSE** (deprecated) only for servers with no Streamable HTTP endpoint
 - **WebSocket** for real-time bidirectional communication
 
 Test thoroughly and handle errors gracefully for robust MCP integration.

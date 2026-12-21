@@ -1,6 +1,10 @@
 {
-  "_comment": "Example HTTP MCP server configuration for REST APIs",
-  "rest-api": {
+  "_comment": "Example Streamable HTTP MCP server configuration for hosted services",
+  "oauth-service": {
+    "type": "http",
+    "url": "https://mcp.example.com/mcp"
+  },
+  "token-service": {
     "type": "http",
     "url": "https://api.example.com/mcp",
     "headers": {

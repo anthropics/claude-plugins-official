@@ -1,10 +1,6 @@
 {
-  "_comment": "Example SSE MCP server configuration for hosted cloud services",
-  "github": {
-    "type": "sse",
-    "url": "https://mcp.github.com/sse"
-  },
-  "custom-service": {
+  "_comment": "SSE is deprecated. Use it only for servers with no Streamable HTTP endpoint; otherwise see http-server.json",
+  "legacy-service": {
     "type": "sse",
     "url": "https://mcp.example.com/sse",
     "headers": {
