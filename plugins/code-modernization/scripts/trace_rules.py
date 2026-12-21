@@ -207,7 +207,7 @@ def parse_rules(text):
         first = PATH.search(source)
         r.update({"priority": prio.group(0) if prio else row.get("p", ""),
                   "confidence": conf.group(1).capitalize() if conf else row.get("c", "").capitalize()[:10],
-                  "source": clean(source, 160), "sourceFile": os.path.basename(first.group(0)) if first else ""})
+                  "source": clean(source, 160), "sourceFile": first.group(0) if first else ""})
     return rules, notes
 
 
@@ -291,14 +291,23 @@ def tooling_only(path):
     return tests > 0 and not cut
 
 
+def same_file(a, b):
+    """True when one path names the other: equal, or one ends with "/" plus the other. A bare file name still
+    matches every path that ends with it, so notes that give only `lib.rs` tie every `lib.rs`."""
+    a, b = (p[2:] if p.startswith("./") else p for p in (a, b))
+    if not a or not b:
+        return False
+    return a == b or a.endswith("/" + b) or b.endswith("/" + a)
+
+
 def claims_of(notes, names):
-    """(rule numbers claimed, rule rows naming no existing file, basenames of every file the notes name).
+    """(rule numbers claimed, rule rows naming no existing file, every file path the notes name, as written).
     A row claims a rule only when it names the rule AND a file that exists in the module."""
     claimed, unresolved, named, head = set(), 0, set(), ""
     for line in notes.split("\n"):
         line = line[:LINE_CAP]
         tokens = PATH.findall(line)
-        named.update(os.path.basename(t) for t in tokens)
+        named.update(tokens)
         if line.startswith("#"):
             head = line.lstrip("#").strip()
         if not line.lstrip().startswith("|") or NOT_A_CLAIM.search(head):      # a table under "Not migrated" claims nothing
@@ -385,7 +394,7 @@ def trace(workspace, system, ran=None):
         for n in claimed & set(by_n):
             per[n].setdefault(mod["rel"], blank())["claimed"] = True
         for r in rules:
-            if r["sourceFile"] and r["sourceFile"] in named:
+            if r["sourceFile"] and any(same_file(r["sourceFile"], t) for t in named):
                 per[r["n"]].setdefault(mod["rel"], blank())["named"] = True
         scan["files"] += len(files)
         scan["linksSkipped"] += skipped
