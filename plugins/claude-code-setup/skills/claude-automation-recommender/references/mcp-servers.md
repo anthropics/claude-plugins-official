@@ -13,7 +13,7 @@ MCP (Model Context Protocol) servers extend Claude's capabilities by connecting 
 
 **Tip**: Check `.mcp.json` into git so your whole team gets the same MCP servers.
 
-**Debugging**: Use `claude --mcp-debug` to identify configuration issues.
+**Debugging**: Use `claude --debug=mcp` to identify configuration issues.
 
 ## Documentation & Knowledge
 

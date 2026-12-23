@@ -171,7 +171,7 @@ I've analyzed your codebase and identified the top automations for each category
 
 #### context7
 **Why**: [specific reason based on detected libraries]
-**Install**: `claude mcp add context7`
+**Install**: `claude mcp add context7 -- npx -y @upstash/context7-mcp`
 
 ---
 
@@ -259,7 +259,7 @@ disable-model-invocation: true  # for user-only
 
 **Team sharing**: Check `.mcp.json` into repo so entire team gets same MCP servers
 
-**Debugging**: Use `--mcp-debug` flag to identify configuration issues
+**Debugging**: Use `--debug=mcp` flag to identify configuration issues
 
 **Prerequisites to recommend:**
 - GitHub CLI (`gh`) - enables native GitHub operations
