@@ -164,6 +164,23 @@ def field(lines, name):
     return ""
 
 
+def _norm_path(path):
+    return path.replace("\\", "/").lstrip("./")
+
+
+def _source_matches(source_path, named_paths, all_source_paths):
+    if not source_path or not named_paths:
+        return False
+    for token in named_paths:
+        if token == source_path or token.endswith("/" + source_path):
+            return True
+        if source_path.endswith("/" + token):
+            matches = sum(1 for sp in all_source_paths if sp == token or sp.endswith("/" + token))
+            if matches == 1:
+                return True
+    return False
+
+
 def parse_rules(text):
     """-> ([rule dicts in file order], [notes]). A duplicate id keeps its first card."""
     rules, notes, seen, card, fence, rows = [], [], set(), None, "", {}
@@ -205,9 +222,11 @@ def parse_rules(text):
         row = rows.get(r["n"], {})
         source = field(body, "Source")
         first = PATH.search(source)
+        source_path = _norm_path(first.group(0)) if first else ""
         r.update({"priority": prio.group(0) if prio else row.get("p", ""),
                   "confidence": conf.group(1).capitalize() if conf else row.get("c", "").capitalize()[:10],
-                  "source": clean(source, 160), "sourceFile": os.path.basename(first.group(0)) if first else ""})
+                  "source": clean(source, 160), "sourceFile": os.path.basename(source_path) if source_path else "",
+                  "sourcePath": source_path})
     return rules, notes
 
 
@@ -292,13 +311,13 @@ def tooling_only(path):
 
 
 def claims_of(notes, names):
-    """(rule numbers claimed, rule rows naming no existing file, basenames of every file the notes name).
+    """(rule numbers claimed, rule rows naming no existing file, normalized paths of every file the notes name).
     A row claims a rule only when it names the rule AND a file that exists in the module."""
     claimed, unresolved, named, head = set(), 0, set(), ""
     for line in notes.split("\n"):
         line = line[:LINE_CAP]
         tokens = PATH.findall(line)
-        named.update(os.path.basename(t) for t in tokens)
+        named.update(_norm_path(t) for t in tokens if _norm_path(t))
         if line.startswith("#"):
             head = line.lstrip("#").strip()
         if not line.lstrip().startswith("|") or NOT_A_CLAIM.search(head):      # a table under "Not migrated" claims nothing
@@ -384,8 +403,9 @@ def trace(workspace, system, ran=None):
                 per[n].setdefault(mod["rel"], blank())["by"] = "test name"
         for n in claimed & set(by_n):
             per[n].setdefault(mod["rel"], blank())["claimed"] = True
+        all_source_paths = {r["sourcePath"] for r in rules if r["sourcePath"]}
         for r in rules:
-            if r["sourceFile"] and r["sourceFile"] in named:
+            if _source_matches(r["sourcePath"], named, all_source_paths):
                 per[r["n"]].setdefault(mod["rel"], blank())["named"] = True
         scan["files"] += len(files)
         scan["linksSkipped"] += skipped

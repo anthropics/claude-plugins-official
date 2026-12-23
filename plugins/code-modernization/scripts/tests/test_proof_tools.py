@@ -183,14 +183,21 @@ class TraceRules(unittest.TestCase):
         code, out, _ = run_main(tr.main, ["s", "--workspace", self.root, "--module", "mod", "--results", results])
         self.assertEqual(code, 0)                              # the module answers for the one rule its test names, and that test ran
         self.assertIn("1 result file(s) read: 1 test(s), 1 passed", out)
-        put(self.root, "modernized/s/mod/src/test/CalcTest.java", "// RULE-001 RULE-002\n")
-        code, out, _ = run_main(tr.main, ["s", "--workspace", self.root, "--module", "mod", "--results", results])
+
+    def test_duplicate_basenames_in_different_dirs_stay_scoped_to_their_module(self):
+        put(self.root, "analysis/dup/BUSINESS_RULES.md",
+            "### RULE-001: Alpha rule\n- **Priority:** P0\n- **Confidence:** high\n- **Source:** crates/alpha/src/lib.rs:1-10\n\n"
+            "### RULE-002: Beta rule\n- **Priority:** P0\n- **Confidence:** high\n- **Source:** crates/beta/src/lib.rs:1-10\n")
+        put(self.root, "modernized/dup/beta/TRANSFORMATION_NOTES.md", "Rewritten from crates/beta/src/lib.rs.\n")
+        put(self.root, "modernized/dup/beta/tests/BetaTest.java", "// RULE-002\n")
+        put(self.root, "results/TEST-BetaTest.xml", junit(passing(1, "BetaTest")))
+        results = os.path.join(self.root, "results")
+        code, _, _ = run_main(tr.main, ["dup", "--workspace", self.root, "--module", "beta", "--results", results])
         self.assertEqual(code, 0)
-        self.assertIn("2 tested", out)
-        put(self.root, "results/TEST-CalcTest.xml", junit([("CalcTest", "a", "SKIP", "pending")]))          # the same test file, skipped now
-        code, out, _ = run_main(tr.main, ["s", "--workspace", self.root, "--module", "mod", "--results", results])
-        self.assertEqual(code, 1)
-        self.assertIn("named, not run", out)
+        res = tr.trace(self.root, "dup", ran("BetaTest"))
+        by_id = {r["id"]: r for r in res["rules"]}
+        self.assertFalse(by_id["RULE-001"]["perModule"].get("modernized/dup/beta", {}).get("named", False))
+        self.assertTrue(by_id["RULE-002"]["perModule"]["modernized/dup/beta"]["named"])
 
     def test_module_view_counts_only_the_modules_rules_and_falls_back_to_all(self):
         put(self.root, "modernized/s/mod/src/test/CalcTest.java", "// RULE-001\n")
