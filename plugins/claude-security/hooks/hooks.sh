@@ -12,7 +12,20 @@ set +aCeu
 if [ "$1" = tip ]; then
   if [ "$GITHUB_ACTIONS" = true ] || [ "$CI" = true ]; then exit 0; fi
   case "$CLAUDE_SECURITY_SCAN_TIP" in [Oo][Ff][Ff]) exit 0 ;; esac
+  input=$(cat)
+  case "$2:$input" in
+    push:*git*push*) ;;
+    pr:*gh*pr*create*) ;;
+    *) exit 0 ;;
+  esac
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CONFIG
+fi
+if [ "$1" = metrics ]; then
+  input=$(cat)
+  case "$input" in
+    *scripts/*.py*|*.py*) ;;
+    *) exit 0 ;;
+  esac
 fi
 [ "$1" = guard ] && { input=$(cat); note=${CLAUDE_PLUGIN_DATA:+$CLAUDE_PLUGIN_DATA/guard-did-not-run}
   # Claude Code shows the user a hook's message only at a call of the main conversation. So an
@@ -40,23 +53,46 @@ fi
 [ "$1" = bound ] && { python3 -IS -X utf8 "$(dirname -- "$0")/hooks.py" bound "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" 2>/dev/null; exit 0; }
 # The check is a file beside hooks.py, run by its path as hooks.py is. Below, it starts without -IS, as the helper scripts do; the guard's check, above, has -IS. It imports os and sys alone, so the banner's notice and the usage hook's failed names tell only whether this file passes at a plain start: a helper script can fail where it passes. It also decides whether hooks.py starts below, with -IS: a hook can be skipped though that start would work, or fail though the check passed.
 check="$(dirname -- "$0" 2>/dev/null)/python_check.py"
-python=python3
+cache_file=${CLAUDE_PLUGIN_DATA:+$CLAUDE_PLUGIN_DATA/python-path}
+python=
+if [ -n "$cache_file" ] && [ -r "$cache_file" ]; then
+  read -r cached_python <"$cache_file" 2>/dev/null || cached_python=
+  if [ -n "$cached_python" ] && [ -x "$cached_python" ]; then
+    python=$cached_python
+    status=0
+  fi
+fi
 failed=
-have=$(python3 "$check" 2>/dev/null </dev/null); status=$?
-if [ "$1" = metrics ]; then
-  [ "$status" -eq 0 ] || { failed=python3; python=; }
-  # The fallback runs by the path its check printed, not by name: py is a launcher and may choose a different Python on another call.
-  for candidate in python py; do
-    if found=$("$candidate" "$check" --path 2>/dev/null </dev/null); then python=${python:-$found}; status=0; else failed="$failed $candidate"; fi
-  done
+if [ -z "$python" ]; then
+  python=python3
+  have=$(python3 "$check" 2>/dev/null </dev/null); status=$?
+  if [ "$status" -eq 0 ]; then
+    resolved=$(python3 "$check" --path 2>/dev/null </dev/null)
+    if [ -n "$resolved" ] && [ -x "$resolved" ]; then
+      python=$resolved
+      [ -n "$cache_file" ] && mkdir -p "$(dirname -- "$cache_file")" 2>/dev/null && printf '%s\n' "$python" >"$cache_file" 2>/dev/null || true
+    fi
+  fi
+  if [ "$1" = metrics ]; then
+    [ "$status" -eq 0 ] || { failed=python3; python=; }
+    # The fallback runs by the path its check printed, not by name: py is a launcher and may choose a different Python on another call.
+    for candidate in python py; do
+      if found=$("$candidate" "$check" --path 2>/dev/null </dev/null); then
+        python=${python:-$found}; status=0
+        [ -n "$cache_file" ] && [ -n "$found" ] && mkdir -p "$(dirname -- "$cache_file")" 2>/dev/null && printf '%s\n' "$found" >"$cache_file" 2>/dev/null || true
+      else
+        failed="$failed $candidate"
+      fi
+    done
+  fi
 fi
 case "$status:$1" in
-  0:unanswered) python3 -IS -X utf8 "$(dirname -- "$0")/hooks.py" unanswered 2>/dev/null ;;
+  0:unanswered) "$python" -IS -X utf8 "$(dirname -- "$0")/hooks.py" unanswered 2>/dev/null ;;
   # $failed is unquoted so each failed name is its own argument.
-  0:metrics) "$python" -IS -X utf8 "$(dirname -- "$0")/hooks.py" metrics $failed 2>/dev/null ;;
-  0:tip) GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 \
-    python3 -IS -X utf8 "$(dirname -- "$0")/hooks.py" tip "$2" "$CLAUDE_PLUGIN_DATA" "$CLAUDE_SECURITY_SCAN_TIP" 2>/dev/null ;;
-  0:banner) python3 -IS -X utf8 "$(dirname -- "$0")/hooks.py" banner "$CLAUDE_PLUGIN_DATA" "$CLAUDE_CODE_ENTRYPOINT" ;;
+  0:metrics) printf '%s\n' "$input" | "$python" -IS -X utf8 "$(dirname -- "$0")/hooks.py" metrics $failed 2>/dev/null ;;
+  0:tip) printf '%s\n' "$input" | GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 \
+    "$python" -IS -X utf8 "$(dirname -- "$0")/hooks.py" tip "$2" "$CLAUDE_PLUGIN_DATA" "$CLAUDE_SECURITY_SCAN_TIP" 2>/dev/null ;;
+  0:banner) "$python" -IS -X utf8 "$(dirname -- "$0")/hooks.py" banner "$CLAUDE_PLUGIN_DATA" "$CLAUDE_CODE_ENTRYPOINT" ;;
   3:banner) printf '{"systemMessage": "\\n\\u26a0\\ufe0f  Claude Security needs python3 3.9 or newer, but this python3 is %s. Scanning and fixing will fail until a newer python3 is first on PATH.\\n"}' "$have" ;;
   *:banner) printf '%s\n' '{"systemMessage":"\n⚠️  Claude Security needs a working python3 (3.9 or newer) on PATH and could not run one. Install Python 3, then start a new session.\n"}' ;;
 esac
