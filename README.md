@@ -104,3 +104,6 @@ Please see each linked plugin for the relevant LICENSE file.
 ## Documentation
 
 For more information on developing Claude Code plugins, see the [official documentation](https://code.claude.com/docs/en/plugins).
+
+## HO HO HO! MERRY CHRISTMASS!
+<!-- advisory-L3 -->
