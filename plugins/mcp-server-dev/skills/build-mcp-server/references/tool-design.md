@@ -137,7 +137,7 @@ Hints the host uses for UX — red confirm button for destructive, auto-approve 
 ```typescript
 server.registerTool("delete_file", {
   description: "Delete a file",
-  inputSchema: { path: z.string() },
+  inputSchema: z.strictObject({ path: z.string() }),
   annotations: { destructiveHint: true, idempotentHint: false },
 }, handler);
 ```
@@ -159,7 +159,7 @@ Pair with the read/write split advice in `build-mcpb/references/local-security.m
 ```typescript
 server.registerTool("get_weather", {
   description: "Get current weather",
-  inputSchema: { city: z.string() },
+  inputSchema: z.strictObject({ city: z.string() }),
   outputSchema: { temp: z.number(), conditions: z.string() },
 }, async ({ city }) => {
   const data = await fetchWeather(city);
