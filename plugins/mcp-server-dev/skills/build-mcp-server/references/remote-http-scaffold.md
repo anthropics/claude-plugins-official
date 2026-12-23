@@ -30,10 +30,10 @@ server.registerTool(
   "search_items",
   {
     description: "Search items by keyword. Returns up to `limit` matches ranked by relevance.",
-    inputSchema: {
+    inputSchema: z.strictObject({
       query: z.string().describe("Search keywords"),
       limit: z.number().int().min(1).max(50).default(10),
-    },
+    }),
     annotations: { readOnlyHint: true },
   },
   async ({ query, limit }, extra) => {
@@ -49,7 +49,7 @@ server.registerTool(
   "get_item",
   {
     description: "Fetch a single item by its ID.",
-    inputSchema: { id: z.string() },
+    inputSchema: z.strictObject({ id: z.string() }),
     annotations: { readOnlyHint: true },
   },
   async ({ id }) => {
@@ -123,7 +123,7 @@ server.registerTool(
   "search_actions",
   {
     description: "Find available actions matching an intent. Call this first to discover what's possible. Returns action IDs, descriptions, and parameter schemas.",
-    inputSchema: { intent: z.string().describe("What you want to do, in plain English") },
+    inputSchema: z.strictObject({ intent: z.string().describe("What you want to do, in plain English") }),
     annotations: { readOnlyHint: true },
   },
   async ({ intent }) => {
@@ -136,10 +136,10 @@ server.registerTool(
   "execute_action",
   {
     description: "Execute an action by ID. Get the ID and params schema from search_actions first.",
-    inputSchema: {
+    inputSchema: z.strictObject({
       action_id: z.string(),
       params: z.record(z.unknown()),
-    },
+    }),
   },
   async ({ action_id, params }) => {
     const action = CATALOG.find(a => a.id === action_id);
