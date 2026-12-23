@@ -131,9 +131,15 @@ class Stamp(NamedTuple):
 
     def reason_shown(self, *, withheld: bool) -> str:
         """The stamp's reason as Markdown, for a report whose checks did not all pass; empty where
-        they passed, where the stamp gives none, and where the review withholds the report's
-        prose."""
-        return "" if self.verified or withheld else gfm.inert(self.reason)
+        they passed. When withheld, identifies whether a finding was refused by the renderer
+        (via its non-secret refusal reason) or flagged as a hard-coded credential."""
+        if self.verified:
+            return ""
+        if withheld:
+            if self.refused and self.reason:
+                return gfm.inert(self.reason)
+            return "a finding names a hard-coded credential"
+        return gfm.inert(self.reason)
 
     @classmethod
     def read(cls, report_dir: Path) -> Stamp:
