@@ -95,10 +95,15 @@ to, so "summarize this" or "translate this" works without pasting anything.
 Highlight part of a message before replying and it sees just that part. Long
 quoted messages are trimmed and marked as trimmed, so it can ask for the rest.
 
-Two cases carry only the reply pointer and no text: replying to one of the
-assistant's own messages (it already has those) and replying to a photo, voice
-note or other file. For a file, say what you want done with it in the reply, or
-send it again.
+Replying to one of the assistant's own messages carries a short excerpt of it,
+enough to say which message you mean — it does not rely on the message still
+being in the session's transcript, which it often is not: after compaction,
+after a restart, in a second session on the same bot, or when something else
+holding the bot token sent it. Highlight part of its answer and it sees exactly
+the part you highlighted.
+
+Replying to a photo, voice note or other file passes that file's id, so the
+assistant can fetch it if it needs it. Nothing is downloaded until it does.
 
 **Forwarded** messages arrive marked with who originally wrote them. The
 assistant is told to read forwarded text — and quoted text that you did not
