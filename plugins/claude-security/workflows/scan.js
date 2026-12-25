@@ -3057,11 +3057,21 @@ function tallyRules(retrySet) {
  return { tally, settledBy }
 }
 function panelsBy({ tally, settledBy }) {
- const panelOf = async f => {
+ // Resume-safe panel order: every first and second vote of a queue is requested before any
+ // third vote. Unpatched, a third vote was requested when its candidate's first two votes returned,
+ // which on a resume happens at once from cache instead of minutes later, changing the call order
+ // so Claude Code's resume re-ran every later vote.
+ const firstTwoOf = async f => {
   const firstTwo = await castVotes(f, LENSES.slice(0, -1))
-  const onTwo = settledBy(f, firstTwo)
-  if (onTwo) return onTwo
-  return tally(f, firstTwo.concat(await castVote(f, LENSES[LENSES.length - 1]) || []))
+  return { f, firstTwo, onTwo: settledBy(f, firstTwo) }
+ }
+ const thirdOf = async ({ f, firstTwo }) =>
+  tally(f, firstTwo.concat(await castVote(f, LENSES[LENSES.length - 1]) || []))
+ const panelsOf = async queue => {
+  const opened = await pipeline(queue, firstTwoOf)
+  const thirds = await pipeline(opened.filter(o => o && !o.onTwo), thirdOf)
+  let next = 0
+  return opened.map(o => !o ? null : o.onTwo || thirds[next++])
  }
  const panelAtOnce = f => new Promise((resolve, reject) => {
   const votes = new Map()
@@ -3084,12 +3094,12 @@ function panelsBy({ tally, settledBy }) {
    }).catch(reject)
   }
  })
- return { panelOf, panelAtOnce }
+ return { panelsOf, panelAtOnce }
 }
-async function voteInWaves({ admitted, unadmitted, atOnce }, { panelOf, panelAtOnce }, later) {
+async function voteInWaves({ admitted, unadmitted, atOnce }, { panelsOf, panelAtOnce }, later) {
  let leftover = unadmitted
  const callsBefore = agentCalls
- const firstWave = pipeline(admitted, atOnce ? panelAtOnce : panelOf)
+ const firstWave = atOnce ? pipeline(admitted, panelAtOnce) : panelsOf(admitted)
  let secondWave = []
  if (later) {
   const rejected = new Promise((_, reject) => firstWave.catch(reject))
@@ -3099,7 +3109,7 @@ async function voteInWaves({ admitted, unadmitted, atOnce }, { panelOf, panelAtO
   if (room > 0) {
    log('Panel: adversarially verifying ' + room + ' more candidate(s), from the follow-up researchers.')
    try {
-    secondWave = await pipeline(more.slice(0, room), panelOf)
+    secondWave = await pipeline(more.slice(0, room), panelsOf)
    } catch (err) {
     log('Panel: the follow-up researchers\' candidates could not be voted on (' + prose(err?.message || err) + ')')
    }
