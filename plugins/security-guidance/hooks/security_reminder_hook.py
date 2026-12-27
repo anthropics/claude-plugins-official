@@ -3443,7 +3443,8 @@ def handle_stop_hook(input_data):
                   f"{str(head_at_capture)[:12]} when the turn began")
 
     review_paths, diff_base, repo_root, untracked, v2_metrics = compute_v2_review_set(
-        cwd, baseline_sha, head_at_capture, untracked_at_baseline, since_ns=since_ns
+        cwd, baseline_sha, head_at_capture, untracked_at_baseline, since_ns=since_ns,
+        max_paths=MAX_REVIEW_SET_PATHS,
     )
     # Sent even when 0, once git status has worked.
     if origin is not None and v2_metrics.get("dirty_now_count", -1) >= 0:
@@ -3518,6 +3519,10 @@ def handle_stop_hook(input_data):
     if v2_metrics.get("dirty_now_count", -1) >= 0:
         _note_scope(review_paths)
     if not review_paths:
+        # A nonzero count: new files that are never reviewed were not listed.
+        if v2_metrics.get("review_set_count"):
+            debug_log("Stop hook: nothing reviewable in the review set")
+            _skip(7)
         debug_log("Stop hook: empty review set")
         _skip(9, touched_paths_count=len(touched_paths))
     debug_log(f"Stop hook: review_set={len(review_paths)} base={diff_base[:12]} dirty_now={v2_metrics['dirty_now_count']} changed_since={v2_metrics['changed_since_count']}")

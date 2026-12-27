@@ -2133,7 +2133,7 @@ def _git_name_only(cwd, base, include_untracked=False):
         return None
 
 
-def _git_status_porcelain(cwd):
+def _git_status_porcelain(cwd, drop=None, max_paths=None):
     """One `git status --porcelain=v1 -z` → (tracked_dirty, untracked) sets of
     repo-root-relative paths, or (None, None) on error. Replaces the
     `_temp_index + git diff HEAD --name-only` pair for the v2 dirty_now
@@ -2144,45 +2144,58 @@ def _git_status_porcelain(cwd):
     -uall: list individual files inside untracked directories (default
     collapses to `dir/`). Required so the untracked set subtracts cleanly
     against the UPS-time `_list_untracked` snapshot, which uses ls-files and
-    therefore always lists individual files."""
-    # Lenient decode: same UTF-8 + errors="replace" pattern as the
-    # sibling helpers — a non-ASCII path in the worktree would otherwise
-    # crash the cp1252 reader thread on Windows. See #2056.
+    therefore always lists individual files.
+
+    The output is read as it arrives. With `max_paths`, more untracked paths
+    than that are pruned of those `drop` is true for; if more than `max_paths`
+    are still left, the set stops growing and is incomplete."""
+    tracked, untracked, renames = set(), set(), []
+    renamed_to = None
+    prune_at = max_paths
+    full = False
+
+    def take(record):
+        nonlocal renamed_to, prune_at, full
+        # Lenient decode: same UTF-8 + errors="replace" pattern as the
+        # sibling helpers, for non-ASCII paths. See #2056.
+        e = record.decode("utf-8", errors="replace")
+        # Rename/copy entries are XY new\0old\0: the second field is the
+        # origin path, not a new 2-char-status entry.
+        if renamed_to is not None:
+            renames.append((e, renamed_to))
+            renamed_to = None
+            return
+        if not e:
+            return
+        xy, path = e[:2], e[3:]
+        if xy != "??":
+            tracked.add(path)
+            if "R" in xy or "C" in xy:
+                renamed_to = path
+        # With -uall only a nested repository is listed as `dir/`.
+        # It is not a file to review; see diff.ignoreSubmodules.
+        elif not full and not path.endswith("/"):
+            untracked.add(path)
+            if prune_at is not None and len(untracked) > prune_at:
+                untracked.difference_update([p for p in untracked if drop(p)])
+                full = len(untracked) > max_paths
+                # Doubling keeps the total cost of pruning linear.
+                prune_at = max(max_paths, 2 * len(untracked))
+
     try:
+        records = _NulRecords(take)
         # core.quotePath=false comes from GIT_CMD globally (see definition).
-        r = subprocess.run(
+        r = _run_streamed(
             [*GIT_CMD, "status", IGNORE_SUBMODULES, "--porcelain=v1", "-uall", "-z"],
-            cwd=cwd, capture_output=True, timeout=30,
+            30, records.feed, feed_counts=False, cwd=cwd,
         )
         if r.returncode != 0:
             stderr_str = (r.stderr or b"").decode("utf-8", errors="replace")
             debug_log(f"_git_status_porcelain rc={r.returncode}: {stderr_str[:200]}")
             return None, None
-        tracked, untracked = set(), set()
-        stdout = (r.stdout or b"").decode("utf-8", errors="replace")
-        entries = stdout.split("\0")
-        i = 0
-        while i < len(entries):
-            e = entries[i]
-            if not e:
-                i += 1
-                continue
-            xy, path = e[:2], e[3:]
-            if xy == "??":
-                # With -uall only a nested repository is listed as `dir/`.
-                # It is not a file to review; see diff.ignoreSubmodules.
-                if not path.endswith("/"):
-                    untracked.add(path)
-            else:
-                tracked.add(path)
-                # Rename/copy entries are XY old\0new\0 — second NUL field is
-                # the origin path; consume it so it isn't misparsed as a new
-                # 2-char-status entry.
-                if "R" in xy or "C" in xy:
-                    i += 1
-                    if i < len(entries):
-                        _note_rename(entries[i], path)
-            i += 1
+        records.close()
+        for old, new in renames:
+            _note_rename(old, new)
         return tracked, untracked
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError, ValueError) as e:
         # ValueError guards against any future strict-decode regression
@@ -2536,11 +2549,34 @@ class _ReviewDiffKeeper(_DiffKeeper):
             self.parts.append(data + b"+\n" * more_added if self._full else head)
 
 
-def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
-    """subprocess.run(cmd, capture_output=True, timeout=timeout) for a
-    `git diff`, except that stdout goes through a _DiffKeeper instead of being
-    held whole."""
-    keeper = keeper or _DiffKeeper()
+class _NulRecords:
+    """Splits `-z` output that arrives in chunks and calls `take` with the
+    bytes of each record. close() gives it an unterminated last one."""
+
+    def __init__(self, take):
+        self._take = take
+        self._tail = bytearray()
+
+    def feed(self, chunk):
+        parts = chunk.split(b"\0")
+        self._tail += parts[0]
+        if len(parts) == 1:
+            return
+        self._take(bytes(self._tail))
+        self._tail = bytearray(parts.pop())
+        for record in parts[1:]:
+            self._take(record)
+
+    def close(self):
+        if self._tail:
+            self._take(bytes(self._tail))
+
+
+def _run_streamed(cmd, timeout, feed, feed_counts=True, **kwargs):
+    """subprocess.run(cmd, capture_output=True, timeout=timeout), except that
+    stdout is handed to `feed` in chunks and not held, and only the start of
+    stderr is returned. With feed_counts=False, time spent in `feed` does not
+    count against `timeout`."""
     deadline = time.monotonic() + timeout
     try:
         err = tempfile.TemporaryFile()
@@ -2552,14 +2588,26 @@ def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
                              **kwargs)
         failed = []
         given_up = []
+        # Seconds spent in finished `feed` calls, and when the running one
+        # began. One tuple, so the other thread never sees half an update.
+        fed = (0.0, None)
+
+        def _left():
+            done, since = fed
+            if since is not None:
+                done += time.monotonic() - since
+            return deadline + (0 if feed_counts else done) - time.monotonic()
 
         def _read():
+            nonlocal fed
             try:
                 while not given_up:
                     chunk = p.stdout.read1(65536)
                     if not chunk or given_up:
                         break
-                    keeper.feed(chunk)
+                    fed = (fed[0], time.monotonic())
+                    feed(chunk)
+                    fed = (fed[0] + time.monotonic() - fed[1], None)
             except BaseException as e:
                 failed.append(e)
 
@@ -2573,12 +2621,16 @@ def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
             except RuntimeError as e:
                 failed.append(e)
             else:
-                reader.join(timeout)
+                wait = timeout
+                while wait > 0 and reader.is_alive():
+                    # The floor keeps a long `feed` from making this spin.
+                    reader.join(max(wait, 0.05))
+                    wait = _left()
                 timed_out = reader.is_alive()
             if timed_out or failed:
                 p.kill()
             try:
-                returncode = p.wait(max(deadline - time.monotonic(), 0.1))
+                returncode = p.wait(max(_left(), 0.1))
             except subprocess.TimeoutExpired:
                 timed_out = True
         finally:
@@ -2592,23 +2644,36 @@ def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
                     reader.join(1)
             if not reader.is_alive():
                 p.stdout.close()
-        _diff_read["bytes"] += keeper.seen
         if timed_out:
-            _diff_read["timeouts"] += 1
             raise subprocess.TimeoutExpired(cmd, timeout)
         if failed:
-            raise OSError(f"reading the diff failed: {failed[0]!r}")
-        stdout = keeper.result()
-        _diff_read["cut_files"] += keeper.cut_files
-        _diff_read["cut_bytes"] += keeper.cut_bytes
+            raise OSError(f"reading the output of git failed: {failed[0]!r}")
         stderr = b""
         if err is not None:
             err.seek(0)
             stderr = err.read(4096)
-        return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
+        return subprocess.CompletedProcess(cmd, returncode, None, stderr)
     finally:
         if err is not None:
             err.close()
+
+
+def _run_diff_bounded(cmd, timeout, keeper=None, **kwargs):
+    """subprocess.run(cmd, capture_output=True, timeout=timeout) for a
+    `git diff`, except that stdout goes through a _DiffKeeper instead of being
+    held whole."""
+    keeper = keeper or _DiffKeeper()
+    try:
+        r = _run_streamed(cmd, timeout, keeper.feed, **kwargs)
+    except subprocess.TimeoutExpired:
+        _diff_read["timeouts"] += 1
+        raise
+    finally:
+        _diff_read["bytes"] += keeper.seen
+    r.stdout = keeper.result()
+    _diff_read["cut_files"] += keeper.cut_files
+    _diff_read["cut_bytes"] += keeper.cut_bytes
+    return r
 
 
 def unreadable_files(cwd, paths):

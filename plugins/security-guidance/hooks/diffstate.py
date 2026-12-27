@@ -27,6 +27,7 @@ from gitutil import (
     _git_dir, _git_toplevel, _stay_out, _git_status_porcelain,
     _git_rev_parse_head, _ancestry, _head_is_unborn, _git_name_only, _temp_index,
     _secret_rename_origins, index_entry_count,
+    _is_reviewable_source, _NulRecords, _run_streamed,
 )
 from session_state import load_state, with_locked_state
 from extensibility import _same_dir
@@ -1583,20 +1584,26 @@ def _list_untracked(cwd):
     try:
         repo = _git_toplevel(cwd) or cwd
         started_ns = time.time_ns()
+        # Keyed by the decoded name: the cap counts what `out` will hold.
+        paths = {}
+
+        def take(record):
+            if record and len(paths) < UNTRACKED_BASELINE_CAP:
+                paths[record.decode("utf-8", errors="replace")] = None
+
+        records = _NulRecords(take)
         # core.quotePath=false comes from GIT_CMD globally (see gitutil.py).
-        r = subprocess.run(
+        r = _run_streamed(
             [*GIT_CMD, "ls-files", "--others", "--exclude-standard", "-z"],
-            cwd=repo, capture_output=True, timeout=15,
+            15, records.feed, cwd=repo,
         )
         if r.returncode != 0:
             stderr_str = (r.stderr or b"").decode("utf-8", errors="replace")
             debug_log(f"_list_untracked rc={r.returncode}: {stderr_str[:200]}")
             return {}
-        stdout = (r.stdout or b"").decode("utf-8", errors="replace")
+        records.close()
         out = {}
-        for p in stdout.split("\0"):
-            if not p:
-                continue
+        for p in paths:
             try:
                 out[p] = os.stat(os.path.join(repo, p)).st_mtime_ns
             except OSError:
@@ -1616,7 +1623,7 @@ def _list_untracked(cwd):
         return {}
 
 def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_baseline=None,
-                          since_ns=None):
+                          since_ns=None, max_paths=None):
     """v2 diff strategy: derive the review set from git state alone.
 
     review_set = (files dirty vs current HEAD, plus files committed this turn
@@ -1634,6 +1641,12 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
     since_ns: for a checkout the prompt hook took no baseline or snapshot of
     (the turn moved into it), the time the turn began. A dirty or untracked
     file last written before then was already that way and is left out.
+
+    max_paths: past this many untracked files, those left out as above or
+    never read by the review are dropped while git's listing is read; the
+    latter are missing from the returned paths but not from the metrics' counts.
+    With more than `max_paths` still left the listing is cut short, so the
+    review set is incomplete but has more than `max_paths` reviewable files.
 
     Known limitation: a Bash-only turn that's interrupted before Stop fires
     leaves touched_paths empty, so the next UPS re-baselines past those edits.
@@ -1656,22 +1669,18 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
     if not isinstance(untracked_at_baseline, dict):
         untracked_at_baseline = {}
 
-    tracked_dirty, untracked = (None, None) if _stay_out(cwd) else _git_status_porcelain(repo)
-    if tracked_dirty is None:
-        return [], "HEAD", repo, [], {"dirty_now_count": -1, "changed_since_count": -1, "review_set_count": 0}
-
     capped_at_ns = untracked_at_baseline.get(UNTRACKED_CAPPED_AT_KEY)
 
     def _unchanged_since_baseline(p):
         base_mtime = untracked_at_baseline.get(p)
+        if base_mtime is None and not capped_at_ns:
+            return False
         try:
             st = os.stat(os.path.join(repo, p))
         except OSError:
             return False
         if base_mtime is not None:
             return st.st_mtime_ns == base_mtime
-        if not capped_at_ns:
-            return False
         # The snapshot stopped at the cap, so this file may simply be one it
         # never reached. Without this, every pre-existing file past the cap
         # looks new on every turn and the same files are reviewed again and
@@ -1679,15 +1688,32 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
         # or ctime than the snapshot; anything older was already there.
         return max(st.st_mtime_ns, st.st_ctime_ns) < capped_at_ns - _CAPPED_BASELINE_SLACK_NS
 
+    def _written_before_turn(p):
+        try:
+            st = os.stat(os.path.join(repo, p))
+        except OSError:
+            return False
+        return max(st.st_mtime_ns, st.st_ctime_ns) < since_ns - _CAPPED_BASELINE_SLACK_NS
+
+    dropped_preexisting = dropped_unread = 0
+
+    def _drop(p):
+        nonlocal dropped_preexisting, dropped_unread
+        if _unchanged_since_baseline(p) or (since_ns and _written_before_turn(p)):
+            dropped_preexisting += 1
+            return True
+        if _is_reviewable_source(p):
+            return False
+        dropped_unread += 1
+        return True
+
+    tracked_dirty, untracked = (None, None) if _stay_out(cwd) else _git_status_porcelain(
+        repo, _drop, max_paths)
+    if tracked_dirty is None:
+        return [], "HEAD", repo, [], {"dirty_now_count": -1, "changed_since_count": -1, "review_set_count": 0}
+
     preexisting_unchanged = {p for p in untracked if _unchanged_since_baseline(p)}
     if since_ns:
-        def _written_before_turn(p):
-            try:
-                st = os.stat(os.path.join(repo, p))
-            except OSError:
-                return False
-            return max(st.st_mtime_ns, st.st_ctime_ns) < since_ns - _CAPPED_BASELINE_SLACK_NS
-
         preexisting_unchanged |= {p for p in untracked if _written_before_turn(p)}
         tracked_dirty = {p for p in tracked_dirty if not _written_before_turn(p)}
     new_untracked = untracked - preexisting_unchanged
@@ -1731,16 +1757,17 @@ def compute_v2_review_set(cwd, baseline_sha, head_at_capture, untracked_at_basel
 
     review_paths = [os.path.join(repo, p) for p in sorted(review_set)]
     untracked_in_review = sorted(new_untracked & review_set)
+    # The new files dropped as never read were still dirty and changed.
     metrics = {
-        "dirty_now_count": len(dirty_now),
-        "changed_since_count": len(changed_since) if changed_since is not None else -1,
-        "review_set_count": len(review_set),
+        "dirty_now_count": len(dirty_now) + dropped_unread,
+        "changed_since_count": len(changed_since) + dropped_unread if changed_since is not None else -1,
+        "review_set_count": len(review_set) + dropped_unread,
     }
     # Only emit when nonzero to stay under the 10-key telemetry cap.
     if commits_unread:
         metrics["commits_unread"] = True
-    if preexisting_unchanged:
-        metrics["preexisting_untracked_excluded"] = len(preexisting_unchanged)
+    if preexisting_unchanged or dropped_preexisting:
+        metrics["preexisting_untracked_excluded"] = len(preexisting_unchanged) + dropped_preexisting
     if secret_origins:
         metrics["secret_renamed"] = len(secret_origins)
     return review_paths, diff_base, repo, untracked_in_review, metrics
