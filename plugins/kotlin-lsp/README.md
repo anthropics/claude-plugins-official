@@ -13,7 +13,13 @@ With the plugin enabled and `kotlin-lsp` on your `PATH`, Claude Code can use go-
 Install the Kotlin LSP CLI.
 
 ```bash
-brew install JetBrains/utils/kotlin-lsp
+brew install --cask kotlin-lsp
+```
+
+EAP builds expire, so run `brew upgrade --cask kotlin-lsp` regularly to keep the server working. If you installed the old formula, switch with:
+
+```bash
+brew uninstall --formula kotlin-lsp && brew install --cask kotlin-lsp
 ```
 
 ## More Information
