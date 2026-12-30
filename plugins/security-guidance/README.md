@@ -28,7 +28,7 @@ Marketplace ships enabled by default in Claude Code — no setup beyond having t
 ## Prerequisites
 
 - Claude Code CLI ≥ v2.1.144
-- Python 3.8+ on `PATH` (`python3`, `python`, or `py -3` — the plugin picks the first that works)
+- Python 3.10+ on `PATH` (`python3`, `python`, or `py -3` — the plugin picks the first that works; the LLM reviews need Python ≥3.10, while 3.8–3.9 can still run the pattern checks)
 - Credentials for the LLM reviews: your Claude Code sign-in (a Claude apps gateway sign-in needs Claude Code 2.1.195 or later), an API key, or 3P provider config (see [Credentials](#credentials))
 
 ## Configuration
