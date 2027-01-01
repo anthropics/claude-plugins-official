@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-25T06:00:14.112496+00:00",
+  "generated_at": "2027-01-01T06:00:20.894438+00:00",
   "description": "Claude Code plugin installation statistics (all-time)",
   "metrics": {
     "total_plugins": 321
@@ -7,571 +7,571 @@
   "plugins": [
     {
       "plugin": "frontend-design@claude-plugins-official",
-      "unique_installs": 1324406
+      "unique_installs": 1328429
     },
     {
       "plugin": "superpowers@claude-plugins-official",
-      "unique_installs": 1172374
+      "unique_installs": 1174969
     },
     {
       "plugin": "code-review@claude-plugins-official",
-      "unique_installs": 483504
+      "unique_installs": 483724
     },
     {
       "plugin": "context7@claude-plugins-official",
-      "unique_installs": 446100
+      "unique_installs": 446471
     },
     {
       "plugin": "skill-creator@claude-plugins-official",
-      "unique_installs": 434110
+      "unique_installs": 434343
     },
     {
       "plugin": "code-simplifier@claude-plugins-official",
-      "unique_installs": 374254
+      "unique_installs": 374336
     },
     {
       "plugin": "playwright@claude-plugins-official",
-      "unique_installs": 369627
+      "unique_installs": 370365
     },
     {
       "plugin": "github@claude-plugins-official",
-      "unique_installs": 347780
+      "unique_installs": 347890
     },
     {
       "plugin": "vercel@claude-plugins-official",
-      "unique_installs": 342907
+      "unique_installs": 345952
     },
     {
       "plugin": "claude-md-management@claude-plugins-official",
-      "unique_installs": 317098
+      "unique_installs": 317263
     },
     {
       "plugin": "security-guidance@claude-plugins-official",
-      "unique_installs": 276954
+      "unique_installs": 277465
     },
     {
       "plugin": "feature-dev@claude-plugins-official",
-      "unique_installs": 271696
+      "unique_installs": 271841
     },
     {
       "plugin": "typescript-lsp@claude-plugins-official",
-      "unique_installs": 239969
+      "unique_installs": 240606
     },
     {
       "plugin": "claude-code-setup@claude-plugins-official",
-      "unique_installs": 232076
+      "unique_installs": 232650
     },
     {
       "plugin": "ralph-loop@claude-plugins-official",
-      "unique_installs": 199853
+      "unique_installs": 199901
     },
     {
       "plugin": "figma@claude-plugins-official",
-      "unique_installs": 196584
+      "unique_installs": 197158
     },
     {
       "plugin": "commit-commands@claude-plugins-official",
-      "unique_installs": 180102
+      "unique_installs": 180204
     },
     {
       "plugin": "chrome-devtools-mcp@claude-plugins-official",
-      "unique_installs": 136469
+      "unique_installs": 137118
     },
     {
       "plugin": "supabase@claude-plugins-official",
-      "unique_installs": 127458
-    },
-    {
-      "plugin": "pr-review-toolkit@claude-plugins-official",
-      "unique_installs": 125731
+      "unique_installs": 127521
     },
     {
       "plugin": "pyright-lsp@claude-plugins-official",
-      "unique_installs": 125650
+      "unique_installs": 126076
+    },
+    {
+      "plugin": "pr-review-toolkit@claude-plugins-official",
+      "unique_installs": 125859
     },
     {
       "plugin": "telegram@claude-plugins-official",
-      "unique_installs": 120831
+      "unique_installs": 122282
     },
     {
       "plugin": "slack@claude-plugins-official",
-      "unique_installs": 119762
+      "unique_installs": 120065
     },
     {
       "plugin": "atlassian@claude-plugins-official",
-      "unique_installs": 107192
+      "unique_installs": 107252
     },
     {
       "plugin": "stripe@claude-plugins-official",
-      "unique_installs": 101932
-    },
-    {
-      "plugin": "serena@claude-plugins-official",
-      "unique_installs": 89599
+      "unique_installs": 102733
     },
     {
       "plugin": "mattpocock-skills@claude-plugins-official",
-      "unique_installs": 88946
+      "unique_installs": 90035
+    },
+    {
+      "plugin": "serena@claude-plugins-official",
+      "unique_installs": 89595
     },
     {
       "plugin": "plugin-dev@claude-plugins-official",
-      "unique_installs": 71830
+      "unique_installs": 71866
     },
     {
       "plugin": "playground@claude-plugins-official",
-      "unique_installs": 70129
+      "unique_installs": 70164
     },
     {
       "plugin": "remember@claude-plugins-official",
-      "unique_installs": 68867
+      "unique_installs": 69204
     },
     {
       "plugin": "agent-sdk-dev@claude-plugins-official",
-      "unique_installs": 67885
+      "unique_installs": 67883
     },
     {
       "plugin": "explanatory-output-style@claude-plugins-official",
-      "unique_installs": 67105
+      "unique_installs": 67112
     },
     {
       "plugin": "hookify@claude-plugins-official",
-      "unique_installs": 64656
+      "unique_installs": 64695
     },
     {
       "plugin": "greptile@claude-plugins-official",
-      "unique_installs": 57822
+      "unique_installs": 57850
     },
     {
       "plugin": "Notion@claude-plugins-official",
-      "unique_installs": 54353
+      "unique_installs": 54349
     },
     {
       "plugin": "linear@claude-plugins-official",
-      "unique_installs": 53039
+      "unique_installs": 53041
     },
     {
       "plugin": "csharp-lsp@claude-plugins-official",
-      "unique_installs": 50821
+      "unique_installs": 50994
     },
     {
       "plugin": "gopls-lsp@claude-plugins-official",
-      "unique_installs": 45396
+      "unique_installs": 45523
     },
     {
       "plugin": "mcp-server-dev@claude-plugins-official",
-      "unique_installs": 44430
+      "unique_installs": 44515
     },
     {
       "plugin": "gitlab@claude-plugins-official",
-      "unique_installs": 44065
+      "unique_installs": 44069
     },
     {
       "plugin": "learning-output-style@claude-plugins-official",
-      "unique_installs": 43807
+      "unique_installs": 43815
     },
     {
       "plugin": "firecrawl@claude-plugins-official",
-      "unique_installs": 43434
-    },
-    {
-      "plugin": "sentry@claude-plugins-official",
-      "unique_installs": 42325
-    },
-    {
-      "plugin": "rust-analyzer-lsp@claude-plugins-official",
-      "unique_installs": 41791
+      "unique_installs": 43453
     },
     {
       "plugin": "claude-security@claude-plugins-official",
-      "unique_installs": 41229
+      "unique_installs": 42391
+    },
+    {
+      "plugin": "sentry@claude-plugins-official",
+      "unique_installs": 42330
+    },
+    {
+      "plugin": "rust-analyzer-lsp@claude-plugins-official",
+      "unique_installs": 42069
     },
     {
       "plugin": "discord@claude-plugins-official",
-      "unique_installs": 40629
+      "unique_installs": 41111
     },
     {
       "plugin": "jdtls-lsp@claude-plugins-official",
-      "unique_installs": 37464
+      "unique_installs": 37547
     },
     {
       "plugin": "datadog@claude-plugins-official",
-      "unique_installs": 37028
+      "unique_installs": 37216
     },
     {
       "plugin": "huggingface-skills@claude-plugins-official",
-      "unique_installs": 36863
+      "unique_installs": 36866
     },
     {
       "plugin": "php-lsp@claude-plugins-official",
-      "unique_installs": 36764
+      "unique_installs": 36856
     },
     {
       "plugin": "coderabbit@claude-plugins-official",
-      "unique_installs": 34974
+      "unique_installs": 34991
     },
     {
       "plugin": "clangd-lsp@claude-plugins-official",
-      "unique_installs": 33785
+      "unique_installs": 33925
     },
     {
       "plugin": "microsoft-docs@claude-plugins-official",
-      "unique_installs": 31747
+      "unique_installs": 31796
     },
     {
       "plugin": "firebase@claude-plugins-official",
-      "unique_installs": 28112
+      "unique_installs": 28124
     },
     {
       "plugin": "kotlin-lsp@claude-plugins-official",
-      "unique_installs": 26921
+      "unique_installs": 26987
     },
     {
       "plugin": "cloudflare@claude-plugins-official",
-      "unique_installs": 26157
-    },
-    {
-      "plugin": "postman@claude-plugins-official",
-      "unique_installs": 25871
+      "unique_installs": 26184
     },
     {
       "plugin": "swift-lsp@claude-plugins-official",
-      "unique_installs": 25847
+      "unique_installs": 25916
+    },
+    {
+      "plugin": "postman@claude-plugins-official",
+      "unique_installs": 25890
     },
     {
       "plugin": "shopify-ai-toolkit@claude-plugins-official",
-      "unique_installs": 23233
+      "unique_installs": 23610
     },
     {
       "plugin": "expo@claude-plugins-official",
-      "unique_installs": 22895
+      "unique_installs": 23045
     },
     {
       "plugin": "laravel-boost@claude-plugins-official",
-      "unique_installs": 22576
+      "unique_installs": 22582
     },
     {
       "plugin": "data-engineering@claude-plugins-official",
-      "unique_installs": 21682
+      "unique_installs": 21750
     },
     {
       "plugin": "semgrep@claude-plugins-official",
-      "unique_installs": 21533
+      "unique_installs": 21539
     },
     {
       "plugin": "atomic-agents@claude-plugins-official",
-      "unique_installs": 21058
+      "unique_installs": 21111
     },
     {
       "plugin": "imessage@claude-plugins-official",
-      "unique_installs": 19098
+      "unique_installs": 19439
     },
     {
       "plugin": "lua-lsp@claude-plugins-official",
-      "unique_installs": 16864
+      "unique_installs": 16905
     },
     {
       "plugin": "session-report@claude-plugins-official",
-      "unique_installs": 15450
+      "unique_installs": 15492
     },
     {
       "plugin": "sourcegraph@claude-plugins-official",
-      "unique_installs": 15365
+      "unique_installs": 15369
     },
     {
       "plugin": "posthog@claude-plugins-official",
-      "unique_installs": 14911
+      "unique_installs": 14913
     },
     {
       "plugin": "aws-core@claude-plugins-official",
-      "unique_installs": 14643
+      "unique_installs": 14743
     },
     {
       "plugin": "aikido@claude-plugins-official",
-      "unique_installs": 13965
+      "unique_installs": 14143
     },
     {
       "plugin": "azure@claude-plugins-official",
-      "unique_installs": 13455
+      "unique_installs": 13559
     },
     {
       "plugin": "circleback@claude-plugins-official",
-      "unique_installs": 12728
+      "unique_installs": 12723
     },
     {
       "plugin": "terraform@claude-plugins-official",
-      "unique_installs": 12703
-    },
-    {
-      "plugin": "deploy-on-aws@claude-plugins-official",
-      "unique_installs": 11888
+      "unique_installs": 12705
     },
     {
       "plugin": "code-modernization@claude-plugins-official",
-      "unique_installs": 11873
+      "unique_installs": 11923
+    },
+    {
+      "plugin": "deploy-on-aws@claude-plugins-official",
+      "unique_installs": 11893
     },
     {
       "plugin": "asana@claude-plugins-official",
-      "unique_installs": 11410
+      "unique_installs": 11407
     },
     {
       "plugin": "qodo-skills@claude-plugins-official",
-      "unique_installs": 11213
-    },
-    {
-      "plugin": "mongodb@claude-plugins-official",
-      "unique_installs": 10669
-    },
-    {
-      "plugin": "pinecone@claude-plugins-official",
-      "unique_installs": 10521
-    },
-    {
-      "plugin": "sonarqube@claude-plugins-official",
-      "unique_installs": 10294
-    },
-    {
-      "plugin": "ruby-lsp@claude-plugins-official",
-      "unique_installs": 10239
-    },
-    {
-      "plugin": "aws-serverless@claude-plugins-official",
-      "unique_installs": 9962
-    },
-    {
-      "plugin": "desktop-commander@claude-plugins-official",
-      "unique_installs": 9474
+      "unique_installs": 11210
     },
     {
       "plugin": "unity@claude-plugins-official",
-      "unique_installs": 9418
+      "unique_installs": 10852
+    },
+    {
+      "plugin": "mongodb@claude-plugins-official",
+      "unique_installs": 10682
+    },
+    {
+      "plugin": "pinecone@claude-plugins-official",
+      "unique_installs": 10520
+    },
+    {
+      "plugin": "sonarqube@claude-plugins-official",
+      "unique_installs": 10359
+    },
+    {
+      "plugin": "ruby-lsp@claude-plugins-official",
+      "unique_installs": 10259
+    },
+    {
+      "plugin": "aws-serverless@claude-plugins-official",
+      "unique_installs": 9963
+    },
+    {
+      "plugin": "desktop-commander@claude-plugins-official",
+      "unique_installs": 9486
     },
     {
       "plugin": "browser-use@claude-plugins-official",
-      "unique_installs": 9330
+      "unique_installs": 9352
     },
     {
       "plugin": "superdesign@claude-plugins-official",
-      "unique_installs": 8913
+      "unique_installs": 8946
     },
     {
       "plugin": "prisma@claude-plugins-official",
-      "unique_installs": 8895
+      "unique_installs": 8896
     },
     {
       "plugin": "fakechat@claude-plugins-official",
-      "unique_installs": 8869
+      "unique_installs": 8896
     },
     {
       "plugin": "data@claude-plugins-official",
-      "unique_installs": 8817
+      "unique_installs": 8821
     },
     {
       "plugin": "railway@claude-plugins-official",
-      "unique_installs": 8446
-    },
-    {
-      "plugin": "sonatype-guide@claude-plugins-official",
-      "unique_installs": 7599
-    },
-    {
-      "plugin": "mintlify@claude-plugins-official",
-      "unique_installs": 7567
-    },
-    {
-      "plugin": "exa@claude-plugins-official",
-      "unique_installs": 7522
-    },
-    {
-      "plugin": "hyperframes@claude-plugins-official",
-      "unique_installs": 7388
-    },
-    {
-      "plugin": "miro@claude-plugins-official",
-      "unique_installs": 7301
+      "unique_installs": 8455
     },
     {
       "plugin": "unreal-engine-skills-for-claude-code@claude-plugins-official",
-      "unique_installs": 7156
+      "unique_installs": 7683
+    },
+    {
+      "plugin": "hyperframes@claude-plugins-official",
+      "unique_installs": 7609
+    },
+    {
+      "plugin": "sonatype-guide@claude-plugins-official",
+      "unique_installs": 7596
+    },
+    {
+      "plugin": "mintlify@claude-plugins-official",
+      "unique_installs": 7566
+    },
+    {
+      "plugin": "exa@claude-plugins-official",
+      "unique_installs": 7542
+    },
+    {
+      "plugin": "miro@claude-plugins-official",
+      "unique_installs": 7339
     },
     {
       "plugin": "pydantic-ai@claude-plugins-official",
-      "unique_installs": 7015
+      "unique_installs": 7038
     },
     {
       "plugin": "auth0@claude-plugins-official",
-      "unique_installs": 6590
+      "unique_installs": 6599
     },
     {
       "plugin": "wordpress.com@claude-plugins-official",
-      "unique_installs": 6454
+      "unique_installs": 6452
     },
     {
       "plugin": "liquid-skills@claude-plugins-official",
-      "unique_installs": 6048
+      "unique_installs": 6054
     },
     {
       "plugin": "pagerduty@claude-plugins-official",
-      "unique_installs": 5897
+      "unique_installs": 5918
     },
     {
       "plugin": "netlify-skills@claude-plugins-official",
-      "unique_installs": 5680
+      "unique_installs": 5706
     },
     {
       "plugin": "resend@claude-plugins-official",
-      "unique_installs": 5378
+      "unique_installs": 5388
     },
     {
       "plugin": "legalzoom@claude-plugins-official",
-      "unique_installs": 5283
+      "unique_installs": 5287
     },
     {
       "plugin": "ai-plugins@claude-plugins-official",
-      "unique_installs": 5279
-    },
-    {
-      "plugin": "neon@claude-plugins-official",
-      "unique_installs": 5196
+      "unique_installs": 5280
     },
     {
       "plugin": "hostinger@claude-plugins-official",
-      "unique_installs": 5067
+      "unique_installs": 5230
+    },
+    {
+      "plugin": "neon@claude-plugins-official",
+      "unique_installs": 5202
     },
     {
       "plugin": "modern-web-guidance@claude-plugins-official",
-      "unique_installs": 4951
+      "unique_installs": 5100
     },
     {
       "plugin": "brightdata-plugin@claude-plugins-official",
-      "unique_installs": 4654
+      "unique_installs": 4688
     },
     {
       "plugin": "redis-development@claude-plugins-official",
-      "unique_installs": 4505
+      "unique_installs": 4508
     },
     {
       "plugin": "vanta-mcp-plugin@claude-plugins-official",
-      "unique_installs": 4436
-    },
-    {
-      "plugin": "revenuecat@claude-plugins-official",
-      "unique_installs": 4357
-    },
-    {
-      "plugin": "postiz@claude-plugins-official",
-      "unique_installs": 4297
-    },
-    {
-      "plugin": "ui-theme-designer@claude-plugins-official",
-      "unique_installs": 4240
+      "unique_installs": 4448
     },
     {
       "plugin": "databricks@claude-plugins-official",
-      "unique_installs": 4204
+      "unique_installs": 4394
+    },
+    {
+      "plugin": "revenuecat@claude-plugins-official",
+      "unique_installs": 4377
+    },
+    {
+      "plugin": "postiz@claude-plugins-official",
+      "unique_installs": 4305
+    },
+    {
+      "plugin": "ui-theme-designer@claude-plugins-official",
+      "unique_installs": 4253
     },
     {
       "plugin": "adobe-for-creativity@claude-plugins-official",
-      "unique_installs": 4118
+      "unique_installs": 4122
     },
     {
       "plugin": "zoom-plugin@claude-plugins-official",
-      "unique_installs": 4054
+      "unique_installs": 4061
     },
     {
       "plugin": "math-olympiad@claude-plugins-official",
-      "unique_installs": 4032
-    },
-    {
-      "plugin": "wix@claude-plugins-official",
-      "unique_installs": 3864
+      "unique_installs": 4036
     },
     {
       "plugin": "render@claude-plugins-official",
-      "unique_installs": 3863
+      "unique_installs": 3947
+    },
+    {
+      "plugin": "wix@claude-plugins-official",
+      "unique_installs": 3868
     },
     {
       "plugin": "dataverse@claude-plugins-official",
-      "unique_installs": 3841
+      "unique_installs": 3857
     },
     {
       "plugin": "zapier@claude-plugins-official",
-      "unique_installs": 3835
+      "unique_installs": 3838
     },
     {
       "plugin": "aws-agents@claude-plugins-official",
-      "unique_installs": 3794
+      "unique_installs": 3802
     },
     {
       "plugin": "fastly-agent-toolkit@claude-plugins-official",
-      "unique_installs": 3664
+      "unique_installs": 3674
     },
     {
       "plugin": "amazon-location-service@claude-plugins-official",
-      "unique_installs": 3641
+      "unique_installs": 3642
     },
     {
       "plugin": "qt-development-skills@claude-plugins-official",
-      "unique_installs": 3619
+      "unique_installs": 3625
     },
     {
       "plugin": "42crunch-api-security-testing@claude-plugins-official",
-      "unique_installs": 3599
+      "unique_installs": 3600
     },
     {
       "plugin": "rc@claude-plugins-official",
-      "unique_installs": 3577
+      "unique_installs": 3581
     },
     {
       "plugin": "cloud-sql-postgresql@claude-plugins-official",
-      "unique_installs": 3514
+      "unique_installs": 3516
     },
     {
       "plugin": "nvidia-skills@claude-plugins-official",
-      "unique_installs": 3411
+      "unique_installs": 3416
     },
     {
       "plugin": "intercom@claude-plugins-official",
-      "unique_installs": 3361
+      "unique_installs": 3362
     },
     {
       "plugin": "canva@claude-plugins-official",
-      "unique_installs": 3303
+      "unique_installs": 3324
     },
     {
       "plugin": "mcp-apps@claude-plugins-official",
-      "unique_installs": 3237
+      "unique_installs": 3244
     },
     {
       "plugin": "databases-on-aws@claude-plugins-official",
-      "unique_installs": 3230
+      "unique_installs": 3231
     },
     {
       "plugin": "sentry-cli@claude-plugins-official",
-      "unique_installs": 3229
-    },
-    {
-      "plugin": "nimble@claude-plugins-official",
-      "unique_installs": 3166
+      "unique_installs": 3230
     },
     {
       "plugin": "fiftyone@claude-plugins-official",
-      "unique_installs": 3157
+      "unique_installs": 3169
+    },
+    {
+      "plugin": "nimble@claude-plugins-official",
+      "unique_installs": 3167
     },
     {
       "plugin": "planetscale@claude-plugins-official",
-      "unique_installs": 2964
+      "unique_installs": 2965
     },
     {
       "plugin": "amplitude@claude-plugins-official",
-      "unique_installs": 2957
+      "unique_installs": 2960
     },
     {
       "plugin": "data-agent-kit-starter-pack@claude-plugins-official",
-      "unique_installs": 2939
+      "unique_installs": 2938
     },
     {
       "plugin": "grafana-mcp@claude-plugins-official",
-      "unique_installs": 2865
+      "unique_installs": 2875
     },
     {
       "plugin": "cloudinary@claude-plugins-official",
@@ -579,7 +579,7 @@
     },
     {
       "plugin": "aws-data-analytics@claude-plugins-official",
-      "unique_installs": 2737
+      "unique_installs": 2744
     },
     {
       "plugin": "migration-to-aws@claude-plugins-official",
@@ -591,11 +591,11 @@
     },
     {
       "plugin": "astronomer-data-agents@claude-plugins-official",
-      "unique_installs": 2676
+      "unique_installs": 2678
     },
     {
       "plugin": "zoominfo@claude-plugins-official",
-      "unique_installs": 2648
+      "unique_installs": 2647
     },
     {
       "plugin": "sumup@claude-plugins-official",
@@ -603,7 +603,7 @@
     },
     {
       "plugin": "liquid-lsp@claude-plugins-official",
-      "unique_installs": 2584
+      "unique_installs": 2585
     },
     {
       "plugin": "ui5-typescript-conversion@claude-plugins-official",
@@ -611,91 +611,91 @@
     },
     {
       "plugin": "twilio-developer-kit@claude-plugins-official",
-      "unique_installs": 2483
+      "unique_installs": 2485
     },
     {
       "plugin": "duckdb-skills@claude-plugins-official",
-      "unique_installs": 2449
-    },
-    {
-      "plugin": "snowflake-cortex-code@claude-plugins-official",
-      "unique_installs": 2445
+      "unique_installs": 2471
     },
     {
       "plugin": "cockroachdb@claude-plugins-official",
-      "unique_installs": 2444
+      "unique_installs": 2448
+    },
+    {
+      "plugin": "snowflake-cortex-code@claude-plugins-official",
+      "unique_installs": 2447
     },
     {
       "plugin": "nightvision@claude-plugins-official",
-      "unique_installs": 2391
+      "unique_installs": 2399
     },
     {
       "plugin": "mcp-tunnels@claude-plugins-official",
-      "unique_installs": 2338
-    },
-    {
-      "plugin": "ui5@claude-plugins-official",
-      "unique_installs": 2280
+      "unique_installs": 2343
     },
     {
       "plugin": "qdrant-skills@claude-plugins-official",
-      "unique_installs": 2277
+      "unique_installs": 2288
+    },
+    {
+      "plugin": "ui5@claude-plugins-official",
+      "unique_installs": 2283
     },
     {
       "plugin": "project-artifact@claude-plugins-official",
-      "unique_installs": 2270
+      "unique_installs": 2276
     },
     {
       "plugin": "windsor-ai@claude-plugins-official",
-      "unique_installs": 2250
+      "unique_installs": 2249
     },
     {
       "plugin": "bigdata-com@claude-plugins-official",
-      "unique_installs": 2243
+      "unique_installs": 2244
     },
     {
       "plugin": "aws-amplify@claude-plugins-official",
-      "unique_installs": 2228
+      "unique_installs": 2230
     },
     {
       "plugin": "base44@claude-plugins-official",
-      "unique_installs": 2215
+      "unique_installs": 2214
     },
     {
       "plugin": "atlan@claude-plugins-official",
-      "unique_installs": 2177
+      "unique_installs": 2176
     },
     {
       "plugin": "lovable@claude-plugins-official",
-      "unique_installs": 2101
+      "unique_installs": 2113
     },
     {
       "plugin": "servicenow-sdk@claude-plugins-official",
-      "unique_installs": 2097
+      "unique_installs": 2106
     },
     {
       "plugin": "azure-cosmos-db-assistant@claude-plugins-official",
-      "unique_installs": 2083
+      "unique_installs": 2084
     },
     {
       "plugin": "youdotcom-agent-skills@claude-plugins-official",
-      "unique_installs": 1990
+      "unique_installs": 1989
     },
     {
       "plugin": "airtable@claude-plugins-official",
-      "unique_installs": 1955
+      "unique_installs": 1956
     },
     {
       "plugin": "mercadopago@claude-plugins-official",
-      "unique_installs": 1899
+      "unique_installs": 1945
     },
     {
       "plugin": "apollo@claude-plugins-official",
-      "unique_installs": 1893
+      "unique_installs": 1894
     },
     {
       "plugin": "mongodb-atlas@claude-plugins-official",
-      "unique_installs": 1816
+      "unique_installs": 1866
     },
     {
       "plugin": "sagemaker-ai@claude-plugins-official",
@@ -703,71 +703,71 @@
     },
     {
       "plugin": "box@claude-plugins-official",
-      "unique_installs": 1709
+      "unique_installs": 1710
     },
     {
       "plugin": "aws-startup-advisor@claude-plugins-official",
-      "unique_installs": 1683
+      "unique_installs": 1682
     },
     {
       "plugin": "agentforce-adlc@claude-plugins-official",
-      "unique_installs": 1657
+      "unique_installs": 1658
     },
     {
       "plugin": "logfire@claude-plugins-official",
-      "unique_installs": 1650
+      "unique_installs": 1652
     },
     {
       "plugin": "zscaler@claude-plugins-official",
-      "unique_installs": 1627
+      "unique_installs": 1628
     },
     {
       "plugin": "datarobot-agent-skills@claude-plugins-official",
-      "unique_installs": 1620
+      "unique_installs": 1621
     },
     {
       "plugin": "clickhouse@claude-plugins-official",
-      "unique_installs": 1600
+      "unique_installs": 1603
     },
     {
       "plugin": "incident-io@claude-plugins-official",
-      "unique_installs": 1575
+      "unique_installs": 1591
     },
     {
       "plugin": "cds-mcp@claude-plugins-official",
-      "unique_installs": 1555
-    },
-    {
-      "plugin": "spotify-ads-api@claude-plugins-official",
-      "unique_installs": 1527
-    },
-    {
-      "plugin": "dash0@claude-plugins-official",
-      "unique_installs": 1515
+      "unique_installs": 1554
     },
     {
       "plugin": "codspeed@claude-plugins-official",
-      "unique_installs": 1514
+      "unique_installs": 1529
+    },
+    {
+      "plugin": "spotify-ads-api@claude-plugins-official",
+      "unique_installs": 1526
+    },
+    {
+      "plugin": "dash0@claude-plugins-official",
+      "unique_installs": 1519
     },
     {
       "plugin": "aws-agents-for-devsecops@claude-plugins-official",
-      "unique_installs": 1464
+      "unique_installs": 1470
     },
     {
       "plugin": "build-with-wordpress@claude-plugins-official",
-      "unique_installs": 1460
+      "unique_installs": 1469
     },
     {
       "plugin": "runway-api@claude-plugins-official",
-      "unique_installs": 1455
+      "unique_installs": 1453
     },
     {
       "plugin": "quarkus-agent@claude-plugins-official",
-      "unique_installs": 1413
+      "unique_installs": 1419
     },
     {
       "plugin": "mapbox@claude-plugins-official",
-      "unique_installs": 1408
+      "unique_installs": 1417
     },
     {
       "plugin": "netsuite-suitecloud@claude-plugins-official",
@@ -775,7 +775,7 @@
     },
     {
       "plugin": "vibe-prospecting@claude-plugins-official",
-      "unique_installs": 1344
+      "unique_installs": 1343
     },
     {
       "plugin": "crowdstrike-falcon-foundry@claude-plugins-official",
@@ -783,19 +783,19 @@
     },
     {
       "plugin": "clickhouse-best-practices@claude-plugins-official",
-      "unique_installs": 1252
+      "unique_installs": 1251
     },
     {
       "plugin": "forge-skills@claude-plugins-official",
-      "unique_installs": 1234
+      "unique_installs": 1240
     },
     {
       "plugin": "bigquery-data-analytics@claude-plugins-official",
-      "unique_installs": 1219
+      "unique_installs": 1224
     },
     {
       "plugin": "knowledge-catalog@claude-plugins-official",
-      "unique_installs": 1198
+      "unique_installs": 1204
     },
     {
       "plugin": "apollo-skills@claude-plugins-official",
@@ -811,27 +811,27 @@
     },
     {
       "plugin": "langfuse-observability@claude-plugins-official",
-      "unique_installs": 1145
+      "unique_installs": 1144
     },
     {
       "plugin": "hunter@claude-plugins-official",
-      "unique_installs": 1128
+      "unique_installs": 1129
     },
     {
       "plugin": "sonarqube-agent-plugins@claude-plugins-official",
-      "unique_installs": 1111
+      "unique_installs": 1110
     },
     {
       "plugin": "grafana-assistant@claude-plugins-official",
-      "unique_installs": 1067
+      "unique_installs": 1072
     },
     {
       "plugin": "langfuse@claude-plugins-official",
-      "unique_installs": 1054
+      "unique_installs": 1055
     },
     {
       "plugin": "workos@claude-plugins-official",
-      "unique_installs": 1053
+      "unique_installs": 1054
     },
     {
       "plugin": "outputai@claude-plugins-official",
@@ -843,23 +843,23 @@
     },
     {
       "plugin": "zilliz@claude-plugins-official",
-      "unique_installs": 1029
+      "unique_installs": 1031
     },
     {
       "plugin": "lumen@claude-plugins-official",
-      "unique_installs": 988
-    },
-    {
-      "plugin": "sap-mdk-server@claude-plugins-official",
-      "unique_installs": 980
+      "unique_installs": 992
     },
     {
       "plugin": "grafana-cloud-mcp@claude-plugins-official",
-      "unique_installs": 977
+      "unique_installs": 982
+    },
+    {
+      "plugin": "sap-mdk-server@claude-plugins-official",
+      "unique_installs": 979
     },
     {
       "plugin": "tavily@claude-plugins-official",
-      "unique_installs": 977
+      "unique_installs": 978
     },
     {
       "plugin": "cwc-makers@claude-plugins-official",
@@ -875,31 +875,31 @@
     },
     {
       "plugin": "salesforce-development@claude-plugins-official",
-      "unique_installs": 934
+      "unique_installs": 944
+    },
+    {
+      "plugin": "rootly@claude-plugins-official",
+      "unique_installs": 922
     },
     {
       "plugin": "buildkite@claude-plugins-official",
       "unique_installs": 921
     },
     {
-      "plugin": "rootly@claude-plugins-official",
-      "unique_installs": 918
+      "plugin": "vanta@claude-plugins-official",
+      "unique_installs": 899
     },
     {
       "plugin": "atlassian-twg-cli@claude-plugins-official",
-      "unique_installs": 896
-    },
-    {
-      "plugin": "vanta@claude-plugins-official",
-      "unique_installs": 895
+      "unique_installs": 897
     },
     {
       "plugin": "save-to-spotify@claude-plugins-official",
-      "unique_installs": 873
+      "unique_installs": 877
     },
     {
       "plugin": "pigment@claude-plugins-official",
-      "unique_installs": 866
+      "unique_installs": 867
     },
     {
       "plugin": "sap-fiori-mcp-server@claude-plugins-official",
@@ -907,30 +907,30 @@
     },
     {
       "plugin": "receipts@claude-plugins-official",
-      "unique_installs": 835
+      "unique_installs": 837
     },
     {
       "plugin": "ui5-modernization@claude-plugins-official",
       "unique_installs": 827
     },
     {
-      "plugin": "togetherai-skills@claude-plugins-official",
-      "unique_installs": 826
-    },
-    {
       "plugin": "datahub-skills@claude-plugins-official",
       "unique_installs": 826
     },
     {
-      "plugin": "preset-cli-skills@claude-plugins-official",
-      "unique_installs": 814
+      "plugin": "togetherai-skills@claude-plugins-official",
+      "unique_installs": 825
     },
     {
-      "plugin": "sap-cds-mcp@claude-plugins-official",
-      "unique_installs": 808
+      "plugin": "preset-cli-skills@claude-plugins-official",
+      "unique_installs": 815
     },
     {
       "plugin": "aws-transform@claude-plugins-official",
+      "unique_installs": 808
+    },
+    {
+      "plugin": "sap-cds-mcp@claude-plugins-official",
       "unique_installs": 808
     },
     {
@@ -943,11 +943,11 @@
     },
     {
       "plugin": "google-cloud-storage@claude-plugins-official",
-      "unique_installs": 765
+      "unique_installs": 787
     },
     {
       "plugin": "gitkraken@claude-plugins-official",
-      "unique_installs": 763
+      "unique_installs": 766
     },
     {
       "plugin": "looker@claude-plugins-official",
@@ -955,7 +955,7 @@
     },
     {
       "plugin": "cloud-sql-sqlserver@claude-plugins-official",
-      "unique_installs": 739
+      "unique_installs": 738
     },
     {
       "plugin": "carta-cap-table@claude-plugins-official",
@@ -963,7 +963,7 @@
     },
     {
       "plugin": "firestore-native@claude-plugins-official",
-      "unique_installs": 721
+      "unique_installs": 720
     },
     {
       "plugin": "circle-skills@claude-plugins-official",
@@ -979,11 +979,11 @@
     },
     {
       "plugin": "carbone-skill@claude-plugins-official",
-      "unique_installs": 652
+      "unique_installs": 659
     },
     {
       "plugin": "learn-with-coursera@claude-plugins-official",
-      "unique_installs": 603
+      "unique_installs": 604
     },
     {
       "plugin": "carta-crm@claude-plugins-official",
@@ -991,27 +991,27 @@
     },
     {
       "plugin": "newrelic@claude-plugins-official",
-      "unique_installs": 597
+      "unique_installs": 599
     },
     {
       "plugin": "dominodatalab@claude-plugins-official",
-      "unique_installs": 583
+      "unique_installs": 584
+    },
+    {
+      "plugin": "fullstory@claude-plugins-official",
+      "unique_installs": 574
     },
     {
       "plugin": "dropbox@claude-plugins-official",
       "unique_installs": 573
     },
     {
-      "plugin": "fullstory@claude-plugins-official",
-      "unique_installs": 567
-    },
-    {
       "plugin": "azure-sql-developer@claude-plugins-official",
-      "unique_installs": 562
+      "unique_installs": 566
     },
     {
       "plugin": "jfrog@claude-plugins-official",
-      "unique_installs": 544
+      "unique_installs": 546
     },
     {
       "plugin": "adlc@claude-plugins-official",
@@ -1019,7 +1019,7 @@
     },
     {
       "plugin": "monday-crm@claude-plugins-official",
-      "unique_installs": 535
+      "unique_installs": 534
     },
     {
       "plugin": "alloydb-omni@claude-plugins-official",
@@ -1027,7 +1027,7 @@
     },
     {
       "plugin": "confidence@claude-plugins-official",
-      "unique_installs": 498
+      "unique_installs": 504
     },
     {
       "plugin": "amd-skills@claude-plugins-official",
@@ -1035,11 +1035,11 @@
     },
     {
       "plugin": "honeycomb@claude-plugins-official",
-      "unique_installs": 483
+      "unique_installs": 485
     },
     {
       "plugin": "valtown@claude-plugins-official",
-      "unique_installs": 482
+      "unique_installs": 481
     },
     {
       "plugin": "airwallex-agentos@claude-plugins-official",
@@ -1055,55 +1055,55 @@
     },
     {
       "plugin": "oracle-ai-data-platform-workbench-engineer-agent@claude-plugins-official",
-      "unique_installs": 447
+      "unique_installs": 450
     },
     {
       "plugin": "mlflow@claude-plugins-official",
       "unique_installs": 441
     },
     {
+      "plugin": "spanner@claude-plugins-official",
+      "unique_installs": 438
+    },
+    {
       "plugin": "dataproc@claude-plugins-official",
       "unique_installs": 437
     },
     {
-      "plugin": "spanner@claude-plugins-official",
-      "unique_installs": 436
-    },
-    {
       "plugin": "paypal@claude-plugins-official",
-      "unique_installs": 429
+      "unique_installs": 433
     },
     {
       "plugin": "deepeval@claude-plugins-official",
-      "unique_installs": 424
+      "unique_installs": 426
     },
     {
       "plugin": "zyte-web-data@claude-plugins-official",
       "unique_installs": 422
     },
     {
+      "plugin": "sap-hana-cli@claude-plugins-official",
+      "unique_installs": 416
+    },
+    {
       "plugin": "boltz@claude-plugins-official",
       "unique_installs": 414
-    },
-    {
-      "plugin": "sap-hana-cli@claude-plugins-official",
-      "unique_installs": 413
-    },
-    {
-      "plugin": "qodo@claude-plugins-official",
-      "unique_installs": 398
     },
     {
       "plugin": "rill@claude-plugins-official",
       "unique_installs": 398
     },
     {
+      "plugin": "qodo@claude-plugins-official",
+      "unique_installs": 398
+    },
+    {
       "plugin": "mergify@claude-plugins-official",
-      "unique_installs": 386
+      "unique_installs": 388
     },
     {
       "plugin": "crowdsec@claude-plugins-official",
-      "unique_installs": 374
+      "unique_installs": 376
     },
     {
       "plugin": "atlassian-forge-skills@claude-plugins-official",
@@ -1115,11 +1115,11 @@
     },
     {
       "plugin": "pixeltable@claude-plugins-official",
-      "unique_installs": 321
+      "unique_installs": 322
     },
     {
       "plugin": "math-proof@claude-plugins-official",
-      "unique_installs": 303
+      "unique_installs": 318
     },
     {
       "plugin": "catalyst-by-zoho@claude-plugins-official",
@@ -1135,7 +1135,7 @@
     },
     {
       "plugin": "streaming-skills-plugin@claude-plugins-official",
-      "unique_installs": 271
+      "unique_installs": 272
     },
     {
       "plugin": "ckeditor@claude-plugins-official",
@@ -1151,7 +1151,7 @@
     },
     {
       "plugin": "activecampaign@claude-plugins-official",
-      "unique_installs": 249
+      "unique_installs": 250
     },
     {
       "plugin": "shippo@claude-plugins-official",
@@ -1167,7 +1167,7 @@
     },
     {
       "plugin": "setup-agent-analytics@claude-plugins-official",
-      "unique_installs": 216
+      "unique_installs": 222
     },
     {
       "plugin": "stackhawk-api@claude-plugins-official",
@@ -1175,15 +1175,15 @@
     },
     {
       "plugin": "setup-mcp-agent-analytics@claude-plugins-official",
-      "unique_installs": 200
+      "unique_installs": 207
+    },
+    {
+      "plugin": "clay@claude-plugins-official",
+      "unique_installs": 195
     },
     {
       "plugin": "aiven@claude-plugins-official",
       "unique_installs": 195
-    },
-    {
-      "plugin": "clay@claude-plugins-official",
-      "unique_installs": 193
     },
     {
       "plugin": "synthflow@claude-plugins-official",
@@ -1199,7 +1199,11 @@
     },
     {
       "plugin": "dynatrace@claude-plugins-official",
-      "unique_installs": 153
+      "unique_installs": 154
+    },
+    {
+      "plugin": "data-agent-kit@claude-plugins-official",
+      "unique_installs": 143
     },
     {
       "plugin": "hubspot-sales@claude-plugins-official",
@@ -1210,12 +1214,8 @@
       "unique_installs": 140
     },
     {
-      "plugin": "data-agent-kit@claude-plugins-official",
-      "unique_installs": 140
-    },
-    {
       "plugin": "vanguard-advisor-tools@claude-plugins-official",
-      "unique_installs": 126
+      "unique_installs": 127
     },
     {
       "plugin": "netsuite-ai-companion@claude-plugins-official",
@@ -1223,7 +1223,7 @@
     },
     {
       "plugin": "pendo-analytics@claude-plugins-official",
-      "unique_installs": 99
+      "unique_installs": 101
     },
     {
       "plugin": "intuit-quickbooks@claude-plugins-official",
@@ -1231,7 +1231,7 @@
     },
     {
       "plugin": "informatica-for-claude-platform@claude-plugins-official",
-      "unique_installs": 95
+      "unique_installs": 97
     },
     {
       "plugin": "airwallex@claude-plugins-official",
@@ -1239,7 +1239,7 @@
     },
     {
       "plugin": "pendo-guides@claude-plugins-official",
-      "unique_installs": 90
+      "unique_installs": 91
     },
     {
       "plugin": "qodo-standards@claude-plugins-official",
@@ -1266,12 +1266,12 @@
       "unique_installs": 78
     },
     {
-      "plugin": "pendo-orchestrate@claude-plugins-official",
-      "unique_installs": 71
+      "plugin": "linq-alpha@claude-plugins-official",
+      "unique_installs": 73
     },
     {
-      "plugin": "linq-alpha@claude-plugins-official",
-      "unique_installs": 71
+      "plugin": "pendo-orchestrate@claude-plugins-official",
+      "unique_installs": 72
     },
     {
       "plugin": "zocks-advisor@claude-plugins-official",
@@ -1279,7 +1279,7 @@
     },
     {
       "plugin": "leadfeeder@claude-plugins-official",
-      "unique_installs": 61
+      "unique_installs": 63
     },
     {
       "plugin": "chronograph-lp@claude-plugins-official",
