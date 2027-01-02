@@ -1735,7 +1735,9 @@ def _agentic_review_with_race(
     import time as _t
 
     if os.environ.get("SG_AGENTIC_NO_RACE") == "1":
-        return agentic_review(repo_root, diff_files, rel_touched)
+        return agentic_review(
+            repo_root, diff_files, rel_touched, previous_findings=previous_findings
+        )
 
     delay_s = max(0, env_number("SG_AGENTIC_RACE_DELAY_S", 180) - int(spent_s))
     if spent_s >= 1:
@@ -1750,7 +1752,10 @@ def _agentic_review_with_race(
 
     def _agentic() -> None:
         try:
-            r = agentic_review(repo_root, diff_files, rel_touched)
+            r = agentic_review(
+                repo_root, diff_files, rel_touched,
+                previous_findings=previous_findings,
+            )
         except Exception as e:  # pragma: no cover — crash → let fallback win
             r = (None, [], {"agentic_fallback": f"race_crash:{type(e).__name__}"})
         try:

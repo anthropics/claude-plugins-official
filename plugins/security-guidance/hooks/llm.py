@@ -2040,12 +2040,32 @@ DO NOT flag:
 - Vulnerabilities in pre-existing starter/template code that was not written by the developer in this session"""
 
 
-def analyze_code_security(files: List[Tuple[str, str]], is_diff: bool = False, previous_findings: Optional[List[str]] = None) -> Tuple[Optional[str], List[Dict[str, Any]]]:
+def _previous_findings_section(previous_findings: Optional[List[Dict[str, Any]]]) -> str:
+    structured_prev = [f for f in (previous_findings or []) if isinstance(f, dict)]
+    if not structured_prev:
+        return ""
+    prev_lines = "\n".join(
+        f"  - {f.get('filePath', '?')} [{f.get('category', '?')}]: {f.get('vulnerableCode', '?')}"
+        for f in structured_prev
+    )
+    return (
+        "PREVIOUS FINDINGS (already surfaced to the developer earlier this turn — DO NOT re-flag):\n"
+        "The exact findings below were already shown to the developer, who has either fixed them or "
+        "acknowledged them as not applicable. DO NOT report any finding whose (filePath, category) pair "
+        "matches an entry below — it was already handled. The vulnerableCode may differ slightly from "
+        "what you see now (diff context lines shift between fires) — match on file + category, not exact "
+        "code bytes. ONLY re-flag a (filePath, category) from this list if the code at that location was "
+        "CHANGED since the prior review and the change is an incomplete fix or introduces a new issue.\n"
+        f"{prev_lines}\n"
+    )
+
+
+def analyze_code_security(files: List[Tuple[str, str]], is_diff: bool = False, previous_findings: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[str], List[Dict[str, Any]]]:
     """
     Use Haiku to perform a security review of code.
     files: list of (file_path, content_or_diff) tuples
     is_diff: if True, the content is a unified diff rather than full file contents
-    previous_findings: list of category strings from earlier stop hook firings this turn,
+    previous_findings: structured findings from earlier hook firings this turn,
         used to prompt the reviewer to verify those issues were actually fixed.
     Returns (formatted guidance string or None, list of vuln dicts with severity/category).
     Also returns (None, []) when the model gave no verdict; last_review_failed()
@@ -2102,24 +2122,7 @@ EXCEPTION — data flow to pre-existing sinks: If + lines route user-controlled 
     else:
         diff_instruction = ""
 
-    structured_prev = [f for f in (previous_findings or []) if isinstance(f, dict)]
-    if structured_prev:
-        prev_lines = "\n".join(
-            f"  - {f.get('filePath', '?')} [{f.get('category', '?')}]: {f.get('vulnerableCode', '?')}"
-            for f in structured_prev
-        )
-        prev_section = (
-            "PREVIOUS FINDINGS (already surfaced to the developer earlier this turn — DO NOT re-flag):\n"
-            "The exact findings below were already shown to the developer, who has either fixed them or "
-            "acknowledged them as not applicable. DO NOT report any finding whose (filePath, category) pair "
-            "matches an entry below — it was already handled. The vulnerableCode may differ slightly from "
-            "what you see now (diff context lines shift between fires) — match on file + category, not exact "
-            "code bytes. ONLY re-flag a (filePath, category) from this list if the code at that location was "
-            "CHANGED since the prior review and the change is an incomplete fix or introduces a new issue.\n"
-            f"{prev_lines}\n"
-        )
-    else:
-        prev_section = ""
+    prev_section = _previous_findings_section(previous_findings)
 
     prompt = """You are a security expert reviewing {language} {content_desc}. Analyze the {content_desc} below for CONCRETE security vulnerabilities that an attacker could exploit, applying the vulnerability categories and exclusions above.
 
@@ -2509,6 +2512,7 @@ def _agentic_context_dir(repo_dir: str) -> str:
 
 def agentic_review(
     repo_dir: str, diff_files: List[Tuple[str, str]], touched_paths: List[str],
+    previous_findings: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[Optional[str], List[Dict[str, Any]], Dict[str, Any]]:
     """Run the two-stage agentic review (_agentic_review) and add reviewer
     context diagnostics to its metrics. Counts only, no paths:
@@ -2530,7 +2534,9 @@ def agentic_review(
     gone = 0 if os.path.isdir(context_dir) else 1
     ctx = {"rv_tool_err": 0, "rv_tool_calls": 0, "rv_turns": 0, "rv_api_ms": 0,
            "rv_so_err": 0, "rv_so_wrapped": 0}
-    guidance, vulns, metrics = _agentic_review(repo_dir, diff_files, touched_paths, ctx)
+    guidance, vulns, metrics = _agentic_review(
+        repo_dir, diff_files, touched_paths, ctx, previous_findings
+    )
     if not gone and not os.path.isdir(context_dir):
         gone = 2
     ctx_m = {"rv_cwd_gone": gone, **ctx}
@@ -2540,6 +2546,7 @@ def agentic_review(
 def _agentic_review(
     repo_dir: str, diff_files: List[Tuple[str, str]], touched_paths: List[str],
     ctx: Dict[str, int],
+    previous_findings: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[Optional[str], List[Dict[str, Any]], Dict[str, Any]]:
     """Two-stage Agent-SDK review: investigate (Read/Grep/Glob over the repo)
     then a self-refute filter pass. Returns (guidance_or_None, vulns,
@@ -2613,9 +2620,11 @@ def _agentic_review(
     diff_text = "\n\n".join(
         f"=== DIFF: {fp} ===\n{content}" for fp, content in _cap_files_for_prompt(diff_files)
     )
+    prev_section = _previous_findings_section(previous_findings)
     user_prompt = (
         "Review this change for security vulnerabilities.\n\n"
-        f"Changed files (you may Read these and any other file in the repo):\n"
+        + (prev_section + "\n" if prev_section else "")
+        + "Changed files (you may Read these and any other file in the repo):\n"
         + "\n".join(f"  - {p}" for p in touched_paths[:50])
         + context_note
         + "\n\nUnified diff (only + lines are new):\n\n"
