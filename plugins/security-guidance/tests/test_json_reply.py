@@ -476,6 +476,24 @@ def test_race(monkeypatch, single, agentic):
         assert m.get("api_error") is None
 
 
+def test_race_passes_previous_findings_to_agentic(monkeypatch):
+    import security_reminder_hook as hook
+
+    previous = [{"filePath": "a.py", "category": "command-injection",
+                 "vulnerableCode": "shell=True"}]
+    captured = {}
+
+    def agentic(*args, **kwargs):
+        captured.update(kwargs)
+        return None, [], {"agentic": True}
+
+    monkeypatch.delenv("SG_AGENTIC_NO_RACE", raising=False)
+    monkeypatch.setenv("SG_AGENTIC_RACE_DELAY_S", "0")
+    monkeypatch.setattr(hook, "agentic_review", agentic)
+    hook._agentic_review_with_race(".", [], [], previous)
+    assert captured["previous_findings"] is previous
+
+
 def test_the_reason_is_logged(monkeypatch):
     said = []
     monkeypatch.setattr(llm, "debug_log", said.append)

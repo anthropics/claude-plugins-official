@@ -111,6 +111,35 @@ def test_every_agentic_stage_gets_only_the_read_tools(sdk, tmp_path):
         assert "permission_mode" not in opts
 
 
+def test_agentic_prompt_contains_previous_findings(sdk, monkeypatch, tmp_path):
+    captured = []
+    result = sys.modules["claude_agent_sdk"].ResultMessage
+
+    async def query(prompt, options):
+        content = []
+        async for item in prompt:
+            content.append(item["message"]["content"])
+        captured.append(content)
+        if len(captured) == 1:
+            yield result({"findings": [{
+                "filePath": "a.py", "category": "c", "vulnerableCode": "x = 1",
+                "explanation": "e", "fix": "f", "severity": "high",
+            }]})
+        else:
+            yield result({"findings": [], "survived": [0]})
+
+    monkeypatch.setattr(sys.modules["claude_agent_sdk"], "query", query)
+    previous = [{"filePath": "a.py", "category": "command-injection",
+                 "vulnerableCode": "shell=True"}]
+    llm.agentic_review(
+        str(tmp_path), [("a.py", "+x = 1\n")], ["a.py"], previous_findings=previous
+    )
+    assert captured
+    prompt = "".join(block["text"] for block in captured[0][0])
+    assert "PREVIOUS FINDINGS" in prompt
+    assert "a.py [command-injection]: shell=True" in prompt
+
+
 def _systems(sdk, tmp_path):
     llm.agentic_review(str(tmp_path), [("a.py", "+x = 1\n")], ["a.py"])
     return [opts["system_prompt"] for opts in sdk]
